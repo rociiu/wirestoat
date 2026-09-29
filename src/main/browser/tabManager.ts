@@ -1,0 +1,376 @@
+import { BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, type MenuItemConstructorOptions } from 'electron'
+import { randomUUID } from 'node:crypto'
+import type { Bounds } from '@shared/ipc'
+import type { BrowserSession, BrowserTab } from '@shared/types'
+import { normalizeAddress } from '@shared/url'
+import { partitionFor, prepareSession } from './security'
+
+export interface ManagedTab {
+  id: string
+  sessionId: string
+  view: WebContentsView
+  state: BrowserTab
+  /** URL the user asked for when a load failed, so reload retries the right thing. */
+  failedUrl?: string
+  /** Resolves once instrumentation (network capture) is attached; loads wait for it. */
+  ready: Promise<void>
+}
+
+export interface TabHooks {
+  getSession(id: string): BrowserSession | undefined
+  /** A WebContents was created for a tab (also on session switch). Navigation waits for the promise. */
+  attached(tab: ManagedTab): Promise<void> | void
+  /** The tab's WebContents is about to be destroyed. */
+  detached(tab: ManagedTab): void
+  changed(state: { tabs: BrowserTab[]; activeTabId: string | null }): void
+  sendToDecoder(text: string): void
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
+function errorPage(url: string, description: string): string {
+  const html = `<!doctype html><meta charset="utf-8"><title>Failed to load</title>
+<style>body{margin:0;height:100vh;display:grid;place-items:center;background:#15171c;color:#c9ced8;font:14px -apple-system,system-ui,sans-serif}
+main{max-width:520px;padding:24px}h1{font-size:16px;font-weight:600;margin:0 0 8px;color:#e6e9ef}code{color:#9aa4b5;word-break:break-all}p{line-height:1.5}</style>
+<main><h1>This page could not be loaded</h1><p><code>${escapeHtml(url)}</code></p><p>${escapeHtml(description)}</p></main>`
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
+}
+
+export class TabManager {
+  private tabs = new Map<string, ManagedTab>()
+  private order: string[] = []
+  private activeId: string | null = null
+  private bounds: Bounds = { x: 0, y: 0, width: 0, height: 0 }
+  private visible = true
+  private notifyTimer: NodeJS.Timeout | null = null
+
+  constructor(
+    private win: BaseWindow,
+    private hooks: TabHooks
+  ) {}
+
+  list(): BrowserTab[] {
+    return this.order.map((id) => this.tabs.get(id)!.state)
+  }
+  get activeTabId(): string | null {
+    return this.activeId
+  }
+  get(id: string): ManagedTab | undefined {
+    return this.tabs.get(id)
+  }
+  active(): ManagedTab | undefined {
+    return this.activeId ? this.tabs.get(this.activeId) : undefined
+  }
+
+  // ---- lifecycle ----------------------------------------------------------
+
+  create(opts: { url?: string; sessionId: string; id?: string; insertAt?: number; activate?: boolean }): string {
+    const session = this.hooks.getSession(opts.sessionId)
+    if (!session) throw new Error(`Unknown session ${opts.sessionId}`)
+    const id = opts.id ?? randomUUID()
+    const view = this.makeView(session, id)
+    const tab: ManagedTab = {
+      id,
+      sessionId: session.id,
+      view,
+      ready: Promise.resolve(),
+      state: {
+        id,
+        sessionId: session.id,
+        url: 'about:blank',
+        title: 'New Tab',
+        favicon: null,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        secure: false,
+        error: null
+      }
+    }
+    this.tabs.set(id, tab)
+    if (opts.insertAt !== undefined) this.order.splice(opts.insertAt, 0, id)
+    else this.order.push(id)
+    this.wire(tab)
+    tab.ready = this.instrument(tab)
+    if (opts.activate !== false) this.activate(id)
+    if (opts.url) this.navigate(id, opts.url)
+    this.notify()
+    return id
+  }
+
+  /**
+   * A WebContents has no renderer (and CDP commands hang) until its first
+   * navigation commits, so boot it on about:blank before attaching capture.
+   */
+  private async instrument(tab: ManagedTab): Promise<void> {
+    try {
+      await tab.view.webContents.loadURL('about:blank')
+      await this.hooks.attached(tab)
+    } catch {
+      /* capture is best-effort; the tab still works */
+    }
+  }
+
+  private makeView(session: BrowserSession, _tabId: string): WebContentsView {
+    const partition = partitionFor(session)
+    prepareSession(partition)
+    return new WebContentsView({
+      webPreferences: {
+        partition,
+        // Untrusted content: no Node, no preload, isolated and sandboxed.
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        safeDialogs: true,
+        spellcheck: false
+      }
+    })
+  }
+
+  close(id: string): void {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    const idx = this.order.indexOf(id)
+    this.destroyView(tab)
+    this.tabs.delete(id)
+    this.order.splice(idx, 1)
+    if (this.activeId === id) {
+      this.activeId = null
+      const next = this.order[Math.min(idx, this.order.length - 1)]
+      if (next) this.activate(next)
+    }
+    this.layout()
+    this.notify()
+  }
+
+  closeAll(): void {
+    for (const id of [...this.order]) this.close(id)
+  }
+
+  private destroyView(tab: ManagedTab): void {
+    this.hooks.detached(tab)
+    try {
+      this.win.contentView.removeChildView(tab.view)
+    } catch {
+      /* not attached */
+    }
+    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+  }
+
+  /** Move a tab into another session: same tab id and URL, fresh cookie jar / storage. */
+  setSession(id: string, sessionId: string): void {
+    const tab = this.tabs.get(id)
+    const session = this.hooks.getSession(sessionId)
+    if (!tab || !session || tab.sessionId === sessionId) return
+    const url = tab.failedUrl ?? tab.state.url
+    const wasActive = this.activeId === id
+    this.destroyView(tab)
+    tab.view = this.makeView(session, id)
+    tab.sessionId = sessionId
+    tab.failedUrl = undefined
+    tab.state = { ...tab.state, sessionId, loading: false, canGoBack: false, canGoForward: false, error: null, favicon: null }
+    this.wire(tab)
+    tab.ready = this.instrument(tab)
+    if (wasActive) this.layout()
+    if (url && url !== 'about:blank') this.navigate(id, url)
+    this.notify()
+  }
+
+  activate(id: string): void {
+    if (!this.tabs.has(id)) return
+    this.activeId = id
+    this.layout()
+    this.notify()
+  }
+
+  // ---- navigation ---------------------------------------------------------
+
+  navigate(id: string, input: string): void {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    const url = normalizeAddress(input)
+    tab.failedUrl = undefined
+    tab.state.error = null
+    void tab.ready.then(() =>
+      tab.view.webContents.isDestroyed()
+        ? undefined
+        : tab.view.webContents.loadURL(url).catch(() => {
+            /* did-fail-load reports the error */
+          })
+    )
+    if (tab.state.url === 'about:blank') tab.state.url = url
+    this.notify()
+  }
+
+  back(id: string): void {
+    this.tabs.get(id)?.view.webContents.navigationHistory.goBack()
+  }
+  forward(id: string): void {
+    this.tabs.get(id)?.view.webContents.navigationHistory.goForward()
+  }
+  reload(id: string): void {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    if (tab.failedUrl) this.navigate(id, tab.failedUrl)
+    else tab.view.webContents.reload()
+  }
+  stop(id: string): void {
+    this.tabs.get(id)?.view.webContents.stop()
+  }
+
+  // ---- layout -------------------------------------------------------------
+
+  setBounds(b: Bounds): void {
+    this.bounds = { x: Math.round(b.x), y: Math.round(b.y), width: Math.max(0, Math.round(b.width)), height: Math.max(0, Math.round(b.height)) }
+    this.layout()
+  }
+
+  setVisible(v: boolean): void {
+    this.visible = v
+    this.layout()
+  }
+
+  private layout(): void {
+    const active = this.active()
+    for (const tab of this.tabs.values()) {
+      if (tab !== active) {
+        try {
+          this.win.contentView.removeChildView(tab.view)
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    if (!active) return
+    // A blank tab shows Tracebit's own start screen instead of an empty white view.
+    const show = this.visible && active.state.url !== 'about:blank' && this.bounds.width > 0
+    if (show) {
+      this.win.contentView.addChildView(active.view) // re-adding moves it to the front
+      active.view.setBounds(this.bounds)
+    } else {
+      try {
+        this.win.contentView.removeChildView(active.view)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // ---- events -------------------------------------------------------------
+
+  private wire(tab: ManagedTab): void {
+    const wc = tab.view.webContents
+    const s = tab.state
+    const sync = () => {
+      if (wc.isDestroyed()) return
+      s.canGoBack = wc.navigationHistory.canGoBack()
+      s.canGoForward = wc.navigationHistory.canGoForward()
+      this.notify()
+    }
+
+    wc.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/i.test(url)) this.create({ url, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 })
+      return { action: 'deny' }
+    })
+
+    wc.on('did-start-loading', () => {
+      s.loading = true
+      this.notify()
+    })
+    wc.on('did-stop-loading', () => {
+      s.loading = false
+      sync()
+    })
+    const onNavigate = (_e: unknown, url: string) => {
+      if (url.startsWith('data:text/html') && tab.failedUrl) {
+        s.url = tab.failedUrl
+        s.secure = false
+      } else {
+        s.url = url
+        s.secure = url.startsWith('https:')
+        s.error = null
+        tab.failedUrl = undefined
+      }
+      this.layout()
+      sync()
+    }
+    wc.on('did-navigate', onNavigate)
+    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => isMainFrame && onNavigate(null, url))
+    wc.on('page-title-updated', (_e, title) => {
+      s.title = title || s.url
+      this.notify()
+    })
+    wc.on('page-favicon-updated', (_e, icons) => {
+      // Fetched by the main process inside the tab's own session and handed to the UI as a
+      // data: URL, so the privileged UI never makes a network request on a page's behalf.
+      const icon = icons.find((i) => /^https?:/i.test(i))
+      if (!icon) return
+      void wc.session
+        .fetch(icon)
+        .then(async (res) => {
+          const type = res.headers.get('content-type') ?? ''
+          if (!res.ok || !/^image\/(png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml)/.test(type)) return
+          const buf = Buffer.from(await res.arrayBuffer())
+          if (buf.length > 100 * 1024 || wc.isDestroyed()) return
+          s.favicon = `data:${type.split(';')[0]};base64,${buf.toString('base64')}`
+          this.notify()
+        })
+        .catch(() => {})
+    })
+    wc.on('did-fail-load', (_e, code, description, validatedURL, isMainFrame) => {
+      if (!isMainFrame || code === -3 /* ERR_ABORTED */) return
+      s.error = `${description} (${code})`
+      s.secure = false
+      tab.failedUrl = validatedURL
+      s.url = validatedURL
+      s.title = validatedURL
+      wc.loadURL(errorPage(validatedURL, `${description} (${code})`)).catch(() => {})
+    })
+    wc.on('certificate-error', (_e, url, error) => {
+      s.secure = false
+      s.error = `Certificate error: ${error}`
+      this.notify()
+      void url
+    })
+    wc.on('render-process-gone', (_e, details) => {
+      s.error = `The page crashed (${details.reason})`
+      s.loading = false
+      this.notify()
+    })
+    wc.on('context-menu', (_e, params) => {
+      const items: MenuItemConstructorOptions[] = []
+      const selection = params.selectionText?.trim()
+      if (selection) {
+        items.push(
+          { label: 'Copy', click: () => clipboard.writeText(selection) },
+          { label: 'Send to Decoder', click: () => this.hooks.sendToDecoder(selection) },
+          { type: 'separator' }
+        )
+      }
+      if (params.linkURL) {
+        items.push(
+          { label: 'Open Link in New Tab', click: () => this.create({ url: params.linkURL, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 }) },
+          { label: 'Copy Link Address', click: () => clipboard.writeText(params.linkURL) },
+          { type: 'separator' }
+        )
+      }
+      if (params.isEditable) items.push({ role: 'paste' }, { type: 'separator' })
+      items.push(
+        { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => this.back(tab.id) },
+        { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => this.forward(tab.id) },
+        { label: 'Reload', click: () => this.reload(tab.id) }
+      )
+      Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(wc) ?? undefined })
+    })
+  }
+
+  private notify(): void {
+    if (this.notifyTimer) return
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null
+      this.hooks.changed({ tabs: this.list().map((t) => ({ ...t })), activeTabId: this.activeId })
+    }, 16)
+  }
+}

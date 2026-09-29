@@ -1,0 +1,116 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { MAX_REQUESTS_PER_PROJECT, TracebitDb } from '../src/main/db/database'
+import { MAX_STORED_BODY_BYTES } from '@shared/types'
+import { nextAttemptNumber } from '@shared/replay'
+import { makeRequest } from './helpers'
+
+let db: TracebitDb
+beforeEach(() => {
+  db = new TracebitDb(':memory:')
+})
+
+describe('projects, sessions, scope', () => {
+  it('creates a project with a Default session and isolates data per project', () => {
+    const a = db.createProject('HackerOne Example')
+    const b = db.createProject('API Research')
+    expect(db.listSessions(a.id).map((s) => s.name)).toEqual(['Default'])
+    db.createSession(a.id, 'User A', false)
+    db.createSession(a.id, 'Anonymous', true)
+    expect(db.listSessions(a.id)).toHaveLength(3)
+    expect(db.listSessions(a.id)[2].ephemeral).toBe(true)
+    expect(db.listSessions(b.id)).toHaveLength(1)
+
+    const rule = db.addScopeRule(a.id, '*.example.com', 'include')
+    db.updateScopeRule({ ...rule, enabled: false })
+    expect(db.listScope(a.id)[0].enabled).toBe(false)
+    expect(db.listScope(b.id)).toEqual([])
+    db.removeScopeRule(rule.id)
+    expect(db.listScope(a.id)).toEqual([])
+  })
+  it('renames and deletes with cascade', () => {
+    const p = db.createProject('x')
+    db.renameProject(p.id, 'y')
+    expect(db.getProject(p.id)?.name).toBe('y')
+    db.addScopeRule(p.id, 'a.com', 'include')
+    db.saveRequests(p.id, [makeRequest()])
+    db.removeProject(p.id)
+    expect(db.listProjects()).toEqual([])
+    expect(db.countRequests(p.id)).toBe(0)
+  })
+  it('stores meta', () => {
+    db.setMeta('k', '1')
+    db.setMeta('k', '2')
+    expect(db.getMeta('k')).toBe('2')
+  })
+})
+
+describe('request metadata', () => {
+  it('upserts by id and lists chronologically', () => {
+    const p = db.createProject('p')
+    const r1 = makeRequest({ timestamp: 1000, finished: false })
+    const r2 = makeRequest({ timestamp: 2000, status: 200 })
+    db.saveRequests(p.id, [r1, r2])
+    db.saveRequests(p.id, [{ ...r1, finished: true, duration: 12 }])
+    const list = db.listRequests(p.id)
+    expect(list.map((r) => r.id)).toEqual([r1.id, r2.id])
+    expect(list[0].finished).toBe(true)
+    expect(list[0].duration).toBe(12)
+  })
+  it('truncates persisted post data and clears by tab', () => {
+    const p = db.createProject('p')
+    db.saveRequests(p.id, [makeRequest({ postData: 'x'.repeat(100_000), tabId: 'a' }), makeRequest({ tabId: 'b' })])
+    expect(db.listRequests(p.id)[0].postData!.length).toBe(32 * 1024)
+    db.clearRequests(p.id, 'a')
+    expect(db.countRequests(p.id)).toBe(1)
+    db.clearRequests(p.id)
+    expect(db.countRequests(p.id)).toBe(0)
+  })
+  it('prunes beyond the per-project cap', () => {
+    const p = db.createProject('p')
+    const many = Array.from({ length: MAX_REQUESTS_PER_PROJECT + 50 }, (_, i) => makeRequest({ timestamp: i }))
+    db.saveRequests(p.id, many)
+    expect(db.countRequests(p.id)).toBe(MAX_REQUESTS_PER_PROJECT)
+    expect(db.listRequests(p.id, 1)[0].timestamp).toBe(MAX_REQUESTS_PER_PROJECT + 49)
+  })
+})
+
+describe('replay history', () => {
+  const snap = { method: 'POST', url: 'https://e.com/a', headers: [['A', 'b']] as Array<[string, string]>, body: '{}' }
+  const resp = (status: number, body = '{}') => ({
+    status, statusText: '', httpVersion: 'HTTP/1.1', headers: [] as Array<[string, string]>, body, truncated: false, size: body.length, mimeType: 'application/json'
+  })
+
+  it('numbers attempts per replay and restores request + response', () => {
+    const p = db.createProject('p')
+    const r1 = db.createReplay(p.id, 'POST /a', snap, 'src-1')
+    const r2 = db.createReplay(p.id, 'other', snap)
+    const a1 = db.addAttempt(r1.id, { request: snap, response: resp(200), sentAt: 1, durationMs: 84 })
+    const a2 = db.addAttempt(r1.id, { request: { ...snap, method: 'PUT' }, response: resp(403), sentAt: 2, durationMs: 61 })
+    const e = db.addAttempt(r1.id, { request: snap, error: 'ECONNREFUSED', sentAt: 3, durationMs: 5 })
+    const o = db.addAttempt(r2.id, { request: snap, response: resp(200), sentAt: 4, durationMs: 1 })
+    expect([a1.number, a2.number, e.number, o.number]).toEqual([1, 2, 3, 1])
+    const list = db.listAttempts(r1.id)
+    expect(list).toHaveLength(3)
+    expect(list[1].request.method).toBe('PUT')
+    expect(list[1].response?.status).toBe(403)
+    expect(list[2].error).toBe('ECONNREFUSED')
+    expect(nextAttemptNumber(list)).toBe(4)
+    expect(db.listReplays(p.id)[0].sourceRequestId).toBe('src-1')
+  })
+  it('caps stored response bodies', () => {
+    const p = db.createProject('p')
+    const r = db.createReplay(p.id, 'n', snap)
+    const a = db.addAttempt(r.id, { request: snap, response: resp(200, 'z'.repeat(MAX_STORED_BODY_BYTES + 500)), sentAt: 1, durationMs: 1 })
+    expect(a.response!.truncated).toBe(true)
+    expect(db.listAttempts(r.id)[0].response!.body.length).toBe(MAX_STORED_BODY_BYTES)
+  })
+  it('persists edits and cascades deletes', () => {
+    const p = db.createProject('p')
+    const r = db.createReplay(p.id, 'n', snap)
+    db.updateReplay(r.id, { name: 'renamed', request: { ...snap, body: 'changed' } })
+    expect(db.listReplays(p.id)[0]).toMatchObject({ name: 'renamed', request: { body: 'changed' } })
+    db.addAttempt(r.id, { request: snap, sentAt: 1, durationMs: 1, error: 'x' })
+    db.removeReplay(r.id)
+    expect(db.listAttempts(r.id)).toEqual([])
+  })
+})

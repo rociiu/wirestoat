@@ -1,0 +1,257 @@
+/**
+ * Tracebit domain model. These types are shared by the main process, the
+ * preload bridge and the renderer, so they must stay plain JSON-serialisable
+ * data (no classes, Maps or functions).
+ */
+
+/** Ordered header list. Order and duplicates matter for HTTP, so no object map. */
+export type Header = [name: string, value: string]
+
+export interface Project {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface BrowserSession {
+  id: string
+  projectId: string
+  name: string
+  /** Hex colour shown next to the session name. */
+  color: string
+  /** Ephemeral sessions use an in-memory partition and are wiped on quit. */
+  ephemeral: boolean
+  createdAt: number
+}
+
+export interface ScopeRule {
+  id: string
+  projectId: string
+  /** Host pattern, e.g. `*.example.com`, `api.example.com`, `example.com:8443`. */
+  pattern: string
+  kind: 'include' | 'exclude'
+  enabled: boolean
+}
+
+export interface BrowserTab {
+  id: string
+  sessionId: string
+  url: string
+  title: string
+  favicon: string | null
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  /** True when the committed URL is https (and no certificate error was seen). */
+  secure: boolean
+  /** Human readable reason when the page failed to load. */
+  error: string | null
+}
+
+export type ResourceType =
+  | 'Document'
+  | 'Stylesheet'
+  | 'Image'
+  | 'Media'
+  | 'Font'
+  | 'Script'
+  | 'TextTrack'
+  | 'XHR'
+  | 'Fetch'
+  | 'Prefetch'
+  | 'EventSource'
+  | 'WebSocket'
+  | 'Manifest'
+  | 'SignedExchange'
+  | 'Ping'
+  | 'CSPViolationReport'
+  | 'Preflight'
+  | 'Other'
+
+export interface StackFrame {
+  functionName: string
+  url: string
+  lineNumber: number
+  columnNumber: number
+  /** Set on frames that come from an async parent stack (e.g. "Promise.then"). */
+  asyncDescription?: string
+}
+
+/**
+ * The user interaction that (probably) triggered a request. Populated by the
+ * interaction tracker in the main process; absent when nothing correlates.
+ */
+export interface DomContext {
+  eventType: string
+  selector: string
+  tag: string
+  text?: string
+  /** ms between the interaction and the request being issued. */
+  deltaMs: number
+}
+
+export interface RequestInitiator {
+  /** CDP initiator type: parser | script | preload | SignedExchange | preflight | other */
+  type: string
+  url?: string
+  lineNumber?: number
+  columnNumber?: number
+  stack?: StackFrame[]
+  /** Internal id of the request that caused this one (redirect / preflight). */
+  requestId?: string
+  dom?: DomContext
+}
+
+export interface ResourceTiming {
+  /** Wall clock ms epoch at which the request started. */
+  startTime: number
+  dnsMs: number
+  connectMs: number
+  sslMs: number
+  sendMs: number
+  /** Time to first byte after the request was sent. */
+  waitMs: number
+  receiveMs: number
+  totalMs: number
+}
+
+export interface NetworkResponse {
+  status: number
+  statusText: string
+  protocol: string
+  headers: Header[]
+  mimeType: string
+  remoteAddress?: string
+  fromCache: boolean
+  /** Bytes received on the wire (encoded); undefined until the load finishes. */
+  size?: number
+  /** Decoded body length in bytes, when known. */
+  bodySize?: number
+  timing?: ResourceTiming
+}
+
+export interface NetworkRequest {
+  /** Stable internal id. Never reused, even across redirects. */
+  id: string
+  /** Chromium's request id (unique per tab, reused across redirect hops). */
+  cdpId: string
+  tabId: string
+  sessionId: string
+  method: string
+  url: string
+  scheme: string
+  host: string
+  path: string
+  query: string
+  headers: Header[]
+  /** Request body (text) when small enough to be captured inline. */
+  postData?: string
+  hasPostData: boolean
+  resourceType: ResourceType
+  initiator: RequestInitiator
+  /** ms epoch */
+  timestamp: number
+  /** Total duration in ms, set when finished. */
+  duration?: number
+  finished: boolean
+  failed?: string
+  response?: NetworkResponse
+  /** Id of the previous hop when this request is the target of a redirect. */
+  redirectedFrom?: string
+  inScope: boolean
+}
+
+export interface ReplayRequestSnapshot {
+  method: string
+  url: string
+  headers: Header[]
+  /** Text body. Binary bodies are not supported in the MVP. */
+  body: string
+}
+
+export interface ReplayResponseSnapshot {
+  status: number
+  statusText: string
+  httpVersion: string
+  headers: Header[]
+  /** Body decoded as UTF-8 text (truncated to the response cap). */
+  body: string
+  /** True if the body was cut at the storage limit. */
+  truncated: boolean
+  /** Decoded size of the full body in bytes. */
+  size: number
+  mimeType: string
+}
+
+export interface ReplayAttempt {
+  id: string
+  replayId: string
+  /** 1-based, per ReplayRequest. */
+  number: number
+  request: ReplayRequestSnapshot
+  response?: ReplayResponseSnapshot
+  error?: string
+  sentAt: number
+  durationMs: number
+}
+
+export interface ReplayRequest {
+  id: string
+  projectId: string
+  name: string
+  /** NetworkRequest id this replay originated from, if any. */
+  sourceRequestId?: string
+  request: ReplayRequestSnapshot
+  createdAt: number
+  updatedAt: number
+}
+
+// ---- Storage inspector ----------------------------------------------------
+
+export interface CookieInfo {
+  name: string
+  value: string
+  domain: string
+  path: string
+  secure: boolean
+  httpOnly: boolean
+  sameSite: string
+  /** ms epoch, undefined for session cookies. */
+  expires?: number
+}
+
+export interface StorageItem {
+  key: string
+  value: string
+}
+
+export interface DomStorageSnapshot {
+  origin: string
+  local: StorageItem[]
+  session: StorageItem[]
+}
+
+export interface BodyResult {
+  body: string
+  base64Encoded: boolean
+  /** Decoded length in bytes. */
+  size: number
+  truncated: boolean
+}
+
+// ---- App state ------------------------------------------------------------
+
+export interface AppSnapshot {
+  projects: Project[]
+  project: Project
+  sessions: BrowserSession[]
+  scope: ScopeRule[]
+  tabs: BrowserTab[]
+  activeTabId: string | null
+  requests: NetworkRequest[]
+  replays: ReplayRequest[]
+}
+
+export const MAX_STORED_BODY_BYTES = 256 * 1024
+export const LARGE_BODY_BYTES = 1024 * 1024

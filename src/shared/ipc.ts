@@ -1,0 +1,115 @@
+import type {
+  AppSnapshot,
+  BodyResult,
+  BrowserSession,
+  BrowserTab,
+  CookieInfo,
+  DomStorageSnapshot,
+  NetworkRequest,
+  Project,
+  ReplayAttempt,
+  ReplayRequest,
+  ReplayRequestSnapshot,
+  ScopeRule
+} from './types'
+
+export interface Bounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** The complete, minimal surface the renderer may call on the main process. */
+export interface TracebitApi {
+  app: {
+    snapshot(): Promise<AppSnapshot>
+  }
+  project: {
+    create(name: string): Promise<AppSnapshot>
+    open(id: string): Promise<AppSnapshot>
+    rename(id: string, name: string): Promise<Project[]>
+    remove(id: string): Promise<AppSnapshot>
+  }
+  session: {
+    create(name: string, ephemeral: boolean): Promise<BrowserSession>
+    remove(id: string): Promise<BrowserSession[]>
+  }
+  scope: {
+    add(pattern: string, kind: 'include' | 'exclude'): Promise<ScopeRule[]>
+    update(rule: ScopeRule): Promise<ScopeRule[]>
+    remove(id: string): Promise<ScopeRule[]>
+  }
+  tab: {
+    create(opts?: { url?: string; sessionId?: string }): Promise<string>
+    close(id: string): Promise<void>
+    activate(id: string): Promise<void>
+    navigate(id: string, input: string): Promise<void>
+    back(id: string): Promise<void>
+    forward(id: string): Promise<void>
+    reload(id: string): Promise<void>
+    stop(id: string): Promise<void>
+    setSession(id: string, sessionId: string): Promise<void>
+  }
+  layout: {
+    setPageBounds(bounds: Bounds): void
+    setPageVisible(visible: boolean): void
+  }
+  traffic: {
+    getBody(id: string): Promise<BodyResult | { error: string }>
+    getPostData(id: string): Promise<string | null>
+    clear(tabId?: string): Promise<void>
+  }
+  replay: {
+    create(opts: { fromRequestId?: string; request?: ReplayRequestSnapshot; name?: string }): Promise<ReplayRequest>
+    update(id: string, patch: { name?: string; request?: ReplayRequestSnapshot }): Promise<void>
+    remove(id: string): Promise<void>
+    send(id: string, request: ReplayRequestSnapshot): Promise<ReplayAttempt>
+    attempts(id: string): Promise<ReplayAttempt[]>
+  }
+  storage: {
+    cookies(tabId: string, all?: boolean): Promise<CookieInfo[]>
+    setCookie(tabId: string, cookie: CookieInfo): Promise<void>
+    removeCookie(tabId: string, cookie: CookieInfo): Promise<void>
+    domStorage(tabId: string): Promise<DomStorageSnapshot | null>
+    setItem(tabId: string, kind: 'local' | 'session', key: string, value: string): Promise<void>
+    removeItem(tabId: string, kind: 'local' | 'session', key: string): Promise<void>
+  }
+  on: {
+    tabs(cb: (state: { tabs: BrowserTab[]; activeTabId: string | null }) => void): () => void
+    traffic(cb: (batch: NetworkRequest[]) => void): () => void
+    shortcut(cb: (name: ShortcutName) => void): () => void
+    decoder(cb: (text: string) => void): () => void
+  }
+}
+
+export type ShortcutName = 'focusAddress' | 'focusSearch' | 'sendToReplay' | 'sendReplay' | 'toggleTraffic' | 'newProject'
+
+export const CH = {
+  invoke: 'tracebit:invoke',
+  send: 'tracebit:send',
+  tabs: 'tracebit:tabs',
+  traffic: 'tracebit:traffic',
+  shortcut: 'tracebit:shortcut',
+  decoder: 'tracebit:decoder'
+} as const
+
+/** Request/response methods exposed through the preload bridge (allow-list). */
+export const INVOKE_METHODS = [
+  'app.snapshot',
+  'project.create', 'project.open', 'project.rename', 'project.remove',
+  'session.create', 'session.remove',
+  'scope.add', 'scope.update', 'scope.remove',
+  'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
+  'tab.reload', 'tab.stop', 'tab.setSession',
+  'traffic.getBody', 'traffic.getPostData', 'traffic.clear',
+  'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts',
+  'storage.cookies', 'storage.setCookie', 'storage.removeCookie', 'storage.domStorage',
+  'storage.setItem', 'storage.removeItem'
+] as const
+
+/** Fire-and-forget methods (high frequency, no result). */
+export const SEND_METHODS = ['layout.setPageBounds', 'layout.setPageVisible'] as const
+
+export type InvokeMethod = (typeof INVOKE_METHODS)[number]
+export type SendMethod = (typeof SEND_METHODS)[number]

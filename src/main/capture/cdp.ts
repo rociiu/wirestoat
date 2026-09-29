@@ -1,0 +1,47 @@
+import type { WebContents } from 'electron'
+
+/**
+ * Minimal Chrome DevTools Protocol transport. Capture code depends only on
+ * this interface, so the Electron debugger can be swapped (or faked in tests).
+ */
+export interface CdpTransport {
+  attach(): void
+  detach(): void
+  /** `sessionId` targets a child session (out-of-process iframe, worker). */
+  send<T = any>(method: string, params?: object, sessionId?: string): Promise<T> // eslint-disable-line @typescript-eslint/no-explicit-any
+  onEvent(cb: (method: string, params: any, sessionId?: string) => void): void // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+export class ElectronCdp implements CdpTransport {
+  private listener?: (...args: any[]) => void // eslint-disable-line @typescript-eslint/no-explicit-any
+  private cb?: (method: string, params: any, sessionId?: string) => void // eslint-disable-line @typescript-eslint/no-explicit-any
+
+  constructor(private wc: WebContents) {}
+
+  attach(): void {
+    const dbg = this.wc.debugger
+    if (!dbg.isAttached()) dbg.attach('1.3')
+    this.listener = (_e: unknown, method: string, params: unknown, sessionId?: string) => this.cb?.(method, params, sessionId || undefined)
+    dbg.on('message', this.listener)
+  }
+
+  detach(): void {
+    if (this.wc.isDestroyed()) return
+    const dbg = this.wc.debugger
+    if (this.listener) dbg.removeListener('message', this.listener)
+    try {
+      if (dbg.isAttached()) dbg.detach()
+    } catch {
+      /* already gone */
+    }
+  }
+
+  send<T>(method: string, params?: object, sessionId?: string): Promise<T> {
+    if (this.wc.isDestroyed()) return Promise.reject(new Error('WebContents destroyed'))
+    return this.wc.debugger.sendCommand(method, params, sessionId) as Promise<T>
+  }
+
+  onEvent(cb: (method: string, params: any, sessionId?: string) => void): void { // eslint-disable-line @typescript-eslint/no-explicit-any
+    this.cb = cb
+  }
+}

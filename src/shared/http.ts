@@ -1,0 +1,197 @@
+import type { Header, ReplayRequestSnapshot } from './types'
+
+export function getHeader(headers: Header[], name: string): string | undefined {
+  const n = name.toLowerCase()
+  for (const [k, v] of headers) if (k.toLowerCase() === n) return v
+  return undefined
+}
+
+export function getHeaders(headers: Header[], name: string): string[] {
+  const n = name.toLowerCase()
+  return headers.filter(([k]) => k.toLowerCase() === n).map(([, v]) => v)
+}
+
+export function setHeader(headers: Header[], name: string, value: string | null): Header[] {
+  const n = name.toLowerCase()
+  const out: Header[] = []
+  let replaced = false
+  for (const h of headers) {
+    if (h[0].toLowerCase() !== n) {
+      out.push(h)
+      continue
+    }
+    if (replaced || value === null) continue
+    out.push([h[0], value])
+    replaced = true
+  }
+  if (!replaced && value !== null) out.push([name, value])
+  return out
+}
+
+/** Convert a CDP headers object (`{name: "a\nb"}`) to an ordered list, splitting multi-values. */
+export function headersFromObject(obj: Record<string, string> | undefined): Header[] {
+  const out: Header[] = []
+  if (!obj) return out
+  for (const [k, v] of Object.entries(obj)) {
+    for (const line of String(v).split('\n')) out.push([k, line])
+  }
+  return out
+}
+
+// ---- Query parameters -----------------------------------------------------
+
+export type Param = [name: string, value: string]
+
+export function parseQueryString(query: string): Param[] {
+  const q = query.replace(/^\?/, '')
+  if (!q) return []
+  return q.split('&').map((pair) => {
+    const i = pair.indexOf('=')
+    const rawK = i === -1 ? pair : pair.slice(0, i)
+    const rawV = i === -1 ? '' : pair.slice(i + 1)
+    return [safeDecode(rawK), safeDecode(rawV)] as Param
+  })
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, ' '))
+  } catch {
+    return s
+  }
+}
+
+export function buildQueryString(params: Param[]): string {
+  return params
+    .filter(([k]) => k !== '')
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&')
+}
+
+/** Replace the query portion of `url` with `params`, preserving the fragment. */
+export function withParams(url: string, params: Param[]): string {
+  const hashIdx = url.indexOf('#')
+  const hash = hashIdx === -1 ? '' : url.slice(hashIdx)
+  const base = hashIdx === -1 ? url : url.slice(0, hashIdx)
+  const qIdx = base.indexOf('?')
+  const path = qIdx === -1 ? base : base.slice(0, qIdx)
+  const qs = buildQueryString(params)
+  return `${path}${qs ? `?${qs}` : ''}${hash}`
+}
+
+export function paramsOf(url: string): Param[] {
+  const hashIdx = url.indexOf('#')
+  const base = hashIdx === -1 ? url : url.slice(0, hashIdx)
+  const qIdx = base.indexOf('?')
+  return qIdx === -1 ? [] : parseQueryString(base.slice(qIdx + 1))
+}
+
+// ---- Cookies --------------------------------------------------------------
+
+export function parseCookieHeader(value: string): Array<[string, string]> {
+  return value
+    .split(/;\s*/)
+    .filter(Boolean)
+    .map((part) => {
+      const i = part.indexOf('=')
+      return i === -1 ? ([part, ''] as [string, string]) : ([part.slice(0, i), part.slice(i + 1)] as [string, string])
+    })
+}
+
+export function buildCookieHeader(cookies: Array<[string, string]>): string {
+  return cookies.map(([k, v]) => `${k}=${v}`).join('; ')
+}
+
+export interface ParsedSetCookie {
+  name: string
+  value: string
+  attributes: Array<[string, string]>
+  raw: string
+}
+
+export function parseSetCookie(raw: string): ParsedSetCookie {
+  const [pair, ...attrs] = raw.split(/;\s*/)
+  const i = pair.indexOf('=')
+  return {
+    name: i === -1 ? pair : pair.slice(0, i),
+    value: i === -1 ? '' : pair.slice(i + 1),
+    attributes: attrs.map((a) => {
+      const j = a.indexOf('=')
+      return (j === -1 ? [a, ''] : [a.slice(0, j), a.slice(j + 1)]) as [string, string]
+    }),
+    raw
+  }
+}
+
+// ---- Raw request text -----------------------------------------------------
+
+export function formatRawRequest(req: ReplayRequestSnapshot, protocol = 'HTTP/1.1'): string {
+  let path = req.url
+  let host = ''
+  try {
+    const u = new URL(req.url)
+    path = `${u.pathname}${u.search}` || '/'
+    host = u.host
+  } catch {
+    /* leave as-is */
+  }
+  const lines = [`${req.method} ${path} ${protocol}`]
+  const hasHost = req.headers.some(([k]) => k.toLowerCase() === 'host')
+  if (!hasHost && host) lines.push(`Host: ${host}`)
+  for (const [k, v] of req.headers) lines.push(`${k}: ${v}`)
+  return `${lines.join('\n')}\n\n${req.body}`
+}
+
+/**
+ * Parse text produced by {@link formatRawRequest} back into a request.
+ * The scheme and host come from the Host header (falling back to `baseUrl`).
+ */
+export function parseRawRequest(text: string, baseUrl: string): ReplayRequestSnapshot {
+  const normalized = text.replace(/\r\n/g, '\n')
+  const sep = normalized.indexOf('\n\n')
+  const head = sep === -1 ? normalized : normalized.slice(0, sep)
+  const body = sep === -1 ? '' : normalized.slice(sep + 2)
+  const [requestLine, ...headerLines] = head.split('\n')
+  const m = requestLine.trim().match(/^(\S+)\s+(\S+)(?:\s+HTTP\/[\d.]+)?$/i)
+  const method = (m?.[1] ?? 'GET').toUpperCase()
+  const target = m?.[2] ?? '/'
+  const headers: Header[] = []
+  for (const line of headerLines) {
+    const i = line.indexOf(':')
+    if (i <= 0) continue
+    headers.push([line.slice(0, i).trim(), line.slice(i + 1).trim()])
+  }
+  let base: URL
+  try {
+    base = new URL(baseUrl)
+  } catch {
+    base = new URL('https://localhost/')
+  }
+  let url: string
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
+    url = target
+  } else {
+    const host = getHeader(headers, 'host') ?? base.host
+    url = `${base.protocol}//${host}${target.startsWith('/') ? target : `/${target}`}`
+  }
+  return { method, url, headers, body }
+}
+
+/** POSIX shell single-quote escaping. */
+function shq(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`
+}
+
+export function toCurl(req: ReplayRequestSnapshot): string {
+  const lines = [`curl -i -s -X ${req.method} ${shq(req.url)}`]
+  for (const [k, v] of req.headers) {
+    const lower = k.toLowerCase()
+    if (lower === 'content-length' || lower.startsWith(':')) continue
+    lines.push(`-H ${shq(`${k}: ${v}`)}`)
+  }
+  if (req.body) lines.push(`--data-raw ${shq(req.body)}`)
+  return lines.join(' \\\n  ')
+}
+
+/** Headers that cannot/should not be set when replaying with our own client. */
+export const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection', 'te', 'trailer'])

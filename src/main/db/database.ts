@@ -1,0 +1,322 @@
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
+import type {
+  BrowserSession,
+  NetworkRequest,
+  Project,
+  ReplayAttempt,
+  ReplayRequest,
+  ReplayRequestSnapshot,
+  ReplayResponseSnapshot,
+  ScopeRule
+} from '@shared/types'
+import { MAX_STORED_BODY_BYTES } from '@shared/types'
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, color TEXT NOT NULL, ephemeral INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scope_rules (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  pattern TEXT NOT NULL, kind TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS requests (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL, tab_id TEXT NOT NULL,
+  method TEXT NOT NULL, url TEXT NOT NULL, host TEXT NOT NULL, status INTEGER,
+  resource_type TEXT NOT NULL, timestamp INTEGER NOT NULL, data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_requests_project_ts ON requests(project_id, timestamp);
+CREATE TABLE IF NOT EXISTS replay_requests (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, source_request_id TEXT, request TEXT NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS replay_attempts (
+  id TEXT PRIMARY KEY, replay_id TEXT NOT NULL REFERENCES replay_requests(id) ON DELETE CASCADE,
+  number INTEGER NOT NULL, request TEXT NOT NULL, response TEXT, error TEXT,
+  sent_at INTEGER NOT NULL, duration_ms REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attempts_replay ON replay_attempts(replay_id, number);
+`
+
+/** Keep at most this many captured requests per project; oldest are pruned. */
+export const MAX_REQUESTS_PER_PROJECT = 20_000
+/** Inline request bodies are capped when persisted. */
+const MAX_PERSISTED_POST_DATA = 32 * 1024
+
+export const SESSION_COLORS = ['#5b8def', '#e5a04b', '#4fb286', '#c678dd', '#e06c75', '#56b6c2']
+
+type Row = Record<string, SQLInputValue | unknown>
+
+export class TracebitDb {
+  private db: DatabaseSync
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path)
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
+    this.db.exec(SCHEMA)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+
+  private tx<T>(fn: () => T): T {
+    this.db.exec('BEGIN')
+    try {
+      const out = fn()
+      this.db.exec('COMMIT')
+      return out
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
+  }
+
+  private all(sql: string, ...params: SQLInputValue[]): Row[] {
+    return this.db.prepare(sql).all(...params) as Row[]
+  }
+
+  private run(sql: string, ...params: SQLInputValue[]): void {
+    this.db.prepare(sql).run(...params)
+  }
+
+  // ---- meta ---------------------------------------------------------------
+
+  getMeta(key: string): string | undefined {
+    return this.all('SELECT value FROM meta WHERE key = ?', key)[0]?.value as string | undefined
+  }
+
+  setMeta(key: string, value: string): void {
+    this.run('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value)
+  }
+
+  // ---- projects -----------------------------------------------------------
+
+  listProjects(): Project[] {
+    return this.all('SELECT * FROM projects ORDER BY updated_at DESC').map(toProject)
+  }
+
+  getProject(id: string): Project | undefined {
+    const row = this.all('SELECT * FROM projects WHERE id = ?', id)[0]
+    return row ? toProject(row) : undefined
+  }
+
+  /** Creates the project together with its Default session. */
+  createProject(name: string): Project {
+    const now = Date.now()
+    const project: Project = { id: randomUUID(), name: name.trim() || 'Untitled project', createdAt: now, updatedAt: now }
+    this.tx(() => {
+      this.run('INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', project.id, project.name, now, now)
+      this.createSession(project.id, 'Default', false)
+    })
+    return project
+  }
+
+  renameProject(id: string, name: string): void {
+    this.run('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?', name.trim() || 'Untitled project', Date.now(), id)
+  }
+
+  touchProject(id: string): void {
+    this.run('UPDATE projects SET updated_at = ? WHERE id = ?', Date.now(), id)
+  }
+
+  removeProject(id: string): void {
+    this.run('DELETE FROM projects WHERE id = ?', id)
+  }
+
+  // ---- sessions -----------------------------------------------------------
+
+  listSessions(projectId: string): BrowserSession[] {
+    return this.all('SELECT * FROM sessions WHERE project_id = ? ORDER BY created_at, rowid', projectId).map(toSession)
+  }
+
+  createSession(projectId: string, name: string, ephemeral: boolean): BrowserSession {
+    const count = this.all('SELECT COUNT(*) AS n FROM sessions WHERE project_id = ?', projectId)[0].n as number
+    const session: BrowserSession = {
+      id: randomUUID(),
+      projectId,
+      name: name.trim() || 'Session',
+      color: SESSION_COLORS[count % SESSION_COLORS.length],
+      ephemeral,
+      createdAt: Date.now()
+    }
+    this.run(
+      'INSERT INTO sessions (id, project_id, name, color, ephemeral, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      session.id, projectId, session.name, session.color, ephemeral ? 1 : 0, session.createdAt
+    )
+    return session
+  }
+
+  removeSession(id: string): void {
+    this.run('DELETE FROM sessions WHERE id = ?', id)
+  }
+
+  // ---- scope --------------------------------------------------------------
+
+  listScope(projectId: string): ScopeRule[] {
+    return this.all('SELECT * FROM scope_rules WHERE project_id = ? ORDER BY rowid', projectId).map((r) => ({
+      id: r.id as string,
+      projectId: r.project_id as string,
+      pattern: r.pattern as string,
+      kind: r.kind as 'include' | 'exclude',
+      enabled: !!r.enabled
+    }))
+  }
+
+  addScopeRule(projectId: string, pattern: string, kind: 'include' | 'exclude'): ScopeRule {
+    const rule: ScopeRule = { id: randomUUID(), projectId, pattern, kind, enabled: true }
+    this.run('INSERT INTO scope_rules (id, project_id, pattern, kind, enabled) VALUES (?, ?, ?, ?, 1)', rule.id, projectId, pattern, kind)
+    return rule
+  }
+
+  updateScopeRule(rule: ScopeRule): void {
+    this.run('UPDATE scope_rules SET pattern = ?, kind = ?, enabled = ? WHERE id = ?', rule.pattern, rule.kind, rule.enabled ? 1 : 0, rule.id)
+  }
+
+  removeScopeRule(id: string): void {
+    this.run('DELETE FROM scope_rules WHERE id = ?', id)
+  }
+
+  // ---- captured requests (metadata only, never response bodies) ----------
+
+  saveRequests(projectId: string, reqs: NetworkRequest[]): void {
+    if (!reqs.length) return
+    this.tx(() => {
+      const stmt = this.db.prepare(
+        `INSERT OR REPLACE INTO requests
+         (id, project_id, session_id, tab_id, method, url, host, status, resource_type, timestamp, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const r of reqs) {
+        const slim: NetworkRequest = {
+          ...r,
+          postData: r.postData && r.postData.length > MAX_PERSISTED_POST_DATA ? r.postData.slice(0, MAX_PERSISTED_POST_DATA) : r.postData
+        }
+        stmt.run(
+          r.id, projectId, r.sessionId, r.tabId, r.method, r.url, r.host,
+          r.response?.status ?? null, r.resourceType, r.timestamp, JSON.stringify(slim)
+        )
+      }
+      this.run(
+        `DELETE FROM requests WHERE project_id = ? AND id IN (
+           SELECT id FROM requests WHERE project_id = ? ORDER BY timestamp DESC LIMIT -1 OFFSET ?)`,
+        projectId, projectId, MAX_REQUESTS_PER_PROJECT
+      )
+    })
+  }
+
+  /** Most recent requests first-loaded, returned in chronological order. */
+  listRequests(projectId: string, limit = 5000): NetworkRequest[] {
+    const rows = this.all('SELECT data FROM requests WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?', projectId, limit)
+    return rows.reverse().map((r) => JSON.parse(r.data as string) as NetworkRequest)
+  }
+
+  countRequests(projectId: string): number {
+    return this.all('SELECT COUNT(*) AS n FROM requests WHERE project_id = ?', projectId)[0].n as number
+  }
+
+  clearRequests(projectId: string, tabId?: string): void {
+    if (tabId) this.run('DELETE FROM requests WHERE project_id = ? AND tab_id = ?', projectId, tabId)
+    else this.run('DELETE FROM requests WHERE project_id = ?', projectId)
+  }
+
+  // ---- replay -------------------------------------------------------------
+
+  listReplays(projectId: string): ReplayRequest[] {
+    return this.all('SELECT * FROM replay_requests WHERE project_id = ? ORDER BY created_at, rowid', projectId).map((r) => ({
+      id: r.id as string,
+      projectId: r.project_id as string,
+      name: r.name as string,
+      sourceRequestId: (r.source_request_id as string | null) ?? undefined,
+      request: JSON.parse(r.request as string) as ReplayRequestSnapshot,
+      createdAt: r.created_at as number,
+      updatedAt: r.updated_at as number
+    }))
+  }
+
+  createReplay(projectId: string, name: string, request: ReplayRequestSnapshot, sourceRequestId?: string): ReplayRequest {
+    const now = Date.now()
+    const replay: ReplayRequest = { id: randomUUID(), projectId, name, sourceRequestId, request, createdAt: now, updatedAt: now }
+    this.run(
+      'INSERT INTO replay_requests (id, project_id, name, source_request_id, request, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      replay.id, projectId, name, sourceRequestId ?? null, JSON.stringify(request), now, now
+    )
+    return replay
+  }
+
+  updateReplay(id: string, patch: { name?: string; request?: ReplayRequestSnapshot }): void {
+    if (patch.name !== undefined) this.run('UPDATE replay_requests SET name = ?, updated_at = ? WHERE id = ?', patch.name, Date.now(), id)
+    if (patch.request !== undefined) this.run('UPDATE replay_requests SET request = ?, updated_at = ? WHERE id = ?', JSON.stringify(patch.request), Date.now(), id)
+  }
+
+  removeReplay(id: string): void {
+    this.run('DELETE FROM replay_requests WHERE id = ?', id)
+  }
+
+  /** Appends an attempt, assigning the next per-replay sequence number. Bodies are capped. */
+  addAttempt(
+    replayId: string,
+    data: { request: ReplayRequestSnapshot; response?: ReplayResponseSnapshot; error?: string; sentAt: number; durationMs: number }
+  ): ReplayAttempt {
+    return this.tx(() => {
+      const next = (this.all('SELECT MAX(number) AS n FROM replay_attempts WHERE replay_id = ?', replayId)[0].n as number | null) ?? 0
+      const response = data.response ? capResponse(data.response) : undefined
+      const attempt: ReplayAttempt = {
+        id: randomUUID(),
+        replayId,
+        number: next + 1,
+        request: data.request,
+        response,
+        error: data.error,
+        sentAt: data.sentAt,
+        durationMs: data.durationMs
+      }
+      this.run(
+        'INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        attempt.id, replayId, attempt.number, JSON.stringify(attempt.request),
+        response ? JSON.stringify(response) : null, data.error ?? null, data.sentAt, data.durationMs
+      )
+      return attempt
+    })
+  }
+
+  listAttempts(replayId: string): ReplayAttempt[] {
+    return this.all('SELECT * FROM replay_attempts WHERE replay_id = ? ORDER BY number', replayId).map((r) => ({
+      id: r.id as string,
+      replayId: r.replay_id as string,
+      number: r.number as number,
+      request: JSON.parse(r.request as string) as ReplayRequestSnapshot,
+      response: r.response ? (JSON.parse(r.response as string) as ReplayResponseSnapshot) : undefined,
+      error: (r.error as string | null) ?? undefined,
+      sentAt: r.sent_at as number,
+      durationMs: r.duration_ms as number
+    }))
+  }
+}
+
+function capResponse(r: ReplayResponseSnapshot): ReplayResponseSnapshot {
+  if (Buffer.byteLength(r.body) <= MAX_STORED_BODY_BYTES) return r
+  return { ...r, body: Buffer.from(r.body).subarray(0, MAX_STORED_BODY_BYTES).toString('utf8'), truncated: true }
+}
+
+function toProject(r: Row): Project {
+  return { id: r.id as string, name: r.name as string, createdAt: r.created_at as number, updatedAt: r.updated_at as number }
+}
+
+function toSession(r: Row): BrowserSession {
+  return {
+    id: r.id as string,
+    projectId: r.project_id as string,
+    name: r.name as string,
+    color: r.color as string,
+    ephemeral: !!r.ephemeral,
+    createdAt: r.created_at as number
+  }
+}

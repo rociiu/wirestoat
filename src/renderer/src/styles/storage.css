@@ -1,0 +1,140 @@
+.storage-view,
+.decoder-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.storage-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 4px;
+}
+.storage-sub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.storage-sub .check-sm {
+  white-space: nowrap;
+}
+.grid td:not(.val) {
+  white-space: nowrap;
+}
+.grid td.val {
+  white-space: normal;
+}
+.grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  padding: 4px 10px;
+  font-weight: 500;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-faint);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.grid td {
+  padding: 4px 10px;
+  vertical-align: top;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  word-break: break-all;
+}
+.grid td.strong {
+  color: #9fb4e8;
+  white-space: nowrap;
+}
+.grid td.val {
+  min-width: 140px;
+  max-width: 260px;
+}
+.grid tr:hover {
+  background: var(--bg-hover);
+}
+.ev {
+  display: block;
+  cursor: text;
+}
+.ev:hover {
+  color: var(--text-strong);
+}
+.ev-input {
+  width: 100%;
+  height: 22px;
+}
+.row-actions {
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0;
+  white-space: nowrap;
+}
+tr:hover .row-actions {
+  opacity: 1;
+}
+.add-item {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.add-item .input:first-child {
+  width: 140px;
+}
+.spin svg {
+  animation: spin 0.8s linear infinite;
+}
+
+/* decoder */
+.dec-input {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+.dec-input .textarea {
+  display: block;
+  width: calc(100% - 20px);
+  margin: 0 10px;
+  height: 92px;
+  word-break: break-all;
+}
+.warn-banner {
+  margin: 10px 12px 0;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  background: rgba(217, 164, 91, 0.1);
+  border: 1px solid rgba(217, 164, 91, 0.35);
+  color: var(--warn);
+}
+.jwt-out .sec-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.jwt-out .code {
+  background: var(--bg-input);
+  margin: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+.jwt-out .times {
+  margin: 6px 0 0;
+}
+.sig {
+  margin: 0 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  word-break: break-all;
+}

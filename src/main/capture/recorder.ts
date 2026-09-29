@@ -1,0 +1,381 @@
+import type { DomContext, Header, NetworkRequest, RequestInitiator, ResourceType, StackFrame } from '@shared/types'
+import { headersFromObject } from '@shared/http'
+import { splitUrl } from '@shared/url'
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+export interface RecorderContext {
+  tabId: string
+  sessionId: string
+  newId: () => string
+  isInScope: (url: string) => boolean
+  onUpdate: (req: NetworkRequest) => void
+  /** Returns the user interaction that likely caused a request issued at `wallMs`. */
+  correlate?: (wallMs: number) => DomContext | undefined
+}
+
+interface RawTiming {
+  requestTime: number
+  dnsStart: number
+  dnsEnd: number
+  connectStart: number
+  connectEnd: number
+  sslStart: number
+  sslEnd: number
+  sendStart: number
+  sendEnd: number
+  receiveHeadersEnd: number
+}
+
+interface Hop {
+  req: NetworkRequest
+  /** CDP monotonic seconds when the request started. */
+  t0: number
+  rawTiming?: RawTiming
+}
+
+interface Extra {
+  reqHeaders?: Header[]
+  resHeaders?: Header[]
+  resStatusText?: string
+}
+
+const MAX_RECORDS = 10_000
+const PRUNE_BATCH = 1_000
+
+const CAPTURED_SCHEMES = /^(https?|wss?):/i
+
+function cleanHeaders(hs: Header[]): Header[] {
+  return hs.filter(([k]) => !k.startsWith(':'))
+}
+
+/** CDP stack traces are 0-based; flatten async parents into one frame list. */
+export function flattenInitiator(init: any, idMap: (cdpId: string) => string | undefined): RequestInitiator {
+  const out: RequestInitiator = { type: init?.type ?? 'other' }
+  if (init?.url) out.url = init.url
+  if (typeof init?.lineNumber === 'number') out.lineNumber = init.lineNumber + 1
+  if (typeof init?.columnNumber === 'number') out.columnNumber = init.columnNumber + 1
+  if (init?.requestId) out.requestId = idMap(init.requestId)
+  const frames: StackFrame[] = []
+  let stack = init?.stack
+  let isParent = false
+  while (stack) {
+    // For async parents, `description` names the boundary (e.g. "Promise.then").
+    const asyncDescription: string | undefined = isParent ? stack.description : undefined
+    stack.callFrames?.forEach((f: any, i: number) =>
+      frames.push({
+        functionName: f.functionName || '(anonymous)',
+        url: f.url,
+        lineNumber: (f.lineNumber ?? 0) + 1,
+        columnNumber: (f.columnNumber ?? 0) + 1,
+        ...(i === 0 && asyncDescription ? { asyncDescription } : {})
+      })
+    )
+    stack = stack.parent
+    isParent = true
+    if (frames.length > 60) break
+  }
+  if (frames.length) out.stack = frames
+  return out
+}
+
+/**
+ * Turns the raw Chrome DevTools Protocol `Network.*` event stream of one tab
+ * into stable NetworkRequest records. Pure logic: no Electron imports, so it
+ * is unit-testable with synthetic events.
+ *
+ * Invariants:
+ *  - every logical request gets its own internal id at creation and keeps it;
+ *  - a redirect finalises the old record and starts a new one, linked by
+ *    `redirectedFrom`;
+ *  - ExtraInfo events may arrive before or after their main event and are
+ *    merged either way.
+ */
+export class NetworkRecorder {
+  private hops = new Map<string, Hop>()
+  private extras = new Map<string, Extra>()
+  /** All records ever created by this recorder, keyed by internal id. */
+  readonly records = new Map<string, NetworkRequest>()
+
+  constructor(private ctx: RecorderContext) {}
+
+  handle(method: string, p: any): void {
+    switch (method) {
+      case 'Network.requestWillBeSent':
+        return this.onRequest(p)
+      case 'Network.requestWillBeSentExtraInfo':
+        return this.onRequestExtra(p)
+      case 'Network.responseReceived':
+        return this.onResponse(p)
+      case 'Network.responseReceivedExtraInfo':
+        return this.onResponseExtra(p)
+      case 'Network.dataReceived':
+        return this.onData(p)
+      case 'Network.requestServedFromCache': {
+        const hop = this.hops.get(p.requestId)
+        if (hop) this.touch(hop, (r) => void (r.response ? (r.response.fromCache = true) : undefined))
+        return
+      }
+      case 'Network.loadingFinished':
+        return this.onFinished(p)
+      case 'Network.loadingFailed':
+        return this.onFailed(p)
+      case 'Network.webSocketCreated':
+        return this.onWsCreated(p)
+      case 'Network.webSocketWillSendHandshakeRequest':
+        return this.onWsHandshakeRequest(p)
+      case 'Network.webSocketHandshakeResponseReceived':
+        return this.onWsHandshakeResponse(p)
+      case 'Network.webSocketClosed':
+        return this.onWsClosed(p)
+    }
+  }
+
+  rescope(isInScope: (url: string) => boolean): NetworkRequest[] {
+    const changed: NetworkRequest[] = []
+    for (const r of this.records.values()) {
+      const next = isInScope(r.url)
+      if (next !== r.inScope) {
+        r.inScope = next
+        changed.push(r)
+      }
+    }
+    return changed
+  }
+
+  /** Forget the oldest records so a long-lived tab does not grow without bound. */
+  private prune(): void {
+    let drop = PRUNE_BATCH
+    for (const [id, r] of this.records) {
+      if (drop-- <= 0) break
+      this.records.delete(id)
+      if (this.hops.get(r.cdpId)?.req === r) this.hops.delete(r.cdpId)
+    }
+  }
+
+  cdpToInternal(cdpId: string): string | undefined {
+    return this.hops.get(cdpId)?.req.id
+  }
+
+  private emit(req: NetworkRequest): void {
+    this.ctx.onUpdate(req)
+  }
+
+  private touch(hop: Hop, fn: (r: NetworkRequest) => void): void {
+    fn(hop.req)
+    this.emit(hop.req)
+  }
+
+  private create(cdpId: string, base: Partial<NetworkRequest> & { url: string; method: string }, t0: number): Hop {
+    const parts = splitUrl(base.url)
+    const extra = this.extras.get(cdpId)
+    this.extras.delete(cdpId)
+    const req: NetworkRequest = {
+      id: this.ctx.newId(),
+      cdpId,
+      tabId: this.ctx.tabId,
+      sessionId: this.ctx.sessionId,
+      scheme: parts.scheme,
+      host: parts.host,
+      path: parts.path,
+      query: parts.query,
+      headers: [],
+      hasPostData: false,
+      resourceType: 'Other',
+      initiator: { type: 'other' },
+      timestamp: Date.now(),
+      finished: false,
+      inScope: this.ctx.isInScope(base.url),
+      ...base
+    }
+    if (extra?.reqHeaders) req.headers = extra.reqHeaders
+    const hop: Hop = { req, t0 }
+    this.hops.set(cdpId, hop)
+    this.records.set(req.id, req)
+    if (this.records.size > MAX_RECORDS) this.prune()
+    return hop
+  }
+
+  private onRequest(p: any): void {
+    const url: string = p.request?.url ?? ''
+    if (!CAPTURED_SCHEMES.test(url)) return
+    const prev = this.hops.get(p.requestId)
+    let redirectedFrom: string | undefined
+    if (prev && p.redirectResponse) {
+      redirectedFrom = prev.req.id
+      this.applyResponse(prev, p.redirectResponse)
+      prev.req.finished = true
+      prev.req.duration = Math.max(0, (p.timestamp - prev.t0) * 1000)
+      this.finalizeTiming(prev)
+      this.emit(prev.req)
+    }
+    const wallMs = typeof p.wallTime === 'number' ? p.wallTime * 1000 : Date.now()
+    const initiator = flattenInitiator(p.initiator, (id) => this.hops.get(id)?.req.id)
+    const dom = this.ctx.correlate?.(wallMs)
+    if (dom && initiator.type !== 'parser') initiator.dom = dom
+    const hop = this.create(
+      p.requestId,
+      {
+        url,
+        method: p.request.method,
+        headers: cleanHeaders(headersFromObject(p.request.headers)),
+        postData: p.request.postData,
+        hasPostData: !!p.request.hasPostData || !!p.request.postData,
+        resourceType: (p.type as ResourceType) ?? 'Other',
+        initiator,
+        timestamp: wallMs,
+        redirectedFrom
+      },
+      p.timestamp
+    )
+    this.emit(hop.req)
+  }
+
+  private onRequestExtra(p: any): void {
+    const headers = cleanHeaders(headersFromObject(p.headers))
+    const hop = this.hops.get(p.requestId)
+    if (hop) {
+      // Only the extra-info for the *current* hop is meaningful; a stale one is harmless to apply too.
+      this.touch(hop, (r) => (r.headers = headers))
+    } else {
+      this.extras.set(p.requestId, { ...this.extras.get(p.requestId), reqHeaders: headers })
+    }
+  }
+
+  private applyResponse(hop: Hop, res: any): void {
+    const extra = this.extras.get(hop.req.cdpId)
+    const t: RawTiming | undefined = res.timing
+    hop.rawTiming = t
+    hop.req.response = {
+      status: res.status,
+      statusText: res.statusText ?? '',
+      protocol: res.protocol ?? '',
+      headers: extra?.resHeaders ?? headersFromObject(res.headers),
+      mimeType: res.mimeType ?? '',
+      remoteAddress: res.remoteIPAddress ? `${res.remoteIPAddress}:${res.remotePort ?? ''}` : undefined,
+      fromCache: !!res.fromDiskCache || !!res.fromServiceWorker || !!res.fromPrefetchCache,
+      size: typeof res.encodedDataLength === 'number' && res.encodedDataLength > 0 ? res.encodedDataLength : undefined,
+      bodySize: 0
+    }
+    if (extra) {
+      extra.resHeaders = undefined
+    }
+  }
+
+  private onResponse(p: any): void {
+    const hop = this.hops.get(p.requestId)
+    if (!hop) return
+    this.touch(hop, (r) => {
+      this.applyResponse(hop, p.response)
+      if (p.type) r.resourceType = p.type
+    })
+  }
+
+  private onResponseExtra(p: any): void {
+    const headers = headersFromObject(p.headers)
+    const hop = this.hops.get(p.requestId)
+    if (hop?.req.response) {
+      this.touch(hop, (r) => (r.response!.headers = headers))
+    } else {
+      this.extras.set(p.requestId, { ...this.extras.get(p.requestId), resHeaders: headers, resStatusText: p.statusText })
+    }
+  }
+
+  private onData(p: any): void {
+    const hop = this.hops.get(p.requestId)
+    if (!hop?.req.response) return
+    hop.req.response.bodySize = (hop.req.response.bodySize ?? 0) + (p.dataLength ?? 0)
+    // No emit per chunk: the final loadingFinished update carries the totals.
+  }
+
+  private finalizeTiming(hop: Hop): void {
+    const r = hop.req
+    const t = hop.rawTiming
+    if (!r.response || !t) return
+    const span = (a: number, b: number) => (a >= 0 && b >= 0 ? Math.max(0, b - a) : 0)
+    const headersAt = t.receiveHeadersEnd >= 0 ? t.receiveHeadersEnd : 0
+    const queuedMs = Math.max(0, (t.requestTime - hop.t0) * 1000)
+    const total = r.duration ?? 0
+    const ssl = span(t.sslStart, t.sslEnd)
+    r.response.timing = {
+      startTime: r.timestamp,
+      dnsMs: span(t.dnsStart, t.dnsEnd),
+      connectMs: Math.max(0, span(t.connectStart, t.connectEnd) - ssl),
+      sslMs: ssl,
+      sendMs: span(t.sendStart, t.sendEnd),
+      waitMs: span(t.sendEnd, t.receiveHeadersEnd),
+      receiveMs: Math.max(0, total - queuedMs - headersAt),
+      totalMs: total
+    }
+  }
+
+  private onFinished(p: any): void {
+    const hop = this.hops.get(p.requestId)
+    if (!hop) return
+    this.touch(hop, (r) => {
+      r.finished = true
+      r.duration = Math.max(0, (p.timestamp - hop.t0) * 1000)
+      if (r.response) {
+        if (typeof p.encodedDataLength === 'number') r.response.size = p.encodedDataLength
+        if (!r.response.bodySize) r.response.bodySize = undefined
+      }
+      this.finalizeTiming(hop)
+    })
+  }
+
+  private onFailed(p: any): void {
+    const hop = this.hops.get(p.requestId)
+    if (!hop) return
+    this.touch(hop, (r) => {
+      r.finished = true
+      r.failed = p.blockedReason ? `blocked: ${p.blockedReason}` : p.canceled ? 'canceled' : p.errorText || 'failed'
+      r.duration = Math.max(0, (p.timestamp - hop.t0) * 1000)
+    })
+  }
+
+  // ---- WebSocket --------------------------------------------------------
+
+  private onWsCreated(p: any): void {
+    if (!CAPTURED_SCHEMES.test(p.url ?? '')) return
+    const hop = this.create(
+      p.requestId,
+      { url: p.url, method: 'GET', resourceType: 'WebSocket', initiator: flattenInitiator(p.initiator, () => undefined) },
+      0
+    )
+    this.emit(hop.req)
+  }
+
+  private onWsHandshakeRequest(p: any): void {
+    const hop = this.hops.get(p.requestId)
+    if (!hop) return
+    hop.t0 = p.timestamp
+    this.touch(hop, (r) => {
+      r.headers = cleanHeaders(headersFromObject(p.request?.headers))
+      if (typeof p.wallTime === 'number') r.timestamp = p.wallTime * 1000
+    })
+  }
+
+  private onWsHandshakeResponse(p: any): void {
+    const hop = this.hops.get(p.requestId)
+    if (!hop) return
+    this.touch(hop, (r) => {
+      r.response = {
+        status: p.response.status,
+        statusText: p.response.statusText ?? '',
+        protocol: 'websocket',
+        headers: headersFromObject(p.response.headers),
+        mimeType: 'websocket',
+        fromCache: false
+      }
+    })
+  }
+
+  private onWsClosed(p: any): void {
+    const hop = this.hops.get(p.requestId)
+    if (!hop) return
+    this.touch(hop, (r) => {
+      r.finished = true
+      r.duration = Math.max(0, (p.timestamp - hop.t0) * 1000)
+    })
+  }
+}

@@ -1,0 +1,65 @@
+import { Menu, app, type MenuItemConstructorOptions } from 'electron'
+import type { ShortcutName } from '@shared/ipc'
+
+export interface MenuActions {
+  newTab(): void
+  closeTab(): void
+  reload(): void
+  hardReload(): void
+  back(): void
+  forward(): void
+  newProject(): void
+  shortcut(name: ShortcutName): void
+}
+
+/** Application menu. Accelerators here also work while the inspected page has focus. */
+export function installMenu(a: MenuActions): void {
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: app.name,
+      submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }]
+    },
+    {
+      label: 'File',
+      submenu: [
+        { label: 'New Tab', accelerator: 'CmdOrCtrl+T', click: a.newTab },
+        { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: a.closeTab },
+        { label: 'New Project…', accelerator: 'CmdOrCtrl+Shift+N', click: a.newProject },
+        { type: 'separator' },
+        { label: 'Open Location', accelerator: 'CmdOrCtrl+L', click: () => a.shortcut('focusAddress') }
+      ]
+    },
+    {
+      label: 'Edit',
+      submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }]
+    },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: a.reload },
+        { label: 'Hard Reload', accelerator: 'CmdOrCtrl+Alt+R', click: a.hardReload },
+        { type: 'separator' },
+        { label: 'Toggle Security Panel', accelerator: 'CmdOrCtrl+\\', click: () => a.shortcut('toggleTraffic') },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        ...(app.isPackaged ? [] : ([{ type: 'separator' }, { role: 'toggleDevTools' }] as MenuItemConstructorOptions[]))
+      ]
+    },
+    {
+      label: 'History',
+      submenu: [
+        { label: 'Back', accelerator: 'CmdOrCtrl+[', click: a.back },
+        { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: a.forward }
+      ]
+    },
+    {
+      label: 'Security',
+      submenu: [
+        { label: 'Search Network', accelerator: 'CmdOrCtrl+K', click: () => a.shortcut('focusSearch') },
+        { label: 'Send Selected Request to Replay', accelerator: 'CmdOrCtrl+Shift+R', click: () => a.shortcut('sendToReplay') }
+      ]
+    },
+    { role: 'windowMenu' }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}

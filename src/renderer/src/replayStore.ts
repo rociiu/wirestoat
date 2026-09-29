@@ -1,0 +1,115 @@
+import { create } from 'zustand'
+import type { ReplayAttempt, ReplayRequest, ReplayRequestSnapshot } from '@shared/types'
+import { useUi } from './store'
+
+export interface ReplayItem {
+  replay: ReplayRequest
+  /** What is currently in the editor (may differ from the last persisted request). */
+  draft: ReplayRequestSnapshot
+  attempts: ReplayAttempt[]
+  selectedAttemptId: string | null
+  sending: boolean
+  loaded: boolean
+}
+
+interface ReplayState {
+  items: ReplayItem[]
+  activeId: string | null
+  init(replays: ReplayRequest[]): void
+  add(replay: ReplayRequest): void
+  remove(id: string): void
+  setActive(id: string): void
+  setDraft(id: string, draft: ReplayRequestSnapshot): void
+  rename(id: string, name: string): void
+  send(id: string): Promise<void>
+  selectAttempt(id: string, attemptId: string): void
+}
+
+const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function patch(items: ReplayItem[], id: string, fn: (i: ReplayItem) => Partial<ReplayItem>): ReplayItem[] {
+  return items.map((i) => (i.replay.id === id ? { ...i, ...fn(i) } : i))
+}
+
+export const useReplay = create<ReplayState>((set, get) => ({
+  items: [],
+  activeId: null,
+
+  init: (replays) => {
+    set({
+      items: replays.map((r) => ({ replay: r, draft: r.request, attempts: [], selectedAttemptId: null, sending: false, loaded: false })),
+      activeId: replays[0]?.id ?? null
+    })
+    for (const r of replays) void loadAttempts(r.id)
+  },
+
+  add: (replay) => {
+    set((s) => ({
+      items: [...s.items, { replay, draft: replay.request, attempts: [], selectedAttemptId: null, sending: false, loaded: true }],
+      activeId: replay.id
+    }))
+  },
+
+  remove: (id) => {
+    void window.tracebit.replay.remove(id)
+    set((s) => {
+      const items = s.items.filter((i) => i.replay.id !== id)
+      return { items, activeId: s.activeId === id ? (items[items.length - 1]?.replay.id ?? null) : s.activeId }
+    })
+  },
+
+  setActive: (activeId) => set({ activeId }),
+
+  setDraft: (id, draft) => {
+    set((s) => ({ items: patch(s.items, id, () => ({ draft })) }))
+    // Persist edits shortly after typing stops so a restart restores the editor.
+    clearTimeout(persistTimers.get(id))
+    persistTimers.set(
+      id,
+      setTimeout(() => void window.tracebit.replay.update(id, { request: draft }), 500)
+    )
+  },
+
+  rename: (id, name) => {
+    set((s) => ({ items: patch(s.items, id, (i) => ({ replay: { ...i.replay, name } })) }))
+    void window.tracebit.replay.update(id, { name })
+  },
+
+  send: async (id) => {
+    const item = get().items.find((i) => i.replay.id === id)
+    if (!item || item.sending) return
+    clearTimeout(persistTimers.get(id))
+    set((s) => ({ items: patch(s.items, id, () => ({ sending: true })) }))
+    try {
+      const attempt = await window.tracebit.replay.send(id, item.draft)
+      set((s) => ({
+        items: patch(s.items, id, (i) => ({ attempts: [...i.attempts, attempt], selectedAttemptId: attempt.id, sending: false }))
+      }))
+    } catch (e) {
+      set((s) => ({ items: patch(s.items, id, () => ({ sending: false })) }))
+      useUi.getState().notify(`Send failed: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  },
+
+  selectAttempt: (id, attemptId) => {
+    const item = get().items.find((i) => i.replay.id === id)
+    const attempt = item?.attempts.find((a) => a.id === attemptId)
+    if (!item || !attempt) return
+    // Clicking an attempt restores both its request (into the editor) and its response.
+    set((s) => ({ items: patch(s.items, id, () => ({ selectedAttemptId: attemptId, draft: attempt.request })) }))
+  }
+}))
+
+async function loadAttempts(id: string): Promise<void> {
+  const attempts = await window.tracebit.replay.attempts(id)
+  useReplay.setState((s) => ({
+    items: patch(s.items, id, () => ({ attempts, loaded: true, selectedAttemptId: attempts[attempts.length - 1]?.id ?? null }))
+  }))
+}
+
+/** Create a Replay from a captured request and show it. */
+export async function sendToReplay(requestId: string): Promise<void> {
+  const replay = await window.tracebit.replay.create({ fromRequestId: requestId })
+  useReplay.getState().add(replay)
+  useUi.getState().showWorkspace('replay')
+}
