@@ -195,3 +195,21 @@
   border: 1px solid rgba(217, 164, 91, 0.3);
   border-radius: var(--radius);
 }
+
+/* Replay's Requests / Compare switch sits at the start of the row it controls. */
+.rp-lead {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 0 10px 0 2px;
+  margin-right: 6px;
+  align-self: stretch;
+  border-right: 1px solid var(--border);
+}
+.rp-tabs .rp-lead {
+  padding-bottom: 6px;
+}
+.cmp-pick .rp-lead {
+  align-self: center;
+  height: 22px;
+}

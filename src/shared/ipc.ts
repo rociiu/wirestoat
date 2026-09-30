@@ -83,7 +83,15 @@ export interface TracebitApi {
   }
 }
 
-export type ShortcutName = 'focusAddress' | 'focusSearch' | 'sendToReplay' | 'sendReplay' | 'toggleTraffic' | 'newProject'
+export type ShortcutName =
+  | 'focusAddress'
+  | 'focusSearch'
+  | 'sendToReplay'
+  | 'sendReplay'
+  | 'toggleTraffic'
+  | 'maximizePanel'
+  | 'palette'
+  | 'newProject'
 
 export const CH = {
   invoke: 'tracebit:invoke',

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useUi } from '@/store'
 import { useOverlay } from './Menu'
 import { applyAppSnapshot } from '@/lib/snapshot'
+import { Settings } from './Settings'
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   useOverlay(true)
@@ -70,7 +71,7 @@ function TextPrompt({
 }
 
 export function Dialogs() {
-  const { dialog, openDialog, project, sessions, projects, setProjects, setSessions, notify } = useUi()
+  const { dialog, openDialog, project, setSessions, notify } = useUi()
   const api = window.tracebit
   const close = () => openDialog(null)
   if (!dialog) return null
@@ -87,22 +88,11 @@ export function Dialogs() {
           onSubmit={(name) => void api.project.create(name).then((s) => (applyAppSnapshot(s), notify(`Created ${name}`)))}
         />
       )
-    case 'renameProject':
+    case 'newIdentity':
       return (
         <TextPrompt
-          title="Rename Project"
-          label="Project name"
-          initial={project?.name}
-          confirm="Rename"
-          onClose={close}
-          onSubmit={(name) => project && void api.project.rename(project.id, name).then(setProjects)}
-        />
-      )
-    case 'newSession':
-      return (
-        <TextPrompt
-          title="New Session"
-          label="Session name (e.g. User A, Anonymous)"
+          title="New Identity"
+          label="Identity name (e.g. Alice, Admin, Anonymous)"
           initial=""
           confirm="Create"
           extra={{ key: 'ephemeral', label: 'Ephemeral — wiped when Tracebit quits' }}
@@ -110,7 +100,7 @@ export function Dialogs() {
           onSubmit={(name, ephemeral) =>
             void api.session.create(name, ephemeral).then((s) => {
               setSessions([...useUi.getState().sessions, s])
-              notify(`Session “${s.name}” created`)
+              notify(`Identity “${s.name}” created`)
             })
           }
         />
@@ -119,8 +109,7 @@ export function Dialogs() {
       return (
         <Modal title="Delete project?" onClose={close}>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            “{project?.name}” and its captured traffic, scope and Replay history will be removed from this computer. Browser session data is not
-            erased.
+            “{project?.name}” and its captured traffic, scope and Replay history will be removed from this computer. Identity browser data is not erased.
           </p>
           <div className="actions">
             <button className="btn" onClick={close}>Cancel</button>
@@ -136,31 +125,7 @@ export function Dialogs() {
           </div>
         </Modal>
       )
-    case 'sessions':
-      return (
-        <Modal title="Sessions" onClose={close}>
-          <p style={{ margin: '0 0 10px', color: 'var(--text-muted)' }}>
-            Each session has its own cookies, storage and cache. Deleting one closes its tabs.
-          </p>
-          {sessions.map((s) => (
-            <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0' }}>
-              <span className="dot" style={{ background: s.color }} />
-              <span style={{ flex: 1 }}>{s.name}{s.ephemeral ? ' · ephemeral' : ''}</span>
-              <button
-                className="btn sm danger"
-                disabled={sessions.length <= 1}
-                onClick={() => void api.session.remove(s.id).then(setSessions)}
-              >
-                Delete
-              </button>
-            </div>
-          ))}
-          <div className="actions">
-            <button className="btn" onClick={() => openDialog({ kind: 'newSession' })}>New Session…</button>
-            <button className="btn primary" onClick={close}>Done</button>
-          </div>
-        </Modal>
-      )
+    case 'settings':
+      return <Settings section={dialog.section} />
   }
-  void projects
 }

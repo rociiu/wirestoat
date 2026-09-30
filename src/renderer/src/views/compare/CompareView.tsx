@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { compareResponses, diffHeaders, diffLines, tryParseJson, type CompareResult } from '@shared/diff'
 import { formatBytes, formatDuration } from '@shared/format'
 import { formatRawRequest } from '@shared/http'
@@ -129,7 +129,7 @@ function RequestDiff({ a, b }: { a: SideData; b: SideData }) {
   )
 }
 
-export function CompareView() {
+export function CompareView({ lead }: { lead?: ReactNode }) {
   const { a, b, setPair } = usePicker()
   const items = useReplay((s) => s.items)
   const requests = useTraffic((s) => s.version && s.map)
@@ -161,6 +161,7 @@ export function CompareView() {
   return (
     <div className="compare-view">
       <div className="cmp-pick">
+        {lead && <div className="rp-lead">{lead}</div>}
         <span className="who">A</span>{selectFor('a')}
         <button className="btn sm" onClick={() => setPair(b, a)} title="Swap A and B">⇄</button>
         <span className="who">B</span>{selectFor('b')}
@@ -170,7 +171,7 @@ export function CompareView() {
           <div className="panel-empty">
             <div>
               <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>Pick two responses to compare</p>
-              <p className="muted" style={{ margin: 0 }}>Use the selectors above, tick two attempts in Replay history, or right-click a request → <b>Compare With…</b></p>
+              <p className="muted" style={{ margin: 0 }}>Use the selectors above, tick two attempts in Replay history, or right-click a request in Traffic → <b>Compare With…</b></p>
             </div>
           </div>
         ) : (

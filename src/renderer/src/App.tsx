@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
-import { BottomBar } from './components/BottomBar'
 import { Dialogs } from './components/Dialogs'
 import { ComparePicker } from './views/compare/ComparePicker'
 import { PageArea } from './components/PageArea'
+import { Palette } from './components/Palette'
+import { StatusBar } from './components/StatusBar'
 import { Panel } from './components/Panel'
 import { TabStrip } from './components/TabStrip'
 import { Toolbar } from './components/Toolbar'
@@ -11,11 +12,13 @@ import { useTraffic } from './traffic'
 import { applyAppSnapshot } from './lib/snapshot'
 import { sendToDecoder } from './decoderStore'
 import { useNet } from './netStore'
+import { focusTrafficFilter } from './lib/actions'
 import { sendToReplay } from './replayStore'
 
 export function App() {
   const ready = useUi((s) => s.ready)
   const toast = useUi((s) => s.toast)
+  const dockBottom = useUi((s) => s.dock === 'bottom')
 
   useEffect(() => {
     const api = window.tracebit
@@ -33,18 +36,13 @@ export function App() {
       api.on.shortcut((name) => {
         if (name === 'newProject') openDialog({ kind: 'newProject' })
         if (name === 'toggleTraffic') togglePanel()
-        if (name === 'focusSearch') {
-          useUi.getState().showWorkspace('network')
-          setTimeout(() => {
-            const input = document.querySelector<HTMLInputElement>('.net-toolbar .search input')
-            input?.focus()
-            input?.select()
-          }, 0)
-        }
+        if (name === 'maximizePanel') useUi.getState().toggleMaximized()
+        if (name === 'palette') useUi.getState().setPaletteOpen(!useUi.getState().paletteOpen)
+        if (name === 'focusSearch') focusTrafficFilter()
         if (name === 'sendToReplay') {
           const id = useNet.getState().selectedId
           if (id) void sendToReplay(id)
-          else useUi.getState().notify('Select a request in Network first')
+          else useUi.getState().notify('Select a request in Traffic first')
         }
       })
     ]
@@ -56,13 +54,14 @@ export function App() {
     <div className="app">
       <TabStrip />
       <Toolbar />
-      <div className="main">
+      <div className={`main${dockBottom ? ' dock-bottom' : ''}`}>
         <PageArea />
         <Panel />
       </div>
-      <BottomBar />
+      <StatusBar />
       <Dialogs />
       <ComparePicker />
+      <Palette />
       {toast && <div className="toast">{toast}</div>}
     </div>
   )

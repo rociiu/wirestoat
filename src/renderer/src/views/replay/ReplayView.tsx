@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Header, ReplayAttempt, ReplayRequestSnapshot } from '@shared/types'
 import { attemptSummary } from '@shared/replay'
 import { buildCookieHeader, formatRawRequest, getHeader, getHeaders, paramsOf, parseCookieHeader, parseRawRequest, setHeader, withParams } from '@shared/http'
 import { formatBytes, formatDuration } from '@shared/format'
-import { useReplay, type ReplayItem } from '@/replayStore'
+import { newBlankReplay, useReplay, type ReplayItem } from '@/replayStore'
 import { useUi } from '@/store'
 import { hasScope, isInScope } from '@shared/scope'
 import { Icon } from '@/components/Icon'
@@ -163,7 +163,7 @@ function Attempts({ item }: { item: ReplayItem }) {
   const showWorkspace = useUi((s) => s.showWorkspace)
   const compare = (a: ReplayAttempt, b: ReplayAttempt) => {
     setPair({ kind: 'attempt', replayId: item.replay.id, attemptId: a.id }, { kind: 'attempt', replayId: item.replay.id, attemptId: b.id })
-    showWorkspace('compare')
+    showWorkspace('replay', 'compare')
   }
   const byId = (id: string) => item.attempts.find((a) => a.id === id)!
   const toggle = (id: string) => setChecked((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id].slice(-2)))
@@ -202,7 +202,7 @@ function Attempts({ item }: { item: ReplayItem }) {
   )
 }
 
-export function ReplayView() {
+export function ReplayView({ lead }: { lead?: ReactNode }) {
   const { items, activeId, setActive, remove, rename, send } = useReplay()
   const workspaceTab = useUi((s) => s.workspaceTab)
   const item = items.find((i) => i.replay.id === activeId)
@@ -219,18 +219,16 @@ export function ReplayView() {
     return () => window.removeEventListener('keydown', onKey)
   }, [workspaceTab, activeId, send])
 
-  const newBlank = async () => {
-    const replay = await window.tracebit.replay.create({ request: { method: 'GET', url: 'https://', headers: [], body: '' }, name: 'New request' })
-    useReplay.getState().add(replay)
-  }
-
   if (!items.length) {
     return (
-      <div className="panel-empty">
-        <div>
-          <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>Nothing to replay yet</p>
-          <p className="muted" style={{ margin: '0 0 12px' }}>Right-click a request in Network and choose <b>Send to Replay</b>, or press <span className="kbd">⇧⌘R</span> with one selected.</p>
-          <button className="btn" onClick={() => void newBlank()}>New blank request</button>
+      <div className="replay-view">
+        <div className="rp-tabs">{lead}</div>
+        <div className="panel-empty">
+          <div>
+            <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>Nothing to replay yet</p>
+            <p className="muted" style={{ margin: '0 0 12px' }}>Right-click a request in Traffic and choose <b>Send to Replay</b>, or press <span className="kbd">⇧⌘R</span> with one selected.</p>
+            <button className="btn" onClick={() => void newBlankReplay()}>New blank request</button>
+          </div>
         </div>
       </div>
     )
@@ -240,6 +238,7 @@ export function ReplayView() {
   return (
     <div className="replay-view">
       <div className="rp-tabs">
+        {lead && <div className="rp-lead">{lead}</div>}
         {items.map((i) => (
           <div key={i.replay.id} className={`rp-tab${i.replay.id === activeId ? ' on' : ''}`} onClick={() => setActive(i.replay.id)}>
             <input
@@ -255,7 +254,7 @@ export function ReplayView() {
             </button>
           </div>
         ))}
-        <button className="icon-btn sm" onClick={() => void newBlank()} aria-label="New replay tab"><Icon name="plus" size={12} /></button>
+        <button className="icon-btn sm" onClick={() => void newBlankReplay()} aria-label="New replay tab"><Icon name="plus" size={12} /></button>
         <span className="grow" />
         {item && (
           <button className="btn sm ghost" onClick={() => copyText(formatRawRequest(item.draft), 'Request copied')}>

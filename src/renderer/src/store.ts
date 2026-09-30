@@ -1,27 +1,56 @@
 import { create } from 'zustand'
 import type { AppSnapshot, BrowserSession, BrowserTab, Project, ScopeRule } from '@shared/types'
 
-export type WorkspaceTab = 'network' | 'replay' | 'storage' | 'decoder' | 'compare'
+/** Top-level workspaces in the security panel. New features become sub-views, not new workspaces. */
+export type WorkspaceTab = 'traffic' | 'replay' | 'page' | 'decoder'
+
+/** The sub-view shown inside each workspace. */
+export interface SubViews {
+  traffic: 'requests'
+  replay: 'requests' | 'compare'
+  page: 'cookies' | 'local' | 'session'
+  decoder: 'decoder'
+}
+
+export type SettingsSection = 'scope' | 'identities' | 'project'
+export type Dock = 'right' | 'bottom'
 
 export type DialogState =
   | { kind: 'newProject' }
-  | { kind: 'renameProject' }
   | { kind: 'deleteProject' }
-  | { kind: 'newSession' }
-  | { kind: 'sessions' }
+  | { kind: 'newIdentity' }
+  | { kind: 'settings'; section: SettingsSection }
   | null
 
 const PANEL_KEY = 'tracebit.panel'
 
-function loadPanel(): { width: number; collapsed: boolean } {
+interface PanelLayout {
+  width: number
+  height: number
+  collapsed: boolean
+  dock: Dock
+  maximized: boolean
+}
+
+function loadPanel(): PanelLayout {
+  const fallback: PanelLayout = { width: 560, height: 340, collapsed: false, dock: 'right', maximized: false }
   try {
     const v = JSON.parse(localStorage.getItem(PANEL_KEY) ?? '')
-    if (typeof v.width === 'number') return { width: v.width, collapsed: !!v.collapsed }
+    if (typeof v.width === 'number')
+      return {
+        width: v.width,
+        height: typeof v.height === 'number' ? v.height : fallback.height,
+        collapsed: !!v.collapsed,
+        dock: v.dock === 'bottom' ? 'bottom' : 'right',
+        maximized: !!v.maximized
+      }
   } catch {
     /* first run */
   }
-  return { width: 560, collapsed: false }
+  return fallback
 }
+
+const initialPanel = loadPanel()
 
 interface UiState {
   ready: boolean
@@ -33,8 +62,13 @@ interface UiState {
   activeTabId: string | null
 
   panelWidth: number
+  panelHeight: number
   panelCollapsed: boolean
+  dock: Dock
+  maximized: boolean
   workspaceTab: WorkspaceTab
+  subViews: SubViews
+  paletteOpen: boolean
   overlays: number
   dialog: DialogState
   toast: string | null
@@ -44,9 +78,14 @@ interface UiState {
   setScope(scope: ScopeRule[]): void
   setSessions(sessions: BrowserSession[]): void
   setProjects(projects: Project[]): void
-  setPanel(width: number, collapsed?: boolean): void
+  setPanel(patch: Partial<PanelLayout>): void
   togglePanel(): void
-  showWorkspace(tab: WorkspaceTab): void
+  toggleMaximized(): void
+  setDock(dock: Dock): void
+  showWorkspace<T extends WorkspaceTab>(tab: T, sub?: SubViews[T]): void
+  setSubView<T extends WorkspaceTab>(tab: T, sub: SubViews[T]): void
+  setPaletteOpen(open: boolean): void
+  openSettings(section?: SettingsSection): void
   pushOverlay(): void
   popOverlay(): void
   openDialog(d: DialogState): void
@@ -64,9 +103,14 @@ export const useUi = create<UiState>((set, get) => ({
   tabs: [],
   activeTabId: null,
 
-  panelWidth: loadPanel().width,
-  panelCollapsed: loadPanel().collapsed,
-  workspaceTab: 'network',
+  panelWidth: initialPanel.width,
+  panelHeight: initialPanel.height,
+  panelCollapsed: initialPanel.collapsed,
+  dock: initialPanel.dock,
+  maximized: initialPanel.maximized,
+  workspaceTab: 'traffic',
+  subViews: { traffic: 'requests', replay: 'requests', page: 'cookies', decoder: 'decoder' },
+  paletteOpen: false,
   overlays: 0,
   dialog: null,
   toast: null,
@@ -85,23 +129,29 @@ export const useUi = create<UiState>((set, get) => ({
   setScope: (scope) => set({ scope }),
   setSessions: (sessions) => set({ sessions }),
   setProjects: (projects) => set({ projects, project: projects.find((p) => p.id === get().project?.id) ?? get().project }),
-  setPanel: (width, collapsed) => {
-    const next = { width, collapsed: collapsed ?? get().panelCollapsed }
+  setPanel: (patch) => {
+    const { panelWidth, panelHeight, panelCollapsed, dock, maximized } = get()
+    const next: PanelLayout = { width: panelWidth, height: panelHeight, collapsed: panelCollapsed, dock, maximized, ...patch }
     try {
       localStorage.setItem(PANEL_KEY, JSON.stringify(next))
     } catch {
       /* storage unavailable */
     }
-    set({ panelWidth: next.width, panelCollapsed: next.collapsed })
+    set({ panelWidth: next.width, panelHeight: next.height, panelCollapsed: next.collapsed, dock: next.dock, maximized: next.maximized })
   },
-  togglePanel: () => get().setPanel(get().panelWidth, !get().panelCollapsed),
-  showWorkspace: (tab) => {
-    const { panelCollapsed, panelWidth, setPanel } = get()
-    // Replay / Compare need room for side-by-side panes.
-    const minWidth = tab === 'replay' || tab === 'compare' ? Math.min(760, Math.round(window.innerWidth * 0.7)) : 0
-    set({ workspaceTab: tab })
-    if (panelCollapsed || panelWidth < minWidth) setPanel(Math.max(panelWidth, minWidth), false)
+  togglePanel: () => get().setPanel({ collapsed: !get().panelCollapsed }),
+  toggleMaximized: () => get().setPanel({ maximized: !get().maximized, collapsed: false }),
+  setDock: (dock) => get().setPanel({ dock, collapsed: false }),
+  showWorkspace: (tab, sub) => {
+    const { panelCollapsed, panelWidth, dock, setPanel } = get()
+    // Replay / Compare need room for side-by-side panes when docked on the right.
+    const minWidth = tab === 'replay' && dock === 'right' ? Math.min(760, Math.round(window.innerWidth * 0.7)) : 0
+    set((s) => ({ workspaceTab: tab, subViews: sub ? { ...s.subViews, [tab]: sub } : s.subViews }))
+    if (panelCollapsed || panelWidth < minWidth) setPanel({ width: Math.max(panelWidth, minWidth), collapsed: false })
   },
+  setSubView: (tab, sub) => set((s) => ({ subViews: { ...s.subViews, [tab]: sub } })),
+  setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
+  openSettings: (section = 'scope') => set({ dialog: { kind: 'settings', section } }),
   pushOverlay: () => set((s) => ({ overlays: s.overlays + 1 })),
   popOverlay: () => set((s) => ({ overlays: Math.max(0, s.overlays - 1) })),
   openDialog: (dialog) => set({ dialog }),

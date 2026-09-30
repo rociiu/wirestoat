@@ -11,6 +11,11 @@
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
+.cmp-pick .select {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+}
 .who {
   display: inline-grid;
   place-items: center;

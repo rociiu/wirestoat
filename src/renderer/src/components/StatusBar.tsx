@@ -1,0 +1,41 @@
+import { hasScope } from '@shared/scope'
+import { activeTab, useUi } from '@/store'
+import { useTraffic } from '@/traffic'
+
+/**
+ * State only — no tools live here. Every item shows one piece of context
+ * (capture, scope, identity, project) and opens the place where it is edited.
+ */
+export function StatusBar() {
+  const { project, scope, sessions, openSettings, showWorkspace, setPaletteOpen } = useUi()
+  const tab = useUi(activeTab)
+  const total = useTraffic((s) => s.version && s.map.size)
+  const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
+  const rules = scope.filter((r) => r.enabled).length
+
+  return (
+    <footer className="statusbar">
+      <button className="st-item" onClick={() => showWorkspace('traffic', 'requests')} title="Tracebit records every request made by every tab">
+        <span className="dot live" />
+        Capturing
+        <span className="num">{total}</span>
+      </button>
+      <button className={`st-item${hasScope(scope) ? '' : ' warn'}`} onClick={() => openSettings('scope')} title="Hosts you are authorized to test">
+        {hasScope(scope) ? `Scope · ${rules} rule${rules === 1 ? '' : 's'}` : 'No scope set'}
+      </button>
+      {identity && (
+        <button className="st-item" onClick={() => openSettings('identities')} title="Identity used by the current tab">
+          <span className="dot" style={{ background: identity.color }} />
+          {identity.name}
+        </button>
+      )}
+      <button className="st-item" onClick={() => openSettings('project')} title="Project — everything is stored locally">
+        {project?.name}
+      </button>
+      <span className="grow" />
+      <button className="st-item" onClick={() => setPaletteOpen(true)} title="Search traffic and run any command">
+        Search &amp; commands <span className="kbd">⌘K</span>
+      </button>
+    </footer>
+  )
+}

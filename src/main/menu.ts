@@ -40,6 +40,7 @@ export function installMenu(a: MenuActions): void {
         { label: 'Hard Reload', accelerator: 'CmdOrCtrl+Alt+R', click: a.hardReload },
         { type: 'separator' },
         { label: 'Toggle Security Panel', accelerator: 'CmdOrCtrl+\\', click: () => a.shortcut('toggleTraffic') },
+        { label: 'Maximize Security Panel', accelerator: 'CmdOrCtrl+Shift+\\', click: () => a.shortcut('maximizePanel') },
         { type: 'separator' },
         { role: 'togglefullscreen' },
         ...(app.isPackaged ? [] : ([{ type: 'separator' }, { role: 'toggleDevTools' }] as MenuItemConstructorOptions[]))
@@ -55,7 +56,8 @@ export function installMenu(a: MenuActions): void {
     {
       label: 'Security',
       submenu: [
-        { label: 'Search Network', accelerator: 'CmdOrCtrl+K', click: () => a.shortcut('focusSearch') },
+        { label: 'Command Palette…', accelerator: 'CmdOrCtrl+K', click: () => a.shortcut('palette') },
+        { label: 'Filter Traffic', accelerator: 'CmdOrCtrl+F', click: () => a.shortcut('focusSearch') },
         { label: 'Send Selected Request to Replay', accelerator: 'CmdOrCtrl+Shift+R', click: () => a.shortcut('sendToReplay') }
       ]
     },

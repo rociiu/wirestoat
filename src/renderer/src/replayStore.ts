@@ -111,5 +111,11 @@ async function loadAttempts(id: string): Promise<void> {
 export async function sendToReplay(requestId: string): Promise<void> {
   const replay = await window.tracebit.replay.create({ fromRequestId: requestId })
   useReplay.getState().add(replay)
-  useUi.getState().showWorkspace('replay')
+  useUi.getState().showWorkspace('replay', 'requests')
+}
+
+export async function newBlankReplay(): Promise<void> {
+  const replay = await window.tracebit.replay.create({ request: { method: 'GET', url: 'https://', headers: [], body: '' }, name: 'New request' })
+  useReplay.getState().add(replay)
+  useUi.getState().showWorkspace('replay', 'requests')
 }

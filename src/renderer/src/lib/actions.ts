@@ -6,7 +6,8 @@ import { copyText } from './clipboard'
 import { requestText } from './message'
 import { sendToDecoder } from '@/decoderStore'
 import { useNet } from '@/netStore'
-import { useUi } from '@/store'
+import { activeTab, useUi } from '@/store'
+import { useTraffic } from '@/traffic'
 
 async function bodyOf(req: NetworkRequest): Promise<string> {
   return req.postData ?? (req.hasPostData ? ((await window.tracebit.traffic.getPostData(req.id)) ?? '') : '')
@@ -35,4 +36,61 @@ export function filterByHost(req: NetworkRequest): void {
   const net = useNet.getState()
   const q = net.query.replace(/(^|\s)-?host:\S+/g, '').trim()
   net.setQuery(`${q} host:${req.host}`.trim())
+}
+
+/* ---- app-level commands shared by menus and the command palette ---------- */
+
+export function clearTraffic(): void {
+  const { allTabs, select } = useNet.getState()
+  const id = allTabs ? undefined : activeTab(useUi.getState())?.id
+  void window.tracebit.traffic.clear(id).then(() => useTraffic.getState().clear(id))
+  select(null)
+}
+
+export function focusTrafficFilter(): void {
+  useUi.getState().showWorkspace('traffic', 'requests')
+  setTimeout(() => {
+    const input = document.querySelector<HTMLInputElement>('.net-toolbar .search input')
+    input?.focus()
+    input?.select()
+  }, 0)
+}
+
+/** Show a captured request in Traffic, widening the list to every tab if needed. */
+export function revealRequest(req: NetworkRequest): void {
+  const net = useNet.getState()
+  if (req.tabId !== useUi.getState().activeTabId) net.setAllTabs(true)
+  // The row must actually be visible, so drop filters that could hide it.
+  net.setQuery('')
+  net.setQuick('all')
+  net.setOnlyInScope(false)
+  net.select(req.id)
+  useUi.getState().showWorkspace('traffic', 'requests')
+}
+
+/** Open the current page (or a blank tab) in a new tab that uses another identity. */
+export function openPageAs(sessionId: string): void {
+  const tab = activeTab(useUi.getState())
+  const url = tab && tab.url !== 'about:blank' ? tab.url : undefined
+  void window.tracebit.tab.create({ url, sessionId })
+}
+
+export function setTabIdentity(sessionId: string): void {
+  const tab = activeTab(useUi.getState())
+  if (tab) void window.tracebit.tab.setSession(tab.id, sessionId)
+}
+
+export function currentHost(): string | null {
+  const url = activeTab(useUi.getState())?.url
+  if (!url?.startsWith('http')) return null
+  try {
+    return new URL(url).host
+  } catch {
+    return null
+  }
+}
+
+export function addToScope(pattern: string): void {
+  const { setScope, notify } = useUi.getState()
+  void window.tracebit.scope.add(pattern, 'include').then((rules) => (setScope(rules), notify(`${pattern} added to scope`)))
 }

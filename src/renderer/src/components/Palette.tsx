@@ -1,0 +1,211 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { hasScope, isInScope } from '@shared/scope'
+import type { NetworkRequest } from '@shared/types'
+import { activeTab, useUi } from '@/store'
+import { useTraffic } from '@/traffic'
+import { useNet } from '@/netStore'
+import { newBlankReplay, sendToReplay, useReplay } from '@/replayStore'
+import { applyAppSnapshot } from '@/lib/snapshot'
+import { statusText } from '@/lib/requests'
+import * as actions from '@/lib/actions'
+import { useOverlay } from './Menu'
+import { Icon } from './Icon'
+
+interface Command {
+  group: string
+  label: string
+  detail?: string
+  hint?: string
+  run(): void
+}
+
+const MAX_REQUESTS = 8
+
+function commands(): Command[] {
+  const ui = useUi.getState()
+  const tab = activeTab(ui)
+  const identity = ui.sessions.find((s) => s.id === tab?.sessionId)
+  const host = actions.currentHost()
+  const api = window.tracebit
+  const out: Command[] = [
+    { group: 'Go to', label: 'Traffic', detail: 'Captured requests', run: () => ui.showWorkspace('traffic', 'requests') },
+    { group: 'Go to', label: 'Replay', detail: 'Edit and resend requests', run: () => ui.showWorkspace('replay', 'requests') },
+    { group: 'Go to', label: 'Compare', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
+    { group: 'Go to', label: 'Cookies', detail: 'Page', run: () => ui.showWorkspace('page', 'cookies') },
+    { group: 'Go to', label: 'Local Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'local') },
+    { group: 'Go to', label: 'Session Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'session') },
+    { group: 'Go to', label: 'Decoder', detail: 'JWT, Base64, URL', run: () => ui.showWorkspace('decoder') },
+
+    { group: 'Traffic', label: 'Filter traffic', hint: '⌘F', run: actions.focusTrafficFilter },
+    {
+      group: 'Traffic',
+      label: 'Send selected request to Replay',
+      hint: '⇧⌘R',
+      run: () => {
+        const id = useNet.getState().selectedId
+        if (id) void sendToReplay(id)
+        else ui.notify('Select a request in Traffic first')
+      }
+    },
+    { group: 'Traffic', label: 'Clear captured requests', run: actions.clearTraffic },
+    { group: 'Replay', label: 'New blank Replay request', run: () => void newBlankReplay() },
+
+    ...(host && tab && (!hasScope(ui.scope) || !isInScope(ui.scope, tab.url))
+      ? [{ group: 'Scope', label: `Add ${host} to scope`, run: () => actions.addToScope(host) }]
+      : []),
+    { group: 'Scope', label: 'Edit scope…', run: () => ui.openSettings('scope') },
+
+    ...ui.sessions
+      .filter((s) => s.id !== identity?.id)
+      .flatMap((s) => [
+        { group: 'Identity', label: `Use ${s.name} in this tab`, run: () => actions.setTabIdentity(s.id) },
+        { group: 'Identity', label: `Open this page as ${s.name}`, run: () => actions.openPageAs(s.id) }
+      ]),
+    { group: 'Identity', label: 'New identity…', run: () => ui.openDialog({ kind: 'newIdentity' }) },
+    { group: 'Identity', label: 'Manage identities…', run: () => ui.openSettings('identities') },
+
+    { group: 'Browser', label: 'New tab', hint: '⌘T', run: () => void api.tab.create() },
+    { group: 'Browser', label: 'Reload page', hint: '⌘R', run: () => tab && void api.tab.reload(tab.id) },
+
+    { group: 'Panel', label: ui.panelCollapsed ? 'Show panel' : 'Hide panel', hint: '⌘\\', run: ui.togglePanel },
+    { group: 'Panel', label: ui.maximized ? 'Restore panel size' : 'Maximize panel', hint: '⇧⌘\\', run: ui.toggleMaximized },
+    { group: 'Panel', label: ui.dock === 'right' ? 'Dock panel at the bottom' : 'Dock panel on the right', run: () => ui.setDock(ui.dock === 'right' ? 'bottom' : 'right') },
+
+    ...ui.projects
+      .filter((p) => p.id !== ui.project?.id)
+      .map((p) => ({
+        group: 'Project',
+        label: `Switch to ${p.name}`,
+        run: () => void api.project.open(p.id).then((s) => (applyAppSnapshot(s), ui.notify(`Opened ${p.name}`)))
+      })),
+    { group: 'Project', label: 'New project…', hint: '⇧⌘N', run: () => ui.openDialog({ kind: 'newProject' }) },
+    { group: 'Project', label: 'Project settings…', run: () => ui.openSettings('project') }
+  ]
+  return out
+}
+
+/** Every word of the query must appear somewhere in the text. */
+function matches(query: string, text: string): boolean {
+  const t = text.toLowerCase()
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => t.includes(w))
+}
+
+/** Most recent matches, in-scope hosts first (when a scope is set). */
+function searchRequests(query: string): Command[] {
+  const q = query.trim().toLowerCase()
+  if (q.length < 2) return []
+  const { scope } = useUi.getState()
+  const scoped = hasScope(scope)
+  const { map, order } = useTraffic.getState()
+  const inScope: NetworkRequest[] = []
+  const rest: NetworkRequest[] = []
+  for (let i = order.length - 1; i >= 0 && inScope.length < MAX_REQUESTS; i--) {
+    const r = map.get(order[i])
+    if (!r || !`${r.method} ${r.url}`.toLowerCase().includes(q)) continue
+    if (!scoped || isInScope(scope, r.url)) inScope.push(r)
+    else if (rest.length < MAX_REQUESTS) rest.push(r)
+  }
+  return [...inScope, ...rest].slice(0, MAX_REQUESTS).map((r) => ({
+    group: 'Captured requests',
+    label: `${r.method} ${r.path}`,
+    detail: `${r.host} · ${statusText(r)}`,
+    run: () => actions.revealRequest(r)
+  }))
+}
+
+function searchReplays(query: string): Command[] {
+  if (!query.trim()) return []
+  return useReplay
+    .getState()
+    .items.filter((i) => matches(query, `${i.replay.name} ${i.draft.method} ${i.draft.url}`))
+    .slice(0, 5)
+    .map((i) => ({
+      group: 'Replay requests',
+      label: i.replay.name,
+      detail: `${i.draft.method} ${i.draft.url}`,
+      run: () => {
+        useReplay.getState().setActive(i.replay.id)
+        useUi.getState().showWorkspace('replay', 'requests')
+      }
+    }))
+}
+
+export function Palette() {
+  const open = useUi((s) => s.paletteOpen)
+  return open ? <PaletteDialog /> : null
+}
+
+function PaletteDialog() {
+  const setOpen = useUi((s) => s.setPaletteOpen)
+  const [query, setQuery] = useState('')
+  const [index, setIndex] = useState(0)
+  const list = useRef<HTMLDivElement>(null)
+  useOverlay(true)
+
+  const results = useMemo(() => {
+    const cmds = commands().filter((c) => !query.trim() || matches(query, `${c.group} ${c.label} ${c.detail ?? ''}`))
+    return [...cmds, ...searchReplays(query), ...searchRequests(query)]
+  }, [query])
+
+  useEffect(() => setIndex(0), [query])
+  useEffect(() => {
+    list.current?.querySelector('.pal-item.on')?.scrollIntoView({ block: 'nearest' })
+  }, [index])
+
+  const close = () => setOpen(false)
+  const run = (c: Command | undefined) => {
+    if (!c) return
+    close()
+    c.run()
+  }
+
+  let lastGroup = ''
+  return (
+    <div className="overlay-backdrop dim top" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="palette" role="dialog" aria-label="Command palette">
+        <div className="pal-input">
+          <Icon name="search" size={14} />
+          <input
+            autoFocus
+            value={query}
+            spellCheck={false}
+            placeholder="Search captured URLs, views and commands…"
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') close()
+              else if (e.key === 'ArrowDown') (e.preventDefault(), setIndex((i) => Math.min(results.length - 1, i + 1)))
+              else if (e.key === 'ArrowUp') (e.preventDefault(), setIndex((i) => Math.max(0, i - 1)))
+              else if (e.key === 'Enter') (e.preventDefault(), run(results[index]))
+            }}
+          />
+        </div>
+        <div className="pal-list" ref={list}>
+          {results.length === 0 && <div className="muted pad">No matches. Only requests still in memory are searched.</div>}
+          {results.map((c, i) => {
+            const heading = c.group !== lastGroup ? c.group : null
+            lastGroup = c.group
+            return (
+              <div key={`${c.group}:${c.label}:${i}`}>
+                {heading && <div className="pal-group">{heading}</div>}
+                <button className={`pal-item${i === index ? ' on' : ''}`} onMouseMove={() => i !== index && setIndex(i)} onClick={() => run(c)}>
+                  <span className="pal-label">{c.label}</span>
+                  {c.detail && <span className="pal-detail">{c.detail}</span>}
+                  {c.hint && <span className="kbd">{c.hint}</span>}
+                </button>
+              </div>
+            )
+          })}
+        </div>
+        <div className="pal-foot muted small">
+          <span><span className="kbd">↑↓</span> move</span>
+          <span><span className="kbd">↵</span> run</span>
+          <span><span className="kbd">esc</span> close</span>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -4,6 +4,7 @@ import { activeTab, useUi } from '@/store'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
 import { applyAppSnapshot } from '@/lib/snapshot'
+import * as actions from '@/lib/actions'
 
 function displayUrl(url: string): string {
   return url === 'about:blank' ? '' : url
@@ -72,42 +73,53 @@ function AddressBar() {
         }}
       />
       {scoped !== null && (
-        <span className={`badge ${scoped ? 'in' : 'out'}`} title="Scope status of the current page">
+        <button
+          type="button"
+          className={`badge scope-badge ${scoped ? 'in' : 'out'}`}
+          title="Scope status of the current page — click to edit scope"
+          onClick={() => useUi.getState().openSettings('scope')}
+        >
           {scoped ? 'IN SCOPE' : 'OUT OF SCOPE'}
-        </span>
+        </button>
       )}
     </form>
   )
 }
 
-function SessionChip() {
-  const { sessions, tabs, activeTabId, openDialog } = useUi()
+function IdentityChip() {
+  const { sessions, tabs, activeTabId, openDialog, openSettings } = useUi()
   const tab = tabs.find((t) => t.id === activeTabId)
-  const session = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
+  const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
   const menu = useMenu()
-  const api = window.tracebit
-  if (!session) return null
+  if (!identity) return null
+  const others = sessions.filter((s) => s.id !== identity.id)
+  const hasPage = !!tab && tab.url !== 'about:blank'
 
   const items: MenuItem[] = [
-    { heading: 'Use in this tab' },
+    { heading: 'Identity for this tab' },
     ...sessions.map((s) => ({
-      label: `${s.id === session.id ? '● ' : '○ '}${s.name}${s.ephemeral ? ' (ephemeral)' : ''}`,
-      onClick: () => tab && api.tab.setSession(tab.id, s.id)
+      label: `${s.id === identity.id ? '● ' : '○ '}${s.name}${s.ephemeral ? ' (ephemeral)' : ''}`,
+      onClick: () => actions.setTabIdentity(s.id)
     })),
+    ...(others.length
+      ? ([{ separator: true }, { heading: hasPage ? 'Open this page as' : 'New tab as' }] as MenuItem[]).concat(
+          others.map((s) => ({ label: s.name, onClick: () => actions.openPageAs(s.id) }))
+        )
+      : []),
     { separator: true },
-    { heading: 'Open new tab in' },
-    ...sessions.map((s) => ({ label: s.name, onClick: () => api.tab.create({ sessionId: s.id }) })),
-    { separator: true },
-    { label: 'New Session…', onClick: () => openDialog({ kind: 'newSession' }) },
-    { label: 'Manage Sessions…', onClick: () => openDialog({ kind: 'sessions' }) }
+    { label: 'New Identity…', onClick: () => openDialog({ kind: 'newIdentity' }) },
+    { label: 'Manage Identities…', onClick: () => openSettings('identities') }
   ]
 
   return (
     <>
-      <button className="session-chip no-drag" onClick={(e) => menu.openBelow(e.currentTarget)} title="Browser session: separate cookies, storage and cache">
-        <span className="label">Session</span>
-        <span className="dot" style={{ background: session.color }} />
-        <span>{session.name}</span>
+      <button
+        className="identity-chip no-drag"
+        onClick={(e) => menu.openBelow(e.currentTarget)}
+        title="Identity: an isolated browser profile with its own cookies, storage and cache"
+      >
+        <span className="dot" style={{ background: identity.color }} />
+        <span>{identity.name}</span>
         <Icon name="chevron" size={12} />
       </button>
       {menu.node(items)}
@@ -116,7 +128,7 @@ function SessionChip() {
 }
 
 function ProjectMenu() {
-  const { projects, project, openDialog, notify } = useUi()
+  const { projects, project, openDialog, openSettings, notify, setPaletteOpen } = useUi()
   const menu = useMenu()
   const api = window.tracebit
   const items: MenuItem[] = [
@@ -127,14 +139,14 @@ function ProjectMenu() {
         if (p.id !== project?.id) void api.project.open(p.id).then((s) => (applyAppSnapshot(s), notify(`Opened ${p.name}`)))
       }
     })),
-    { separator: true },
     { label: 'New Project…', onClick: () => openDialog({ kind: 'newProject' }), hint: '⇧⌘N' },
-    { label: 'Rename Project…', onClick: () => openDialog({ kind: 'renameProject' }) },
-    { label: 'Delete Project…', onClick: () => openDialog({ kind: 'deleteProject' }), disabled: projects.length <= 1 }
+    { separator: true },
+    { label: 'Project Settings…', onClick: () => openSettings('project') },
+    { label: 'Command Palette…', onClick: () => setPaletteOpen(true), hint: '⌘K' }
   ]
   return (
     <>
-      <button className="icon-btn no-drag" onClick={(e) => menu.openBelow(e.currentTarget)} aria-label="Project menu" title="Projects">
+      <button className="icon-btn no-drag" onClick={(e) => menu.openBelow(e.currentTarget)} aria-label="Project menu" title="Projects and settings">
         <Icon name="more" />
       </button>
       {menu.node(items)}
@@ -166,7 +178,7 @@ export function Toolbar() {
         </button>
       )}
       <AddressBar />
-      <SessionChip />
+      <IdentityChip />
       <button className={`icon-btn no-drag${panelCollapsed ? '' : ' on'}`} onClick={togglePanel} aria-label="Toggle security panel" title="Toggle security panel (⌘\)">
         <Icon name="panel" />
       </button>

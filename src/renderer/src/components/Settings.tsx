@@ -1,0 +1,192 @@
+import { useEffect, useState } from 'react'
+import { useUi, type SettingsSection } from '@/store'
+import { isInScope } from '@shared/scope'
+import { currentHost } from '@/lib/actions'
+import { useOverlay } from './Menu'
+import { Icon } from './Icon'
+
+const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
+  { id: 'scope', label: 'Scope', hint: 'Hosts you are authorized to test' },
+  { id: 'identities', label: 'Identities', hint: 'Isolated browser profiles' },
+  { id: 'project', label: 'Project', hint: 'Name and local data' }
+]
+
+function ScopeSettings() {
+  const { scope, setScope } = useUi()
+  const [pattern, setPattern] = useState('')
+  const [kind, setKind] = useState<'include' | 'exclude'>('include')
+  const api = window.tracebit
+  const host = currentHost()
+  const suggest = host && !isInScope(scope, `http://${host}/`) ? host : null
+
+  const add = (p: string, k: 'include' | 'exclude') => {
+    if (!p.trim()) return
+    void api.scope.add(p, k).then(setScope)
+    setPattern('')
+  }
+
+  return (
+    <>
+      <p className="muted">
+        A request is <b>in scope</b> when its host matches an include rule and no exclude rule. <code>*.example.com</code> also matches{' '}
+        <code>example.com</code>; add a port (<code>example.com:8443</code>) to match only that port.
+      </p>
+      <div className="set-list">
+        {scope.length === 0 && <div className="muted pad">No rules yet — every request is treated as unscoped.</div>}
+        {scope.map((r) => (
+          <div key={r.id} className="set-row">
+            <input type="checkbox" checked={r.enabled} onChange={(e) => void api.scope.update({ ...r, enabled: e.target.checked }).then(setScope)} title="Enabled" />
+            <span className={`scope-kind ${r.kind}`}>{r.kind === 'include' ? 'Include' : 'Exclude'}</span>
+            <span className="mono grow">{r.pattern}</span>
+            <button className="icon-btn sm" onClick={() => void api.scope.remove(r.id).then(setScope)} aria-label="Remove rule" title="Remove rule">
+              <Icon name="trash" size={12} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <form
+        className="set-add"
+        onSubmit={(e) => {
+          e.preventDefault()
+          add(pattern, kind)
+        }}
+      >
+        <select className="select" value={kind} onChange={(e) => setKind(e.target.value as 'include' | 'exclude')}>
+          <option value="include">Include</option>
+          <option value="exclude">Exclude</option>
+        </select>
+        <input className="input grow" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="*.example.com" spellCheck={false} autoFocus />
+        <button className="btn primary sm" type="submit" disabled={!pattern.trim()}>Add rule</button>
+      </form>
+      {suggest && (
+        <button className="btn sm suggest" onClick={() => add(suggest, 'include')}>
+          <Icon name="plus" size={11} /> Include current site <span className="mono">{suggest}</span>
+        </button>
+      )}
+    </>
+  )
+}
+
+function IdentitySettings() {
+  const { sessions, tabs, setSessions, notify } = useUi()
+  const [name, setName] = useState('')
+  const [ephemeral, setEphemeral] = useState(false)
+  const api = window.tracebit
+
+  return (
+    <>
+      <p className="muted">
+        Each identity is a separate browser profile — its own cookies, local storage, IndexedDB and cache. Log in as a different user in each one to
+        test authorization. Deleting an identity closes its tabs and erases its data.
+      </p>
+      <div className="set-list">
+        {sessions.map((s) => {
+          const open = tabs.filter((t) => t.sessionId === s.id).length
+          return (
+            <div key={s.id} className="set-row">
+              <span className="dot" style={{ background: s.color }} />
+              <span className="grow">{s.name}</span>
+              {s.ephemeral && <span className="tag">ephemeral</span>}
+              <span className="muted small">{open ? `${open} tab${open === 1 ? '' : 's'}` : ''}</span>
+              <button className="btn sm danger" disabled={sessions.length <= 1} onClick={() => void api.session.remove(s.id).then(setSessions)}>
+                Delete
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      <form
+        className="set-add"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!name.trim()) return
+          void api.session.create(name.trim(), ephemeral).then((s) => {
+            setSessions([...useUi.getState().sessions, s])
+            notify(`Identity “${s.name}” created`)
+          })
+          setName('')
+        }}
+      >
+        <input className="input grow" value={name} onChange={(e) => setName(e.target.value)} placeholder="New identity, e.g. Alice, Admin, Anonymous" spellCheck={false} />
+        <label className="check-sm" title="Wiped when Tracebit quits">
+          <input type="checkbox" checked={ephemeral} onChange={(e) => setEphemeral(e.target.checked)} /> Ephemeral
+        </label>
+        <button className="btn primary sm" type="submit" disabled={!name.trim()}>Create</button>
+      </form>
+    </>
+  )
+}
+
+function ProjectSettings() {
+  const { project, projects, setProjects, openDialog, notify } = useUi()
+  const [name, setName] = useState(project?.name ?? '')
+  useEffect(() => setName(project?.name ?? ''), [project?.name])
+  if (!project) return null
+  return (
+    <>
+      <p className="muted">
+        A project keeps its scope, identities, captured request metadata and Replay history in a local database on this computer. Nothing is
+        uploaded.
+      </p>
+      <form
+        className="set-add"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (name.trim() && name.trim() !== project.name) void window.tracebit.project.rename(project.id, name.trim()).then((p) => (setProjects(p), notify('Project renamed')))
+        }}
+      >
+        <label className="set-label">Name</label>
+        <input className="input grow" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
+        <button className="btn sm" type="submit" disabled={!name.trim() || name.trim() === project.name}>Rename</button>
+      </form>
+      <div className="set-danger">
+        <div className="grow">
+          <div>Delete this project</div>
+          <div className="muted small">Removes its captured traffic, scope and Replay history.</div>
+        </div>
+        <button className="btn sm danger" disabled={projects.length <= 1} onClick={() => openDialog({ kind: 'deleteProject' })} title={projects.length <= 1 ? 'The last project cannot be deleted' : ''}>
+          Delete…
+        </button>
+      </div>
+    </>
+  )
+}
+
+/** One sheet for everything that is configured rarely, so it never needs a toolbar. */
+export function Settings({ section }: { section: SettingsSection }) {
+  const openDialog = useUi((s) => s.openDialog)
+  const close = () => openDialog(null)
+  useOverlay(true)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialog(null)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [openDialog])
+
+  return (
+    <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="dialog settings" role="dialog" aria-label="Settings">
+        <nav className="set-nav">
+          <div className="set-nav-title">Settings</div>
+          {SECTIONS.map((s) => (
+            <button key={s.id} className={`set-nav-item${section === s.id ? ' on' : ''}`} onClick={() => openDialog({ kind: 'settings', section: s.id })}>
+              <span>{s.label}</span>
+              <span className="muted small">{s.hint}</span>
+            </button>
+          ))}
+        </nav>
+        <section className="set-body">
+          <div className="set-head">
+            <h2>{SECTIONS.find((s) => s.id === section)?.label}</h2>
+            <button className="icon-btn sm" onClick={close} aria-label="Close settings">
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+          {section === 'scope' && <ScopeSettings />}
+          {section === 'identities' && <IdentitySettings />}
+          {section === 'project' && <ProjectSettings />}
+        </section>
+      </div>
+    </div>
+  )
+}

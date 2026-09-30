@@ -32,34 +32,64 @@ Whenever adding a feature, ask:
 
 > Can this feature become better because Tracebit owns the browser?
 
+Where each feature lives in the UI is described in [UI-PLAN.md](UI-PLAN.md).
+
+## Review notes
+
+Checked items (`[x]`) exist today. The list was reviewed for overlap; merged areas share one UI:
+
+| Merged | Becomes |
+|---|---|
+| 12 Target / API Map + 23 Automatic API Understanding + 24 GraphQL | **Traffic → Endpoints** (GraphQL groups by operation name) |
+| 10 Decoder + 11 JWT Inspector + 28 Token analysis | **Decoder** — JWT and token checks are detectors inside it |
+| 17 Findings + 18 Notes / Organizer | **Notebook** — a bookmark is a finding without a title |
+| 22 Security Context View | **Page → Overview** |
+| 25 Rules + 26 Request interception + 27 Response interception | **Traffic control**, one opt-in area in Settings |
+| 7 Sessions / Identities | "Identity" is the only user-facing word (storage still calls it a session) |
+
+Technical notes:
+
+* **Replay As (8)** cannot rely on the cookie jar alone: tokens in `localStorage` or `Authorization`
+  headers are not cookies. Each identity needs a "last seen auth headers" record captured from its own
+  traffic, combined with its cookie jar.
+* **DOM Security Inspector (20)** and **postMessage (21)** need hooks in the page's main world, where
+  the page can see and tamper with them (the click tracker deliberately runs in an isolated world).
+  They ship as an explicit opt-in "deep instrumentation" mode per tab.
+* **Global Search (19)** can only search response bodies still cached in memory; persisted history is
+  metadata. Results must say so.
+
+Removed from the roadmap (see [Not planned](#not-planned)): 29 Controlled Request Automation,
+30 OAST, 35 Active Scanner. 33 Plugins and 34 Local Proxy are architecture decisions, not features,
+and stay as notes.
+
 ---
 
 # 1. Browser
 
 ## Core Browser
 
-- [ ] Chromium-based browsing
-- [ ] Address bar
-- [ ] Back / Forward
-- [ ] Reload / Stop
-- [ ] HTTPS/security indicator
-- [ ] Page title
-- [ ] Favicons
-- [ ] Multiple tabs
+- [x] Chromium-based browsing
+- [x] Address bar
+- [x] Back / Forward
+- [x] Reload / Stop
+- [x] HTTPS/security indicator
+- [x] Page title
+- [x] Favicons
+- [x] Multiple tabs
 - [ ] Tab history
 - [ ] Downloads
-- [ ] Keyboard shortcuts
+- [x] Keyboard shortcuts
 - [ ] Dark / Light appearance
 - [ ] Developer Tools access
 
 ## Security-Aware Browser
 
-- [ ] Active testing scope indicator
-- [ ] Active identity indicator
-- [ ] Traffic capture status
-- [ ] Quick security workspace toggle
+- [x] Active testing scope indicator
+- [x] Active identity indicator
+- [x] Traffic capture status
+- [x] Quick security workspace toggle
 - [ ] Open current page in isolated session
-- [ ] Duplicate tab under another identity
+- [x] Duplicate tab under another identity
 - [ ] Page → network correlation
 - [ ] Page → JavaScript correlation
 - [ ] Page → storage correlation
@@ -70,39 +100,39 @@ Whenever adding a feature, ask:
 
 ## HTTP History
 
-- [ ] Capture browser HTTP/HTTPS traffic
-- [ ] Method
-- [ ] URL
-- [ ] Host
-- [ ] Path
-- [ ] Query parameters
-- [ ] HTTP status
-- [ ] MIME type
-- [ ] Resource type
-- [ ] Response size
-- [ ] Duration
-- [ ] Timestamp
-- [ ] Protocol
-- [ ] Request ID
-- [ ] Browser tab
-- [ ] Browser identity
-- [ ] Request initiator
+- [x] Capture browser HTTP/HTTPS traffic
+- [x] Method
+- [x] URL
+- [x] Host
+- [x] Path
+- [x] Query parameters
+- [x] HTTP status
+- [x] MIME type
+- [x] Resource type
+- [x] Response size
+- [x] Duration
+- [x] Timestamp
+- [x] Protocol
+- [x] Request ID
+- [x] Browser tab
+- [x] Browser identity
+- [x] Request initiator
 
 ## Network Filters
 
-- [ ] Text search
-- [ ] Fetch/XHR
-- [ ] Document
-- [ ] JavaScript
-- [ ] CSS
-- [ ] Images
-- [ ] Fonts
-- [ ] WebSocket
-- [ ] Method filtering
-- [ ] Status filtering
-- [ ] Host filtering
-- [ ] MIME filtering
-- [ ] In-scope only
+- [x] Text search
+- [x] Fetch/XHR
+- [x] Document
+- [x] JavaScript
+- [x] CSS
+- [x] Images
+- [x] Fonts
+- [x] WebSocket
+- [x] Method filtering
+- [x] Status filtering
+- [x] Host filtering
+- [x] MIME filtering
+- [x] In-scope only
 - [ ] Identity filtering
 
 Advanced query syntax:
@@ -129,39 +159,39 @@ method:POST status:200 host:api.example.com
 Each captured request should expose:
 
 - [ ] Overview
-- [ ] Request headers
-- [ ] Response headers
-- [ ] Query parameters
-- [ ] Request body
-- [ ] Response body
-- [ ] Cookies
-- [ ] Timing
-- [ ] Initiator
+- [x] Request headers
+- [x] Response headers
+- [x] Query parameters
+- [x] Request body
+- [x] Response body
+- [x] Cookies
+- [x] Timing
+- [x] Initiator
 - [ ] Security observations
 - [ ] Replay history
 - [ ] Related browser action
 
 Content viewers:
 
-- [ ] Raw
-- [ ] Pretty
-- [ ] JSON
-- [ ] XML
-- [ ] HTML
-- [ ] JavaScript
-- [ ] GraphQL
-- [ ] Form data
+- [x] Raw
+- [x] Pretty
+- [x] JSON
+- [x] XML
+- [x] HTML
+- [x] JavaScript
+- [x] GraphQL
+- [x] Form data
 - [ ] Multipart
-- [ ] Images
+- [x] Images
 
 Convenience:
 
-- [ ] Copy request
-- [ ] Copy response
-- [ ] Copy URL
-- [ ] Copy as cURL
-- [ ] Send to Replay
-- [ ] Send value to Decoder
+- [x] Copy request
+- [x] Copy response
+- [x] Copy URL
+- [x] Copy as cURL
+- [x] Send to Replay
+- [x] Send value to Decoder
 - [ ] Add to Finding
 
 ---
@@ -172,23 +202,23 @@ Tracebit's equivalent of a traditional HTTP repeater.
 
 ## Request Editing
 
-- [ ] HTTP method
-- [ ] URL
-- [ ] Query parameters
-- [ ] Headers
-- [ ] Cookies
-- [ ] Body
-- [ ] Content type
+- [x] HTTP method
+- [x] URL
+- [x] Query parameters
+- [x] Headers
+- [x] Cookies
+- [x] Body
+- [x] Content type
 
 ## Response
 
 Display:
 
-- [ ] Status
-- [ ] Headers
-- [ ] Body
-- [ ] Size
-- [ ] Duration
+- [x] Status
+- [x] Headers
+- [x] Body
+- [x] Size
+- [x] Duration
 - [ ] Protocol
 
 ## Replay History
@@ -203,11 +233,11 @@ Store every attempt:
 #1    200    342 B    84 ms
 ```
 
-- [ ] Restore previous attempt
+- [x] Restore previous attempt
 - [ ] Duplicate attempt
 - [ ] Rename attempt
 - [ ] Add notes
-- [ ] Compare attempts
+- [x] Compare attempts
 - [ ] Pin important attempts
 
 ---
@@ -218,20 +248,20 @@ Store every attempt:
 
 Compare:
 
-- [ ] Requests
-- [ ] Responses
-- [ ] Headers
+- [x] Requests
+- [x] Responses
+- [x] Headers
 - [ ] Cookies
-- [ ] Bodies
-- [ ] Status codes
-- [ ] Response sizes
-- [ ] Response timing
+- [x] Bodies
+- [x] Status codes
+- [x] Response sizes
+- [x] Response timing
 
 ## Structured Comparison
 
 Support semantic diff for:
 
-- [ ] JSON
+- [x] JSON
 - [ ] XML
 - [ ] HTML
 
@@ -260,12 +290,12 @@ Projects should explicitly define authorized testing targets.
 
 ## Scope Rules
 
-- [ ] Exact domain
-- [ ] Wildcard subdomain
+- [x] Exact domain
+- [x] Wildcard subdomain
 - [ ] URL prefix
-- [ ] Port
+- [x] Port
 - [ ] Protocol
-- [ ] Exclusion rules
+- [x] Exclusion rules
 
 Example:
 
@@ -289,10 +319,10 @@ OUT OF SCOPE
 
 Features:
 
-- [ ] Show only in-scope traffic
-- [ ] Highlight out-of-scope traffic
+- [x] Show only in-scope traffic
+- [x] Highlight out-of-scope traffic
 - [ ] Prevent active tools from operating outside scope
-- [ ] Project-specific scope
+- [x] Project-specific scope
 
 ---
 
@@ -311,21 +341,21 @@ Example:
 
 Each identity should isolate:
 
-- [ ] Cookies
-- [ ] Local Storage
-- [ ] Session Storage
-- [ ] IndexedDB
-- [ ] Cache
-- [ ] Authentication state
+- [x] Cookies
+- [x] Local Storage
+- [x] Session Storage
+- [x] IndexedDB
+- [x] Cache
+- [x] Authentication state
 
 ## Identity Actions
 
-- [ ] Create identity
+- [x] Create identity
 - [ ] Rename identity
 - [ ] Duplicate identity
 - [ ] Clear identity
-- [ ] Open tab as identity
-- [ ] Duplicate current tab as another identity
+- [x] Open tab as identity
+- [x] Duplicate current tab as another identity
 
 ---
 
@@ -378,37 +408,37 @@ Inspect:
 
 ## Cookies
 
-- [ ] Name
-- [ ] Value
-- [ ] Domain
-- [ ] Path
-- [ ] Secure
-- [ ] HttpOnly
-- [ ] SameSite
-- [ ] Expiration
+- [x] Name
+- [x] Value
+- [x] Domain
+- [x] Path
+- [x] Secure
+- [x] HttpOnly
+- [x] SameSite
+- [x] Expiration
 
 Actions:
 
-- [ ] Copy
-- [ ] Edit
-- [ ] Delete
-- [ ] Send value to Decoder
+- [x] Copy
+- [x] Edit
+- [x] Delete
+- [x] Send value to Decoder
 
 ## Local Storage
 
-- [ ] Browse
+- [x] Browse
 - [ ] Search
-- [ ] Edit
-- [ ] Delete
-- [ ] Decode value
+- [x] Edit
+- [x] Delete
+- [x] Decode value
 
 ## Session Storage
 
-- [ ] Browse
+- [x] Browse
 - [ ] Search
-- [ ] Edit
-- [ ] Delete
-- [ ] Decode value
+- [x] Edit
+- [x] Delete
+- [x] Decode value
 
 ## Future
 
@@ -424,10 +454,10 @@ Automatically detect common formats.
 
 ## Decode
 
-- [ ] JWT
-- [ ] Base64
-- [ ] Base64URL
-- [ ] URL encoding
+- [x] JWT
+- [x] Base64
+- [x] Base64URL
+- [x] URL encoding
 - [ ] HTML entities
 - [ ] Hex
 - [ ] Unicode escapes
@@ -486,12 +516,12 @@ SIGNATURE
 
 Features:
 
-- [ ] Decode header
-- [ ] Decode payload
-- [ ] Display signature
-- [ ] Human-readable timestamps
-- [ ] Expiration indicator
-- [ ] Copy claims
+- [x] Decode header
+- [x] Decode payload
+- [x] Display signature
+- [x] Human-readable timestamps
+- [x] Expiration indicator
+- [x] Copy claims
 - [ ] Search claims
 - [ ] Optional signature verification when a verification key is explicitly provided
 
@@ -626,15 +656,15 @@ PATCH /api/profile
 
 Initial implementation:
 
-- [ ] Initiator type
-- [ ] Script URL
-- [ ] Source line
-- [ ] Stack trace
+- [x] Initiator type
+- [x] Script URL
+- [x] Source line
+- [x] Stack trace
 
 Advanced:
 
-- [ ] DOM element
-- [ ] Event
+- [x] DOM element
+- [x] Event
 - [ ] JavaScript function
 - [ ] Request
 - [ ] Response
@@ -646,7 +676,7 @@ Advanced:
 
 Capture:
 
-- [ ] Connections
+- [x] Connections
 - [ ] Sent messages
 - [ ] Received messages
 - [ ] Timestamp
@@ -1158,77 +1188,14 @@ Low priority.
 
 ---
 
-# 29. Controlled Request Automation
-
-Long-term feature.
-
-Extend Replay with:
-
-```text
-Replay
-    ↓
-Automate
-```
-
-Allow explicitly selected request positions to receive user-provided test values.
-
-Features:
-
-- [ ] Parameter selection
-- [ ] User-provided value list
-- [ ] Sequential requests
-- [ ] Rate limit
-- [ ] Delay
-- [ ] Response comparison
-- [ ] Status comparison
-- [ ] Length comparison
-
-Automation must respect project scope.
-
-Keep conservative defaults.
-
----
-
-# 30. OAST / External Interaction Detection
-
-Long-term optional infrastructure.
-
-Example:
-
-```text
-Generate Interaction Address
-
-abc123.tracebit.dev
-```
-
-Monitor authorized testing interactions such as:
-
-```text
-DNS
-HTTP
-```
-
-Display:
-
-```text
-abc123.tracebit.dev
-
-DNS     20:42:31
-HTTP    20:42:32
-```
-
-Requires external Tracebit infrastructure and therefore should not be part of the early product.
-
----
-
 # 31. Project System
 
 Projects store:
 
-- [ ] Scope
-- [ ] Identities
-- [ ] Network history
-- [ ] Replay history
+- [x] Scope
+- [x] Identities
+- [x] Network history
+- [x] Replay history
 - [ ] API map
 - [ ] Findings
 - [ ] Notes
@@ -1257,8 +1224,8 @@ Eventually support:
 - [ ] HAR import
 - [ ] HAR export
 - [ ] cURL import
-- [ ] cURL export
-- [ ] Raw HTTP
+- [x] cURL export
+- [x] Raw HTTP
 - [ ] Findings export
 - [ ] Project export
 - [ ] Project import
@@ -1340,31 +1307,6 @@ This should be driven by actual limitations discovered in the browser-native imp
 
 ---
 
-# 35. Active Scanner
-
-Very low priority.
-
-A full vulnerability scanner is effectively another major product.
-
-Tracebit should first become excellent at:
-
-```text
-Browser
-    ↓
-Understand
-    ↓
-Inspect
-    ↓
-Replay
-    ↓
-Compare
-    ↓
-Investigate
-```
-
-Only consider active scanning once the manual workflow is mature.
-
----
 
 # Release Roadmap
 
@@ -1376,21 +1318,21 @@ Goal:
 
 Build:
 
-- [ ] Chromium browser
-- [ ] Network capture
-- [ ] Network filtering
-- [ ] Request inspector
-- [ ] Response inspector
-- [ ] Replay
-- [ ] Replay history
-- [ ] Compare
-- [ ] Scope
-- [ ] Cookies
-- [ ] Local Storage
-- [ ] Session Storage
-- [ ] Decoder
-- [ ] JWT inspector
-- [ ] Project persistence
+- [x] Chromium browser
+- [x] Network capture
+- [x] Network filtering
+- [x] Request inspector
+- [x] Response inspector
+- [x] Replay
+- [x] Replay history
+- [x] Compare
+- [x] Scope
+- [x] Cookies
+- [x] Local Storage
+- [x] Session Storage
+- [x] Decoder
+- [x] JWT inspector
+- [x] Project persistence
 
 Do NOT build a custom proxy yet.
 
@@ -1404,7 +1346,7 @@ Goal:
 
 Build:
 
-- [ ] Multiple identities
+- [x] Multiple identities
 - [ ] Replay As
 - [ ] Identity comparison
 - [ ] Browser Actions
@@ -1465,9 +1407,6 @@ Potential features:
 - [ ] Plugin API
 - [ ] Custom passive checks
 - [ ] Custom decoders
-- [ ] Controlled request automation
-- [ ] OAST
-- [ ] Optional scanner components
 
 These should only be built when real users demonstrate a need.
 
@@ -1623,3 +1562,17 @@ The security capabilities exist because Tracebit understands the relationship be
 **browser state + identity + DOM + JavaScript + storage + network traffic.**
 
 That relationship should remain the foundation of every major Tracebit feature.
+---
+
+# Not planned
+
+Removed during review because they conflict with the non-goals in the README or need infrastructure
+Tracebit deliberately avoids:
+
+* **Controlled Request Automation** (was 29) — Intruder-style value lists. Replay + Compare covers the
+  manual workflow; automation invites use outside scope.
+* **OAST / External Interaction Detection** (was 30) — needs hosted Tracebit infrastructure, which breaks
+  "local-first, no accounts".
+* **Active Scanner** (was 35) — effectively a separate product. Passive Observations are the ceiling.
+
+Revisit only if real users demonstrate a need.

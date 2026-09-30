@@ -11,7 +11,9 @@ export function PageArea() {
   const ref = useRef<HTMLDivElement>(null)
   const tab = useUi(activeTab)
   const overlays = useUi((s) => s.overlays)
-  const { panelWidth, panelCollapsed } = useUi()
+  const { panelWidth, panelHeight, panelCollapsed, dock, maximized } = useUi()
+  // A maximized panel covers the whole page area.
+  const covered = maximized && !panelCollapsed
 
   useEffect(() => {
     const el = ref.current
@@ -33,15 +35,15 @@ export function PageArea() {
       window.removeEventListener('resize', report)
       cancelAnimationFrame(raf)
     }
-  }, [panelWidth, panelCollapsed])
+  }, [panelWidth, panelHeight, panelCollapsed, dock, covered])
 
   useEffect(() => {
-    window.tracebit.layout.setPageVisible(overlays === 0)
-  }, [overlays])
+    window.tracebit.layout.setPageVisible(overlays === 0 && !covered)
+  }, [overlays, covered])
 
   const blank = !tab || tab.url === 'about:blank'
   return (
-    <div className="page-area" ref={ref}>
+    <div className={`page-area${covered ? ' covered' : ''}`} ref={ref}>
       {blank && <StartScreen />}
     </div>
   )

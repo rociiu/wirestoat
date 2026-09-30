@@ -124,7 +124,9 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
 
 export function StorageView() {
   const tab = useUi(activeTab)
-  const [kind, setKind] = useState<Kind>('cookies')
+  const kind = useUi((s) => s.subViews.page)
+  const setSubView = useUi((s) => s.setSubView)
+  const setKind = (k: Kind) => setSubView('page', k)
   const [allCookies, setAllCookies] = useState(false)
   const [cookies, setCookies] = useState<CookieInfo[]>([])
   const [dom, setDom] = useState<DomStorageSnapshot | null>(null)
