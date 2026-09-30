@@ -89,6 +89,8 @@ export interface DomContext {
   text?: string
   /** ms between the interaction and the request being issued. */
   deltaMs: number
+  /** Per-tab sequence number of the interaction; requests with the same id belong to one browser action. */
+  interactionId?: number
 }
 
 export interface RequestInitiator {
@@ -230,6 +232,57 @@ export interface ReplayRequest {
   updatedAt: number
 }
 
+// ---- WebSocket ------------------------------------------------------------
+
+export interface WsFrame {
+  /** Internal id of the WebSocket NetworkRequest. */
+  requestId: string
+  /** Per-connection sequence number. */
+  seq: number
+  direction: 'sent' | 'received'
+  /** 1 text, 2 binary (payload is base64), others are control frames. */
+  opcode: number
+  data: string
+  /** Payload length in bytes before truncation. */
+  size: number
+  truncated: boolean
+  /** ms epoch */
+  timestamp: number
+}
+
+// ---- Notebook ---------------------------------------------------------------
+
+export const FINDING_STATUSES = ['Investigating', 'Confirmed', 'False Positive', 'Informational', 'Resolved'] as const
+export type FindingStatus = (typeof FINDING_STATUSES)[number]
+
+/**
+ * A piece of evidence. `summary` is stored with it so the finding stays readable
+ * after the underlying request or attempt is gone.
+ */
+export type Evidence = { id: string; addedAt: number; summary: string } & (
+  | { kind: 'request'; requestId: string; url: string }
+  | { kind: 'attempt'; replayId: string; attemptId: string }
+  | { kind: 'identityRun'; replayId: string; runId: string }
+  | { kind: 'endpoint'; endpointKey: string }
+  | { kind: 'wsFrame'; requestId: string; seq: number }
+  | { kind: 'screenshot'; dataUrl: string; url: string }
+)
+
+/** Evidence as supplied by the UI; id and time are assigned when saved. */
+export type EvidenceInput = Evidence extends infer E ? (E extends Evidence ? Omit<E, 'id' | 'addedAt'> : never) : never
+
+export interface Finding {
+  id: string
+  projectId: string
+  title: string
+  status: FindingStatus
+  notes: string
+  tags: string[]
+  evidence: Evidence[]
+  createdAt: number
+  updatedAt: number
+}
+
 // ---- Storage inspector ----------------------------------------------------
 
 export interface CookieInfo {
@@ -274,6 +327,7 @@ export interface AppSnapshot {
   activeTabId: string | null
   requests: NetworkRequest[]
   replays: ReplayRequest[]
+  findings: Finding[]
 }
 
 export const MAX_STORED_BODY_BYTES = 256 * 1024

@@ -90,7 +90,7 @@ and stay as notes.
 - [x] Quick security workspace toggle
 - [ ] Open current page in isolated session
 - [x] Duplicate tab under another identity
-- [ ] Page → network correlation
+- [x] Page → network correlation
 - [ ] Page → JavaScript correlation
 - [ ] Page → storage correlation
 
@@ -192,7 +192,7 @@ Convenience:
 - [x] Copy as cURL
 - [x] Send to Replay
 - [x] Send value to Decoder
-- [ ] Add to Finding
+- [x] Add to Finding
 
 ---
 
@@ -565,17 +565,17 @@ example.com
 
 Features:
 
-- [ ] Domain hierarchy
-- [ ] Path hierarchy
-- [ ] HTTP methods
-- [ ] Status history
-- [ ] Content types
-- [ ] First seen
-- [ ] Last seen
-- [ ] Identity access
+- [x] Domain hierarchy
+- [x] Path hierarchy
+- [x] HTTP methods
+- [x] Status history
+- [x] Content types
+- [x] First seen
+- [x] Last seen
+- [x] Identity access
 - [ ] Related browser pages
 - [ ] Related browser actions
-- [ ] Send endpoint to Replay
+- [x] Send endpoint to Replay
 
 ---
 
@@ -600,10 +600,10 @@ Clicked "Update Profile"
 
 Actions might include:
 
-- [ ] Click
-- [ ] Form submission
-- [ ] Navigation
-- [ ] Page load
+- [x] Click
+- [x] Form submission
+- [x] Navigation
+- [x] Page load
 - [ ] Search
 - [ ] File upload
 - [ ] SPA route change
@@ -677,11 +677,11 @@ Advanced:
 Capture:
 
 - [x] Connections
-- [ ] Sent messages
-- [ ] Received messages
-- [ ] Timestamp
-- [ ] Message size
-- [ ] Text/binary type
+- [x] Sent messages
+- [x] Received messages
+- [x] Timestamp
+- [x] Message size
+- [x] Text/binary type
 
 Display:
 
@@ -697,12 +697,12 @@ wss://example.com/events
 
 Actions:
 
-- [ ] Pretty print
-- [ ] Search
-- [ ] Filter
-- [ ] Copy
+- [x] Pretty print
+- [x] Search
+- [x] Filter
+- [x] Copy
 - [ ] Modify and replay
-- [ ] Send value to Decoder
+- [x] Send value to Decoder
 
 ---
 
@@ -794,16 +794,16 @@ Notes
 
 Features:
 
-- [ ] Title
-- [ ] Status
-- [ ] Notes
-- [ ] Endpoint
-- [ ] Related requests
+- [x] Title
+- [x] Status
+- [x] Notes
+- [x] Endpoint
+- [x] Related requests
 - [ ] Related responses
-- [ ] Replay attempts
-- [ ] Identity comparisons
-- [ ] Screenshots
-- [ ] Tags
+- [x] Replay attempts
+- [x] Identity comparisons
+- [x] Screenshots
+- [x] Tags
 
 Statuses:
 
@@ -823,20 +823,20 @@ Quickly save interesting objects.
 
 Allow bookmarking:
 
-- [ ] Requests
+- [x] Requests
 - [ ] Responses
-- [ ] Endpoints
-- [ ] Replay attempts
-- [ ] WebSocket messages
+- [x] Endpoints
+- [x] Replay attempts
+- [x] WebSocket messages
 - [ ] DOM observations
 
 Support:
 
-- [ ] Notes
-- [ ] Tags
-- [ ] Search
+- [x] Notes
+- [x] Tags
+- [x] Search
 - [ ] Favorites
-- [ ] Link to Finding
+- [x] Link to Finding
 
 ---
 
@@ -844,16 +844,16 @@ Support:
 
 Search across:
 
-- [ ] URLs
+- [x] URLs
 - [ ] Requests
 - [ ] Responses
 - [ ] Headers
 - [ ] Cookies
 - [ ] API endpoints
 - [ ] WebSocket messages
-- [ ] Replay attempts
-- [ ] Findings
-- [ ] Notes
+- [x] Replay attempts
+- [x] Findings
+- [x] Notes
 
 Example:
 
@@ -1036,14 +1036,14 @@ POST /api/orders
 
 Detect:
 
-- [ ] REST patterns
-- [ ] Path parameters
-- [ ] Query parameters
+- [x] REST patterns
+- [x] Path parameters
+- [x] Query parameters
 - [ ] Common request schemas
 - [ ] Common response schemas
 - [ ] Authentication requirements
-- [ ] GraphQL
-- [ ] WebSockets
+- [x] GraphQL
+- [x] WebSockets
 
 ---
 
@@ -1051,15 +1051,15 @@ Detect:
 
 When GraphQL is detected:
 
-- [ ] Identify endpoint
-- [ ] Parse operations
-- [ ] Operation names
+- [x] Identify endpoint
+- [x] Parse operations
+- [x] Operation names
 - [ ] Variables
 - [ ] Pretty print queries
 - [ ] Search operations
-- [ ] Send operation to Replay
+- [x] Send operation to Replay
 - [ ] Compare GraphQL responses
-- [ ] Group requests by operation
+- [x] Group requests by operation
 
 Example:
 
@@ -1226,7 +1226,7 @@ Eventually support:
 - [ ] cURL import
 - [x] cURL export
 - [x] Raw HTTP
-- [ ] Findings export
+- [x] Findings export
 - [ ] Project export
 - [ ] Project import
 
@@ -1349,14 +1349,14 @@ Build:
 - [x] Multiple identities
 - [x] Replay As
 - [x] Identity comparison
-- [ ] Browser Actions
-- [ ] Request initiator
-- [ ] API Map
-- [ ] WebSocket inspector
-- [ ] Findings
-- [ ] Notes
-- [ ] Global search
-- [ ] GraphQL inspector
+- [x] Browser Actions
+- [x] Request initiator
+- [x] API Map
+- [x] WebSocket inspector
+- [x] Findings
+- [x] Notes
+- [x] Global search
+- [x] GraphQL inspector
 
 These features should establish Tracebit's identity.
 

@@ -1,0 +1,234 @@
+/* ---- Traffic sub-views: Actions, Endpoints, WebSockets ------------------- */
+.nowrap {
+  white-space: nowrap;
+}
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.master {
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.master > .panel-empty {
+  flex: 1;
+}
+.mlist {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.mrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  min-width: 0;
+}
+.mrow:hover {
+  background: var(--bg-hover);
+}
+.mrow.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.mlabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-strong);
+}
+.mlabel.mono {
+  font: 11.5px var(--mono);
+}
+.mtime {
+  font: 10.5px var(--mono);
+  color: var(--text-faint);
+  flex: none;
+}
+.mstatus {
+  font: 600 11px var(--mono);
+  min-width: 26px;
+  text-align: right;
+  flex: none;
+}
+.mstatus.s-2xx { color: var(--ok); }
+.mstatus.s-3xx { color: var(--redirect); }
+.mstatus.s-4xx { color: var(--warn); }
+.mstatus.s-5xx { color: var(--err); }
+.mstatus.s-pending { color: var(--text-faint); }
+
+.kind-pill {
+  flex: none;
+  width: 48px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 1px 0;
+  border-radius: 4px;
+  color: var(--text-muted);
+  background: var(--bg-active);
+}
+.kind-pill.k-navigate { color: var(--m-get); background: rgba(127, 178, 229, 0.12); }
+.kind-pill.k-click,
+.kind-pill.k-submit { color: var(--m-post); background: rgba(217, 164, 91, 0.12); }
+.kind-pill.k-change,
+.kind-pill.k-key { color: var(--m-put); background: rgba(183, 144, 217, 0.12); }
+.kind-pill.k-open { color: var(--ok); background: rgba(111, 191, 139, 0.12); }
+
+.detail-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 32px;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+  min-width: 0;
+}
+.detail-title {
+  color: var(--text-strong);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* endpoints */
+.ep-host {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 10px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-strong);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.ep-host .mono {
+  font: 600 11.5px var(--mono);
+}
+.chev {
+  display: flex;
+  color: var(--text-faint);
+  transition: transform 0.1s;
+}
+.chev.closed {
+  transform: rotate(-90deg);
+}
+.tag.in {
+  color: var(--ok);
+  border-color: rgba(111, 191, 139, 0.35);
+}
+.ep-res {
+  padding: 6px 10px 2px 28px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+.ep-row {
+  padding-left: 28px;
+}
+.ep-method {
+  flex: none;
+  width: 44px;
+  font: 600 10.5px var(--mono);
+}
+.ep-method.gql {
+  color: #e28ad0;
+}
+.tpl-param {
+  color: var(--accent-strong);
+}
+.ep-ids {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.ep-id {
+  display: inline-flex;
+  align-items: center;
+  font: 10.5px var(--mono);
+  color: var(--text-muted);
+}
+.ep-statuses {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.ep-count {
+  flex: none;
+  width: 34px;
+  text-align: right;
+}
+
+/* websockets */
+.ws-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ws-messages {
+  flex: 1;
+  min-height: 60px;
+  overflow: auto;
+}
+.ws-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+.ws-msg:hover {
+  background: var(--bg-hover);
+}
+.ws-msg.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.ws-dir {
+  font-weight: 700;
+  flex: none;
+}
+.ws-dir.sent { color: var(--m-post); }
+.ws-dir.received { color: var(--ok); }
+.ws-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text);
+}
+.ws-detail {
+  flex: none;
+  height: 45%;
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+.net-toolbar + .master {
+  border-top: 1px solid var(--border);
+}

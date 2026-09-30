@@ -1,0 +1,86 @@
+import { useEffect, useState } from 'react'
+import type { EvidenceInput } from '@shared/types'
+import { evidenceLabel } from '@shared/notebook'
+import { useUi } from '@/store'
+import { useNotebook } from '@/notebookStore'
+import { useOverlay } from '@/components/Menu'
+import { StatusPill } from './NotebookView'
+
+const NEW = '__new__'
+
+/** "Save to Notebook…": add the evidence to a new finding or an existing one. */
+export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: EvidenceInput; suggestedTitle: string }) {
+  const { openDialog, notify } = useUi()
+  const { findings, create, addEvidence, select } = useNotebook()
+  const [target, setTarget] = useState(NEW)
+  const [title, setTitle] = useState(suggestedTitle)
+  const close = () => openDialog(null)
+  useOverlay(true)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialog(null)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [openDialog])
+
+  const save = async () => {
+    if (target === NEW) {
+      const f = await create(title, [evidence])
+      notify(`Saved to “${f.title}”`)
+    } else {
+      await addEvidence(target, evidence)
+      select(target)
+      notify(`Added to “${findings.find((f) => f.id === target)?.title}”`)
+    }
+    close()
+  }
+
+  return (
+    <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <form
+        className="dialog save-evidence"
+        role="dialog"
+        aria-label="Save to Notebook"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save()
+        }}
+      >
+        <h2>Save to Notebook</h2>
+        <div className="ev-preview">
+          <span className="ev-kind">{evidenceLabel(evidence as never)}</span>
+          <span className="mono small">{evidence.summary}</span>
+        </div>
+        <div className="set-list se-list">
+          <label className="set-row">
+            <input type="radio" name="target" checked={target === NEW} onChange={() => setTarget(NEW)} />
+            <span className="nowrap">New finding</span>
+            <input
+              className="input grow"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onFocus={() => setTarget(NEW)}
+              spellCheck={false}
+              autoFocus
+              aria-label="Finding title"
+            />
+          </label>
+          {findings.map((f) => (
+            <label key={f.id} className="set-row">
+              <input type="radio" name="target" checked={target === f.id} onChange={() => setTarget(f.id)} />
+              <span className="grow ellipsis">{f.title}</span>
+              <StatusPill status={f.status} />
+              <span className="muted small">{f.evidence.length}</span>
+            </label>
+          ))}
+        </div>
+        <div className="actions">
+          <button type="button" className="btn" onClick={close}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={target === NEW && !title.trim()}>
+            {target === NEW ? 'Create finding' : 'Add to finding'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}

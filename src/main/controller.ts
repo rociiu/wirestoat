@@ -6,6 +6,7 @@ import type {
   BrowserSession,
   CookieInfo,
   DomStorageSnapshot,
+  EvidenceInput,
   NetworkRequest,
   IdentityAuthPreview,
   ReplayAttempt,
@@ -22,6 +23,7 @@ import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
 import { TabCapture } from './capture/tabCapture'
 import { AuthTracker } from './capture/authTracker'
+import { WsFrameStore } from './capture/wsStore'
 import { TrafficStore } from './capture/trafficStore'
 import { TracebitDb } from './db/database'
 import { NodeHttpEngine, type HttpEngine } from './replay/engine'
@@ -44,6 +46,7 @@ export class Controller {
   readonly tabs: TabManager
   readonly traffic: TrafficStore
   readonly auth: AuthTracker
+  readonly ws: WsFrameStore
   private captures = new Map<string, TabCapture>()
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
 
@@ -57,7 +60,8 @@ export class Controller {
       send: (batch) => this.send(CH.traffic, batch),
       persist: (batch) => this.db.saveRequests(this.workspace.project.id, batch)
     })
-    this.traffic.reset(db.listRequests(this.workspace.project.id, RESTORE_LIMIT))
+    this.traffic.reset(restored(db.listRequests(this.workspace.project.id, RESTORE_LIMIT)))
+    this.ws = new WsFrameStore({ send: (batch) => this.send(CH.ws, batch) })
     this.auth = new AuthTracker((sessionId, host, changed, at) => this.db.saveSeenAuth(sessionId, host, changed, at))
     this.auth.reset(db.listSeenAuth(this.workspace.project.id))
     this.tabs = new TabManager(ui as unknown as BaseWindow, {
@@ -95,6 +99,7 @@ export class Controller {
         this.traffic.upsert(req)
         this.auth.observe(req)
       },
+      onWsFrame: (frame) => this.ws.add(frame),
       bodies: this.bodies
     })
     this.captures.set(tab.id, capture)
@@ -117,7 +122,8 @@ export class Controller {
       tabs: this.tabs.list(),
       activeTabId: this.tabs.activeTabId,
       requests: this.traffic.all(),
-      replays: this.db.listReplays(this.workspace.project.id)
+      replays: this.db.listReplays(this.workspace.project.id),
+      findings: this.db.listFindings(this.workspace.project.id)
     }
   }
 
@@ -158,8 +164,9 @@ export class Controller {
     this.traffic.flushNow()
     this.tabs.closeAll()
     this.bodies.clear()
+    this.ws.clear()
     action()
-    this.traffic.reset(this.db.listRequests(this.workspace.project.id, RESTORE_LIMIT))
+    this.traffic.reset(restored(this.db.listRequests(this.workspace.project.id, RESTORE_LIMIT)))
     this.auth.reset(this.db.listSeenAuth(this.workspace.project.id))
     this.ensureTab()
     return this.snapshot()
@@ -218,7 +225,29 @@ export class Controller {
 
   clearTraffic(tabId?: string): void {
     this.traffic.clear(tabId)
+    this.ws.clear((id) => !!this.traffic.get(id))
     this.db.clearRequests(this.workspace.project.id, tabId)
+  }
+
+  // ---- notebook ----------------------------------------------------------------
+
+  /** JPEG of the tab's visible page, for screenshot evidence. */
+  async screenshot(tabId: string): Promise<{ dataUrl: string; url: string } | null> {
+    const tab = this.tabs.get(tabId)
+    if (!tab || tab.view.webContents.isDestroyed() || !/^https?:/.test(tab.state.url)) return null
+    let img = await tab.view.webContents.capturePage()
+    if (img.isEmpty()) return null
+    if (img.getSize().width > 1280) img = img.resize({ width: 1280 })
+    return { dataUrl: `data:image/jpeg;base64,${img.toJPEG(72).toString('base64')}`, url: tab.state.url }
+  }
+
+  private checkEvidence(e: unknown): EvidenceInput {
+    const ev = e as EvidenceInput
+    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'screenshot']
+    if (!ev || typeof ev !== 'object' || !kinds.includes(ev.kind) || typeof ev.summary !== 'string') throw new Error('Invalid evidence')
+    if (ev.kind === 'screenshot' && (!/^data:image\/(jpeg|png);base64,/.test(ev.dataUrl) || ev.dataUrl.length > 4 * 1024 * 1024))
+      throw new Error('Invalid screenshot')
+    return { ...ev, summary: ev.summary.slice(0, 500) }
   }
 
   // ---- replay ----------------------------------------------------------------
@@ -414,6 +443,16 @@ export class Controller {
       'replay.sendAs': (id, request, targets) =>
         this.replayAs(str(id, 'id'), request, Array.isArray(targets) ? targets.map((t) => (typeof t === 'string' ? t : null)) : []),
       'identity.preview': (url) => this.identityPreview(str(url, 'url')),
+      'traffic.wsFrames': (id) => this.ws.get(str(id, 'id')),
+
+      'notebook.list': () => this.db.listFindings(this.workspace.project.id),
+      'notebook.create': (title, evidence) =>
+        this.db.createFinding(this.workspace.project.id, str(title, 'title'), Array.isArray(evidence) ? evidence.map((e) => this.checkEvidence(e)) : []),
+      'notebook.update': (id, patch) => this.db.updateFinding(str(id, 'id'), patch ?? {}),
+      'notebook.addEvidence': (id, evidence) => this.db.addEvidence(str(id, 'id'), this.checkEvidence(evidence)),
+      'notebook.removeEvidence': (id, evidenceId) => this.db.removeEvidence(str(id, 'id'), str(evidenceId, 'evidenceId')),
+      'notebook.remove': (id) => this.db.removeFinding(str(id, 'id')),
+      'notebook.screenshot': (tabId) => this.screenshot(str(tabId, 'tabId')),
 
       'storage.cookies': (tabId, all) => this.getCookies(str(tabId, 'tabId'), !!all),
       'storage.setCookie': (tabId, c) => this.setCookie(str(tabId, 'tabId'), c),
@@ -426,9 +465,15 @@ export class Controller {
 
   dispose(): void {
     this.traffic.flushNow()
+    this.ws.flushNow()
     this.tabs.closeAll()
     this.db.close()
   }
+}
+
+/** Requests restored from disk belong to a previous run: nothing about them is still in flight. */
+function restored(reqs: NetworkRequest[]): NetworkRequest[] {
+  return reqs.map((r) => (r.finished ? r : { ...r, finished: true, ...(r.resourceType === 'WebSocket' ? {} : { failed: r.failed ?? 'interrupted' }) }))
 }
 
 function bodyError(e: unknown): string {

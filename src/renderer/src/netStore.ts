@@ -10,6 +10,11 @@ interface NetState {
   /** Restrict the list to the active browser tab (default) or show everything. */
   allTabs: boolean
   selectedId: string | null
+  /** Traffic → Actions / Endpoints / WebSockets selection. */
+  actionId: string | null
+  endpointKey: string | null
+  wsId: string | null
+  wsSeq: number | null
   inspectorTab: InspectorTab
   prettyRequest: boolean
   prettyResponse: boolean
@@ -18,6 +23,9 @@ interface NetState {
   setOnlyInScope(v: boolean): void
   setAllTabs(v: boolean): void
   select(id: string | null): void
+  selectAction(id: string | null): void
+  selectEndpoint(key: string | null): void
+  selectWs(requestId: string | null, seq?: number | null): void
   setInspectorTab(t: InspectorTab): void
   setPretty(which: 'request' | 'response', v: boolean): void
 }
@@ -28,6 +36,10 @@ export const useNet = create<NetState>((set) => ({
   onlyInScope: false,
   allTabs: false,
   selectedId: null,
+  actionId: null,
+  endpointKey: null,
+  wsId: null,
+  wsSeq: null,
   inspectorTab: 'response',
   prettyRequest: true,
   prettyResponse: true,
@@ -36,6 +48,9 @@ export const useNet = create<NetState>((set) => ({
   setOnlyInScope: (onlyInScope) => set({ onlyInScope }),
   setAllTabs: (allTabs) => set({ allTabs }),
   select: (selectedId) => set({ selectedId }),
+  selectAction: (actionId) => set({ actionId }),
+  selectEndpoint: (endpointKey) => set({ endpointKey }),
+  selectWs: (wsId, wsSeq = null) => set({ wsId, wsSeq }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
   setPretty: (which, v) => set(which === 'request' ? { prettyRequest: v } : { prettyResponse: v })
 }))

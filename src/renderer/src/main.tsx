@@ -7,6 +7,8 @@ import './styles/network.css'
 import './styles/replay.css'
 import './styles/compare.css'
 import './styles/storage.css'
+import './styles/traffic.css'
+import './styles/notebook.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

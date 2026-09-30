@@ -21,6 +21,10 @@ authorized to test.
 | **Initiator** | Shows *why* a request happened: `button #add-to-cart → click handler → cart.ts:84 → fetch("/api/cart") → POST /api/cart`, using the CDP stack trace plus a tamper-proof click/submit tracker. |
 | **Filter & scope** | Free text over URL + headers, plus `method:` `status:` `host:` `type:` `path:` `mime:` `header:` clauses; quick type chips; include/exclude host scope (Settings → Scope) with an `IN SCOPE` / `OUT OF SCOPE` badge and "In scope only". |
 | **Replay** | Right-click → *Send to Replay*. Edit method, URL, query params, headers, cookies, body (or raw text), send with Tracebit's own HTTP client, keep every attempt and restore any of them. |
+| **Actions** | Traffic grouped by what you did: each click, form submit, key press or page load, with the requests it caused (Traffic → Actions). |
+| **Endpoints** | The API inferred from traffic: host → resource → `GET /api/orders/:id`, GraphQL grouped by operation, status history and which identity got which status; send any endpoint to Replay or Replay As. |
+| **WebSockets** | Connections and their sent / received messages (in memory only), filter, pretty-print, send to Decoder. Appears once a WebSocket is seen. |
+| **Notebook** | Findings with status, tags, notes and evidence — requests, Replay attempts, Replay As comparisons, endpoints, WebSocket messages, page screenshots. *Save to Notebook…* works on each of them; *Copy as Markdown* exports a finding. |
 | **Replay As** | Re-send a request once per identity (plus *No credentials*): Tracebit swaps in each identity's cookie jar and the auth headers (Authorization, API keys, CSRF tokens) its own pages last sent to that host, then shows a matrix — status, size, time and *Baseline / Same / Different* against the first identity — with one-click Compare. Only runs against in-scope hosts. |
 | **Compare** | Any two Replay attempts (or captured responses): status, size, duration, headers, and a structural JSON diff (`added` / `removed` / `changed`) or side-by-side text diff. |
 | **Storage** | Cookies (name, value, domain, path, secure, httpOnly, sameSite, expires), Local Storage, Session Storage — copy, edit, delete, send to Decoder. |
@@ -88,7 +92,8 @@ order.
 | `⌘\` / `⇧⌘\` | Show / hide / maximize the security panel |
 | `⇧⌘N` | New project |
 
-The panel has four workspaces — **Traffic**, **Replay** (with Compare), **Page** (storage) and **Decoder** —
+The panel has five workspaces — **Traffic** (Requests, Actions, Endpoints, WebSockets), **Replay** (with
+Compare), **Page** (storage), **Notebook** and **Decoder** —
 and docks on the right or at the bottom (bottom dock shows list and inspector side by side). Drag the
 divider to resize, double-click it to reset. Scope, identities and project options live in one Settings
 sheet, opened from any status-bar item. See [docs/UI-PLAN.md](docs/UI-PLAN.md) for how new features fit in.
@@ -122,7 +127,8 @@ src/
     db/         SQLite schema + repository (node:sqlite)
     controller.ts, ipc.ts, menu.ts, workspace.ts
   preload/    the whole bridge exposed to the UI (generated from an allow-list)
-  renderer/   React UI (Vite): Traffic, Replay + Compare, Page (storage), Decoder; Settings, ⌘K palette
+  renderer/   React UI (Vite): Traffic (Requests/Actions/Endpoints/WebSockets), Replay + Compare, Page,
+              Notebook, Decoder; Settings, ⌘K palette
 tests/        vitest suites
 docs/         ARCHITECTURE.md, FEATURES.md (roadmap), UI-PLAN.md, screenshots
 scripts/      demo-target.mjs
@@ -145,7 +151,8 @@ the production UI ships with a strict CSP.
 * Capture uses CDP, not a proxy: you see what Chromium reports (decoded headers, CDP's header order and
   casing), not raw wire bytes, and there is no HTTPS interception or custom CA — by design.
 * Replay speaks HTTP/1.1 only and does not follow redirects or keep cookies.
-* WebSocket handshakes are listed; frames are not captured yet.
+* WebSocket messages are kept in memory only (2,000 per connection, 64 KB per message) and cannot be
+  replayed yet.
 * Response bodies are held by Chromium; text bodies up to 768 KB are cached eagerly, everything else
   is fetched on demand and can be evicted (Tracebit then says so).
 * Persistence stores request *metadata* only (headers, initiator, inline request bodies ≤ 32 KB), never

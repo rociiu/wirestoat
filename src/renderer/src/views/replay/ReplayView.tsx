@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Header, ReplayAttempt, ReplayRequestSnapshot } from '@shared/types'
 import { attemptSummary } from '@shared/replay'
 import { describeAuth, identityMatrix, type Verdict } from '@shared/identity'
+import { saveAttempt, saveIdentityRun } from '@/lib/evidence'
 import { buildCookieHeader, formatRawRequest, getHeader, getHeaders, paramsOf, parseCookieHeader, parseRawRequest, setHeader, withParams } from '@shared/http'
 import { formatBytes, formatDuration } from '@shared/format'
 import { newBlankReplay, openReplayAs, useReplay, type ReplayItem } from '@/replayStore'
@@ -130,6 +131,10 @@ function IdentityMatrix({ item, attempt }: { item: ReplayItem; attempt: ReplayAt
       <div className="pane-title">
         Replay As · {run.length} identit{run.length === 1 ? 'y' : 'ies'}
         <span className="muted mono">{new Date(base.sentAt).toLocaleTimeString()}</span>
+        <span className="grow" />
+        <button className="btn sm ghost" onClick={() => saveIdentityRun(item, base.identity!.runId)} title="Save this comparison to the Notebook">
+          Save comparison…
+        </button>
       </div>
       <table className="grid">
         <tbody>
@@ -204,6 +209,10 @@ function ResponseViewer({ item, attempt }: { item: ReplayItem; attempt: ReplayAt
         )}
         <span className={`insp-status ${cls}`}>{r.status} {r.statusText}</span>
         <span className="muted mono">{formatBytes(r.size)} · {formatDuration(attempt.durationMs)}</span>
+        <span className="grow" />
+        <button className="btn sm ghost" onClick={() => saveAttempt(item, attempt)} title="Save this attempt to the Notebook">
+          Save…
+        </button>
       </div>
       <div className="insp-tabs">
         {(attempt.identity ? (['body', 'headers', 'raw', 'sent'] as RespTab[]) : (['body', 'headers', 'raw'] as RespTab[])).map((t) => (

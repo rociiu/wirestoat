@@ -4,6 +4,10 @@ import type { SeenAuth } from '@shared/identity'
 import type {
   AttemptIdentity,
   BrowserSession,
+  Evidence,
+  EvidenceInput,
+  Finding,
+  FindingStatus,
   Header,
   NetworkRequest,
   Project,
@@ -13,7 +17,7 @@ import type {
   ReplayResponseSnapshot,
   ScopeRule
 } from '@shared/types'
-import { MAX_STORED_BODY_BYTES } from '@shared/types'
+import { FINDING_STATUSES, MAX_STORED_BODY_BYTES } from '@shared/types'
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -46,6 +50,11 @@ CREATE TABLE IF NOT EXISTS replay_attempts (
   sent_at INTEGER NOT NULL, duration_ms REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_replay ON replay_attempts(replay_id, number);
+CREATE TABLE IF NOT EXISTS findings (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, status TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
+  evidence TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS identity_auth (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   host TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -351,6 +360,92 @@ export class TracebitDb {
 
   clearSeenAuth(sessionId: string): void {
     this.run('DELETE FROM identity_auth WHERE session_id = ?', sessionId)
+  }
+
+  // ---- notebook ---------------------------------------------------------------
+
+  listFindings(projectId: string): Finding[] {
+    return this.all('SELECT * FROM findings WHERE project_id = ? ORDER BY updated_at DESC', projectId).map(toFinding)
+  }
+
+  getFinding(id: string): Finding | undefined {
+    const row = this.all('SELECT * FROM findings WHERE id = ?', id)[0]
+    return row ? toFinding(row) : undefined
+  }
+
+  createFinding(projectId: string, title: string, evidence: EvidenceInput[] = []): Finding {
+    const now = Date.now()
+    const f: Finding = {
+      id: randomUUID(),
+      projectId,
+      title: title.trim() || 'Untitled finding',
+      status: 'Investigating',
+      notes: '',
+      tags: [],
+      evidence: evidence.map((e) => withEvidenceId(e, now)),
+      createdAt: now,
+      updatedAt: now
+    }
+    this.run(
+      'INSERT INTO findings (id, project_id, title, status, notes, tags, evidence, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      f.id, projectId, f.title, f.status, f.notes, JSON.stringify(f.tags), JSON.stringify(f.evidence), now, now
+    )
+    return f
+  }
+
+  updateFinding(id: string, patch: Partial<Pick<Finding, 'title' | 'status' | 'notes' | 'tags'>>): Finding | undefined {
+    const f = this.getFinding(id)
+    if (!f) return undefined
+    const next: Finding = {
+      ...f,
+      title: patch.title !== undefined ? patch.title.trim() || f.title : f.title,
+      status: patch.status && (FINDING_STATUSES as readonly string[]).includes(patch.status) ? patch.status : f.status,
+      notes: patch.notes ?? f.notes,
+      tags: patch.tags ? [...new Set(patch.tags.map((t) => t.trim()).filter(Boolean))] : f.tags,
+      updatedAt: Date.now()
+    }
+    this.run('UPDATE findings SET title = ?, status = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?', next.title, next.status, next.notes, JSON.stringify(next.tags), next.updatedAt, id)
+    return next
+  }
+
+  addEvidence(id: string, input: EvidenceInput): Finding | undefined {
+    const f = this.getFinding(id)
+    if (!f) return undefined
+    const now = Date.now()
+    const evidence = [...f.evidence, withEvidenceId(input, now)]
+    this.run('UPDATE findings SET evidence = ?, updated_at = ? WHERE id = ?', JSON.stringify(evidence), now, id)
+    return { ...f, evidence, updatedAt: now }
+  }
+
+  removeEvidence(id: string, evidenceId: string): Finding | undefined {
+    const f = this.getFinding(id)
+    if (!f) return undefined
+    const now = Date.now()
+    const evidence = f.evidence.filter((e) => e.id !== evidenceId)
+    this.run('UPDATE findings SET evidence = ?, updated_at = ? WHERE id = ?', JSON.stringify(evidence), now, id)
+    return { ...f, evidence, updatedAt: now }
+  }
+
+  removeFinding(id: string): void {
+    this.run('DELETE FROM findings WHERE id = ?', id)
+  }
+}
+
+function withEvidenceId(e: EvidenceInput, at: number): Evidence {
+  return { ...e, id: randomUUID(), addedAt: at } as Evidence
+}
+
+function toFinding(r: Row): Finding {
+  return {
+    id: r.id as string,
+    projectId: r.project_id as string,
+    title: r.title as string,
+    status: r.status as FindingStatus,
+    notes: r.notes as string,
+    tags: JSON.parse(r.tags as string) as string[],
+    evidence: JSON.parse(r.evidence as string) as Evidence[],
+    createdAt: r.created_at as number,
+    updatedAt: r.updated_at as number
   }
 }
 

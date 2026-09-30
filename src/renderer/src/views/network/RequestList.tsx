@@ -56,8 +56,10 @@ export function RequestList({
   identities,
   selectedId,
   onSelect,
-  onContext
+  onContext,
+  emptyText = 'No requests yet. Browse in the page to the left, or loosen the filters.'
 }: {
+  emptyText?: string
   requests: NetworkRequest[]
   identities?: Record<string, { color: string; name: string }>
   /** Host of the active page; other hosts get their host shown inline. */
@@ -116,7 +118,7 @@ export function RequestList({
       </div>
       <div className="req-scroll" ref={scroller} onScroll={onScroll}>
         {requests.length === 0 ? (
-          <div className="panel-empty">No requests yet. Browse in the page to the left, or loosen the filters.</div>
+          <div className="panel-empty">{emptyText}</div>
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
             {virtualizer.getVirtualItems().map((v) => {

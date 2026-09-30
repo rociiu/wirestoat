@@ -121,6 +121,20 @@ sent **sequentially**, each stored as a normal attempt carrying `identity` (name
 *names*). `identityMatrix` compares every attempt of a run with the first by status and body only (headers
 such as `Date` always differ). Replay As refuses to run without a scope or against an out-of-scope host.
 
+## Actions, Endpoints, WebSockets, Notebook
+
+* **Actions** (`shared/browserActions.ts`) are derived, not stored: the interaction tracker stamps each
+  click / submit / key press with a process-wide `interactionId`, and requests carrying it in
+  `initiator.dom` belong to that action. Top-level document loads start a page-load action; other requests
+  join the tab's latest action if it began ≤ 3 s earlier, otherwise they are *background*.
+* **Endpoints** (`shared/endpoints.ts`) are derived too: API-like requests are folded by method + path
+  template (numeric, UUID, hex and token segments become `:id`) or by GraphQL operation, with per-identity
+  status sets.
+* **WebSocket frames** come from CDP `Network.webSocketFrameSent/Received` via the recorder into
+  `WsFrameStore` (memory only, capped) and reach the UI in batches on their own channel.
+* **Findings** live in the `findings` table; evidence is stored with a human summary so it stays readable
+  after the request or attempt it points to is gone. Screenshots are JPEGs from `capturePage`.
+
 ## Compare
 
 `shared/diff.ts`: `compareResponses` returns status/size/duration deltas, a header diff

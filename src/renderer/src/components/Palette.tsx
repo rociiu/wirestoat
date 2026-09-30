@@ -6,6 +6,8 @@ import { useTraffic } from '@/traffic'
 import { useNet } from '@/netStore'
 import { newBlankReplay, openReplayAs, replayAsFromRequest, sendToReplay, useReplay } from '@/replayStore'
 import { applyAppSnapshot } from '@/lib/snapshot'
+import { saveRequest } from '@/lib/evidence'
+import { useNotebook } from '@/notebookStore'
 import { statusText } from '@/lib/requests'
 import * as actions from '@/lib/actions'
 import { useOverlay } from './Menu'
@@ -28,12 +30,16 @@ function commands(): Command[] {
   const host = actions.currentHost()
   const api = window.tracebit
   const out: Command[] = [
-    { group: 'Go to', label: 'Traffic', detail: 'Captured requests', run: () => ui.showWorkspace('traffic', 'requests') },
+    { group: 'Go to', label: 'Requests', detail: 'Traffic', run: () => ui.showWorkspace('traffic', 'requests') },
+    { group: 'Go to', label: 'Actions', detail: 'Traffic grouped by what you did', run: () => ui.showWorkspace('traffic', 'actions') },
+    { group: 'Go to', label: 'Endpoints', detail: 'API map', run: () => ui.showWorkspace('traffic', 'endpoints') },
+    { group: 'Go to', label: 'WebSockets', detail: 'Connections and messages', run: () => ui.showWorkspace('traffic', 'websockets') },
     { group: 'Go to', label: 'Replay', detail: 'Edit and resend requests', run: () => ui.showWorkspace('replay', 'requests') },
     { group: 'Go to', label: 'Compare', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
     { group: 'Go to', label: 'Cookies', detail: 'Page', run: () => ui.showWorkspace('page', 'cookies') },
     { group: 'Go to', label: 'Local Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'local') },
     { group: 'Go to', label: 'Session Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'session') },
+    { group: 'Go to', label: 'Notebook', detail: 'Findings', run: () => ui.showWorkspace('notebook') },
     { group: 'Go to', label: 'Decoder', detail: 'JWT, Base64, URL', run: () => ui.showWorkspace('decoder') },
 
     { group: 'Traffic', label: 'Filter traffic', hint: '⌘F', run: actions.focusTrafficFilter },
@@ -50,7 +56,24 @@ function commands(): Command[] {
     ...(useNet.getState().selectedId
       ? [{ group: 'Traffic', label: 'Replay selected request as…', detail: 'Send it once per identity', run: () => void replayAsFromRequest(useNet.getState().selectedId!) }]
       : []),
+    ...(useNet.getState().selectedId
+      ? [
+          {
+            group: 'Traffic',
+            label: 'Save selected request to Notebook…',
+            run: () => {
+              const r = useTraffic.getState().map.get(useNet.getState().selectedId!)
+              if (r) saveRequest(r)
+            }
+          }
+        ]
+      : []),
     { group: 'Traffic', label: 'Clear captured requests', run: actions.clearTraffic },
+    {
+      group: 'Notebook',
+      label: 'New finding',
+      run: () => void useNotebook.getState().create('Untitled finding').then(() => ui.showWorkspace('notebook'))
+    },
     { group: 'Replay', label: 'New blank Replay request', run: () => void newBlankReplay() },
     ...(useReplay.getState().activeId
       ? [{ group: 'Replay', label: 'Replay As…', detail: 'Current Replay tab, once per identity', run: () => openReplayAs(useReplay.getState().activeId!) }]
@@ -123,6 +146,23 @@ function searchRequests(query: string): Command[] {
   }))
 }
 
+function searchFindings(query: string): Command[] {
+  if (!query.trim()) return []
+  return useNotebook
+    .getState()
+    .findings.filter((f) => matches(query, `${f.title} ${f.tags.join(' ')} ${f.notes}`))
+    .slice(0, 5)
+    .map((f) => ({
+      group: 'Findings',
+      label: f.title,
+      detail: `${f.status} · ${f.evidence.length} evidence`,
+      run: () => {
+        useNotebook.getState().select(f.id)
+        useUi.getState().showWorkspace('notebook')
+      }
+    }))
+}
+
 function searchReplays(query: string): Command[] {
   if (!query.trim()) return []
   return useReplay
@@ -154,7 +194,7 @@ function PaletteDialog() {
 
   const results = useMemo(() => {
     const cmds = commands().filter((c) => !query.trim() || matches(query, `${c.group} ${c.label} ${c.detail ?? ''}`))
-    return [...cmds, ...searchReplays(query), ...searchRequests(query)]
+    return [...cmds, ...searchFindings(query), ...searchReplays(query), ...searchRequests(query)]
   }, [query])
 
   useEffect(() => setIndex(0), [query])

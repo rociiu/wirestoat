@@ -27,13 +27,13 @@ How the features in [FEATURES.md](FEATURES.md) fit into the app without crowding
 
 | Workspace | Question it answers | Sub-views (✓ = exists) |
 |---|---|---|
-| **Traffic** | What did the app send? | Requests ✓ · Actions · Endpoints (API map + GraphQL grouping) · WebSockets (only once seen) |
+| **Traffic** | What did the app send? | Requests ✓ · Actions ✓ · Endpoints ✓ (API map + GraphQL grouping) · WebSockets ✓ (only once seen) |
 | **Replay** | What happens if I change it? | Requests ✓ · Compare ✓ · *Replay As* is an action that opens an identity × result matrix |
 | **Page** | What does this page know and expose? | Storage ✓ · Overview (security context) · Observations (passive checks) · DOM / postMessage (opt-in deep instrumentation) |
-| **Notebook** | What have I found? | Findings (bookmarks are findings without a title) |
+| **Notebook** | What have I found? | Findings ✓ — evidence, status, tags, notes, screenshots, Markdown export |
 | **Decoder** | What is this value? | One tool; JWT, encodings, hashing are detectors inside it. Also opened by every "Send to Decoder". |
 
-Notebook appears once it has content to show (roadmap step 3); an empty tab is not shipped.
+Notebook is always shown: it is the destination of the *Save to Notebook* verb, and its empty state explains how to fill it.
 
 ## Consistent verbs
 
@@ -73,6 +73,6 @@ identity is always visible in the toolbar and in the status bar.
 
 1. **Shell** — workspaces + sub-views, status bar, Settings sheet, ⌘K palette, dock/maximize. No new features. ✅
 2. **Identities** — per-identity auth capture, *Replay As*, identity comparison matrix. ✅
-3. **Understand** — Endpoints (API map + GraphQL), Browser Actions, WebSocket frames; Notebook / Findings.
+3. **Understand** — Endpoints (API map + GraphQL), Browser Actions, WebSocket frames; Notebook / Findings. ✅
 4. **Observe** — passive Observations, Page Overview, global search over bodies.
 5. **Opt-in depth** — DOM sources/sinks, postMessage, rules, interception.

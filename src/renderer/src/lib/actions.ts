@@ -8,6 +8,7 @@ import { sendToDecoder } from '@/decoderStore'
 import { useNet } from '@/netStore'
 import { activeTab, useUi } from '@/store'
 import { useTraffic } from '@/traffic'
+import { useWs } from '@/wsStore'
 
 async function bodyOf(req: NetworkRequest): Promise<string> {
   return req.postData ?? (req.hasPostData ? ((await window.tracebit.traffic.getPostData(req.id)) ?? '') : '')
@@ -43,7 +44,11 @@ export function filterByHost(req: NetworkRequest): void {
 export function clearTraffic(): void {
   const { allTabs, select } = useNet.getState()
   const id = allTabs ? undefined : activeTab(useUi.getState())?.id
-  void window.tracebit.traffic.clear(id).then(() => useTraffic.getState().clear(id))
+  void window.tracebit.traffic.clear(id).then(() => {
+    useTraffic.getState().clear(id)
+    const { map } = useTraffic.getState()
+    useWs.getState().retain((rid) => map.has(rid))
+  })
   select(null)
 }
 

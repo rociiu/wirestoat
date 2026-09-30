@@ -5,13 +5,16 @@ import type {
   BrowserTab,
   CookieInfo,
   DomStorageSnapshot,
+  EvidenceInput,
+  Finding,
   IdentityAuthPreview,
   NetworkRequest,
   Project,
   ReplayAttempt,
   ReplayRequest,
   ReplayRequestSnapshot,
-  ScopeRule
+  ScopeRule,
+  WsFrame
 } from './types'
 
 export interface Bounds {
@@ -60,6 +63,8 @@ export interface TracebitApi {
     getBody(id: string): Promise<BodyResult | { error: string }>
     getPostData(id: string): Promise<string | null>
     clear(tabId?: string): Promise<void>
+    /** WebSocket messages of one connection (memory only). */
+    wsFrames(requestId: string): Promise<WsFrame[]>
   }
   replay: {
     create(opts: { fromRequestId?: string; request?: ReplayRequestSnapshot; name?: string }): Promise<ReplayRequest>
@@ -72,6 +77,16 @@ export interface TracebitApi {
   }
   identity: {
     preview(url: string): Promise<IdentityAuthPreview[]>
+  }
+  notebook: {
+    list(): Promise<Finding[]>
+    create(title: string, evidence?: EvidenceInput[]): Promise<Finding>
+    update(id: string, patch: Partial<Pick<Finding, 'title' | 'status' | 'notes' | 'tags'>>): Promise<Finding | undefined>
+    addEvidence(id: string, evidence: EvidenceInput): Promise<Finding | undefined>
+    removeEvidence(id: string, evidenceId: string): Promise<Finding | undefined>
+    remove(id: string): Promise<void>
+    /** JPEG of the tab's page, or null for blank / non-http tabs. */
+    screenshot(tabId: string): Promise<{ dataUrl: string; url: string } | null>
   }
   storage: {
     cookies(tabId: string, all?: boolean): Promise<CookieInfo[]>
@@ -86,6 +101,7 @@ export interface TracebitApi {
     traffic(cb: (batch: NetworkRequest[]) => void): () => void
     shortcut(cb: (name: ShortcutName) => void): () => void
     decoder(cb: (text: string) => void): () => void
+    ws(cb: (batch: WsFrame[]) => void): () => void
   }
 }
 
@@ -105,7 +121,8 @@ export const CH = {
   tabs: 'tracebit:tabs',
   traffic: 'tracebit:traffic',
   shortcut: 'tracebit:shortcut',
-  decoder: 'tracebit:decoder'
+  decoder: 'tracebit:decoder',
+  ws: 'tracebit:ws'
 } as const
 
 /** Request/response methods exposed through the preload bridge (allow-list). */
@@ -116,9 +133,11 @@ export const INVOKE_METHODS = [
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
   'tab.reload', 'tab.stop', 'tab.setSession',
-  'traffic.getBody', 'traffic.getPostData', 'traffic.clear',
+  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames',
   'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts', 'replay.sendAs',
   'identity.preview',
+  'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
+  'notebook.remove', 'notebook.screenshot',
   'storage.cookies', 'storage.setCookie', 'storage.removeCookie', 'storage.domStorage',
   'storage.setItem', 'storage.removeItem'
 ] as const

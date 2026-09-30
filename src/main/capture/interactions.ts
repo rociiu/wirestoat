@@ -9,11 +9,14 @@ interface Interaction {
   tag: string
   text?: string
   at: number
+  id: number
 }
 
 /** How long after a click/submit a script-initiated request is still attributed to it. */
 const WINDOW_MS = 1500
 const BINDING = '__tracebitInteraction'
+/** Process-wide, so ids stay unique when a tab is re-attached (e.g. after switching identity). */
+let interactionSeq = 0
 const WORLD = 'tracebit-interactions'
 
 /**
@@ -74,7 +77,8 @@ export class InteractionTracker {
         selector: p.selector.slice(0, 200),
         tag: String(p.tag ?? '').slice(0, 20),
         text: typeof p.text === 'string' ? p.text.slice(0, 60) : undefined,
-        at: Date.now()
+        at: Date.now(),
+        id: ++interactionSeq
       }
     } catch {
       /* ignore malformed payloads */
@@ -86,6 +90,6 @@ export class InteractionTracker {
     if (!i) return undefined
     const delta = wallMs - i.at
     if (delta < -50 || delta > WINDOW_MS) return undefined
-    return { eventType: i.eventType, selector: i.selector, tag: i.tag, text: i.text, deltaMs: Math.max(0, delta) }
+    return { eventType: i.eventType, selector: i.selector, tag: i.tag, text: i.text, deltaMs: Math.max(0, delta), interactionId: i.id }
   }
 }

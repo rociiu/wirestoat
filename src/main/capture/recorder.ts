@@ -1,4 +1,4 @@
-import type { DomContext, Header, NetworkRequest, RequestInitiator, ResourceType, StackFrame } from '@shared/types'
+import type { DomContext, Header, NetworkRequest, RequestInitiator, ResourceType, StackFrame, WsFrame } from '@shared/types'
 import { headersFromObject } from '@shared/http'
 import { splitUrl } from '@shared/url'
 
@@ -12,7 +12,11 @@ export interface RecorderContext {
   onUpdate: (req: NetworkRequest) => void
   /** Returns the user interaction that likely caused a request issued at `wallMs`. */
   correlate?: (wallMs: number) => DomContext | undefined
+  onWsFrame?: (frame: WsFrame) => void
 }
+
+/** Frame payloads are kept up to this many characters. */
+export const MAX_WS_FRAME_CHARS = 64 * 1024
 
 interface RawTiming {
   requestTime: number
@@ -94,6 +98,7 @@ export function flattenInitiator(init: any, idMap: (cdpId: string) => string | u
 export class NetworkRecorder {
   private hops = new Map<string, Hop>()
   private extras = new Map<string, Extra>()
+  private wsSeq = new Map<string, number>()
   /** All records ever created by this recorder, keyed by internal id. */
   readonly records = new Map<string, NetworkRequest>()
 
@@ -128,6 +133,10 @@ export class NetworkRecorder {
         return this.onWsHandshakeResponse(p)
       case 'Network.webSocketClosed':
         return this.onWsClosed(p)
+      case 'Network.webSocketFrameSent':
+        return this.onWsFrame(p, 'sent')
+      case 'Network.webSocketFrameReceived':
+        return this.onWsFrame(p, 'received')
     }
   }
 
@@ -342,6 +351,8 @@ export class NetworkRecorder {
       { url: p.url, method: 'GET', resourceType: 'WebSocket', initiator: flattenInitiator(p.initiator, () => undefined) },
       0
     )
+    const dom = this.ctx.correlate?.(Date.now())
+    if (dom) hop.req.initiator.dom = dom
     this.emit(hop.req)
   }
 
@@ -376,6 +387,28 @@ export class NetworkRecorder {
     this.touch(hop, (r) => {
       r.finished = true
       r.duration = Math.max(0, (p.timestamp - hop.t0) * 1000)
+    })
+  }
+
+  private onWsFrame(p: any, direction: WsFrame['direction']): void {
+    const hop = this.hops.get(p.requestId)
+    const payload = p.response
+    if (!hop || !this.ctx.onWsFrame || !payload) return
+    const opcode = typeof payload.opcode === 'number' ? payload.opcode : 1
+    const data = typeof payload.payloadData === 'string' ? payload.payloadData : ''
+    const size = opcode === 2 ? Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) : Buffer.byteLength(data)
+    const seq = (this.wsSeq.get(p.requestId) ?? 0) + 1
+    this.wsSeq.set(p.requestId, seq)
+    const wall = hop.t0 && typeof p.timestamp === 'number' ? hop.req.timestamp + (p.timestamp - hop.t0) * 1000 : Date.now()
+    this.ctx.onWsFrame({
+      requestId: hop.req.id,
+      seq,
+      direction,
+      opcode,
+      data: data.length > MAX_WS_FRAME_CHARS ? data.slice(0, MAX_WS_FRAME_CHARS) : data,
+      size,
+      truncated: data.length > MAX_WS_FRAME_CHARS,
+      timestamp: Math.round(wall)
     })
   }
 }

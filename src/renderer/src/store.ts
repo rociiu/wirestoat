@@ -1,14 +1,15 @@
 import { create } from 'zustand'
-import type { AppSnapshot, BrowserSession, BrowserTab, Project, ScopeRule } from '@shared/types'
+import type { AppSnapshot, BrowserSession, BrowserTab, EvidenceInput, Project, ScopeRule } from '@shared/types'
 
 /** Top-level workspaces in the security panel. New features become sub-views, not new workspaces. */
-export type WorkspaceTab = 'traffic' | 'replay' | 'page' | 'decoder'
+export type WorkspaceTab = 'traffic' | 'replay' | 'page' | 'notebook' | 'decoder'
 
 /** The sub-view shown inside each workspace. */
 export interface SubViews {
-  traffic: 'requests'
+  traffic: 'requests' | 'actions' | 'endpoints' | 'websockets'
   replay: 'requests' | 'compare'
   page: 'cookies' | 'local' | 'session'
+  notebook: 'findings'
   decoder: 'decoder'
 }
 
@@ -21,6 +22,7 @@ export type DialogState =
   | { kind: 'newIdentity' }
   | { kind: 'settings'; section: SettingsSection }
   | { kind: 'replayAs'; replayId: string }
+  | { kind: 'saveEvidence'; evidence: EvidenceInput; suggestedTitle: string }
   | null
 
 const PANEL_KEY = 'tracebit.panel'
@@ -110,7 +112,7 @@ export const useUi = create<UiState>((set, get) => ({
   dock: initialPanel.dock,
   maximized: initialPanel.maximized,
   workspaceTab: 'traffic',
-  subViews: { traffic: 'requests', replay: 'requests', page: 'cookies', decoder: 'decoder' },
+  subViews: { traffic: 'requests', replay: 'requests', page: 'cookies', notebook: 'findings', decoder: 'decoder' },
   paletteOpen: false,
   overlays: 0,
   dialog: null,

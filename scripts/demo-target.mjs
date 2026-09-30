@@ -36,6 +36,7 @@ pre{background:#f4f4f6;padding:10px;border-radius:6px;overflow:auto}img{width:48
   <button id="add-to-cart">Add to cart</button>
   <button id="profile">Update profile</button>
   <button id="gql">GraphQL query</button>
+  <button id="live">Live updates</button>
   <button id="logout">Log out</button>
 </div>
 <pre id="out">Click a button and watch Tracebit's Network panel.</pre>
@@ -59,6 +60,11 @@ document.getElementById('orders').onclick = async () => {
 document.getElementById('add-to-cart').onclick = async () => out(await (await fetch('/api/cart', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ sku: 'SKU-42', qty: 1 }) })).json())
 document.getElementById('profile').onclick = async () => out(await (await fetch('/api/profile', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ name: 'Alice' }) })).json())
 document.getElementById('gql').onclick = async () => out(await (await fetch('/graphql', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ query: 'query Me($id: ID!) { user(id: $id) { id name role } }', variables: { id: '123' } }) })).json())
+document.getElementById('live').onclick = () => {
+  const ws = new WebSocket('ws://' + location.host + '/events')
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'subscribe', channel: 'orders' }))
+  ws.onmessage = (e) => out(JSON.parse(e.data))
+}
 document.getElementById('logout').onclick = async () => { localStorage.removeItem('access_token'); await fetch('/api/logout', { method: 'POST' }); me() }
 me(); fetch('/api/projects', { headers: auth() }).then(r => r.json()); fetch('/api/feed?page=1').then(r => r.json())
 </script>`
@@ -86,6 +92,37 @@ function identify(req) {
 const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'content-type': 'application/json', ...headers })
   res.end(JSON.stringify(body))
+}
+
+// Minimal RFC 6455 server for /events: enough for Tracebit's WebSocket view.
+function wsFrame(text) {
+  const payload = Buffer.from(text)
+  const head = payload.length < 126 ? Buffer.from([0x81, payload.length]) : Buffer.from([0x81, 126, payload.length >> 8, payload.length & 255])
+  return Buffer.concat([head, payload])
+}
+function wsReadText(buf) {
+  const len = buf[1] & 127
+  let offset = 2
+  let size = len
+  if (len === 126) (size = buf.readUInt16BE(2)), (offset = 4)
+  const mask = buf.subarray(offset, offset + 4)
+  const data = buf.subarray(offset + 4, offset + 4 + size).map((b, i) => b ^ mask[i % 4])
+  return { opcode: buf[0] & 15, text: Buffer.from(data).toString() }
+}
+function onUpgrade(req, socket) {
+  if (new URL(req.url, 'http://x').pathname !== '/events') return socket.destroy()
+  const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+  socket.write(wsFrame(JSON.stringify({ type: 'connected' })))
+  let n = 0
+  const timer = setInterval(() => socket.write(wsFrame(JSON.stringify({ type: 'order.updated', id: 1001, status: ['paid', 'packed', 'shipped'][n++ % 3] }))), 3000)
+  socket.on('data', (buf) => {
+    const { opcode, text } = wsReadText(buf)
+    if (opcode === 8) return socket.end()
+    if (opcode === 1) socket.write(wsFrame(JSON.stringify({ type: 'ack', received: JSON.parse(text || '{}') })))
+  })
+  socket.on('close', () => clearInterval(timer))
+  socket.on('error', () => clearInterval(timer))
 }
 
 http
@@ -131,4 +168,5 @@ http
     if (url.pathname === '/graphql' && req.method === 'POST') return json(res, 200, { data: { user: user ? { id: user.sub, name: user.name, role: user.role } : null } })
     json(res, 404, { error: 'not found' })
   })
+  .on('upgrade', onUpgrade)
   .listen(port, '127.0.0.1', () => console.log(`Demo target listening on http://localhost:${port}`))

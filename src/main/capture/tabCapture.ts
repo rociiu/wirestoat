@@ -1,4 +1,4 @@
-import type { BodyResult, CookieInfo, DomContext, DomStorageSnapshot, NetworkRequest, StorageItem } from '@shared/types'
+import type { BodyResult, CookieInfo, DomContext, DomStorageSnapshot, NetworkRequest, StorageItem, WsFrame } from '@shared/types'
 import type { CdpTransport } from './cdp'
 import { NetworkRecorder } from './recorder'
 import { ByteLru } from '../util/lru'
@@ -12,6 +12,7 @@ export interface TabCaptureDeps {
   newId: () => string
   isInScope: (url: string) => boolean
   onUpdate: (req: NetworkRequest) => void
+  onWsFrame?: (frame: WsFrame) => void
   bodies: ByteLru<BodyResult>
 }
 
@@ -47,6 +48,7 @@ export class TabCapture {
       newId: deps.newId,
       isInScope: deps.isInScope,
       onUpdate: deps.onUpdate,
+      onWsFrame: deps.onWsFrame,
       correlate: (wall) => this.interactions.correlate(wall)
     })
   }

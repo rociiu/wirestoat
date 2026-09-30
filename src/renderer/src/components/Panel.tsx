@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useUi, type WorkspaceTab } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useReplay } from '@/replayStore'
+import { useNotebook } from '@/notebookStore'
 import { WorkspaceView } from '../views/WorkspaceView'
 import { Icon } from './Icon'
 
@@ -12,6 +13,7 @@ export const WORKSPACES: Array<{ id: WorkspaceTab; label: string; hint: string }
   { id: 'traffic', label: 'Traffic', hint: 'Everything the page sent and received' },
   { id: 'replay', label: 'Replay', hint: 'Edit, resend and compare requests' },
   { id: 'page', label: 'Page', hint: 'Cookies and storage of the current page' },
+  { id: 'notebook', label: 'Notebook', hint: 'Findings and the evidence you saved' },
   { id: 'decoder', label: 'Decoder', hint: 'Decode JWTs, Base64 and URL-encoded values' }
 ]
 
@@ -19,7 +21,8 @@ function PanelHeader() {
   const { workspaceTab, showWorkspace, togglePanel, dock, setDock, maximized, toggleMaximized } = useUi()
   const total = useTraffic((s) => s.version && s.map.size)
   const replays = useReplay((s) => s.items.length)
-  const count = (id: WorkspaceTab) => (id === 'traffic' ? total : id === 'replay' ? replays : 0)
+  const findings = useNotebook((s) => s.findings.length)
+  const count = (id: WorkspaceTab) => (id === 'traffic' ? total : id === 'replay' ? replays : id === 'notebook' ? findings : 0)
 
   return (
     <div className="panel-head">

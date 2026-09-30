@@ -1,9 +1,14 @@
-import { useUi } from '@/store'
+import { useUi, type SubViews } from '@/store'
+import { useTraffic } from '@/traffic'
 import { NetworkView } from './network/NetworkView'
 import { ReplayView } from './replay/ReplayView'
 import { CompareView } from './compare/CompareView'
 import { DecoderView } from './DecoderView'
 import { StorageView } from './StorageView'
+import { NotebookView } from './notebook/NotebookView'
+import { ActionsView } from './traffic/ActionsView'
+import { EndpointsView } from './traffic/EndpointsView'
+import { WebSocketsView } from './traffic/WebSocketsView'
 import { Toggle } from './network/parts'
 
 /** Replay's sub-view switch; rendered at the start of the view's own toolbar row to save a row. */
@@ -22,17 +27,55 @@ function ReplayModes() {
   )
 }
 
+/** True once any WebSocket connection was captured; the WebSockets view stays hidden until then. */
+function useHasWebSockets(): boolean {
+  return useTraffic((s) => {
+    void s.version
+    for (const r of s.map.values()) if (r.resourceType === 'WebSocket') return true
+    return false
+  })
+}
+
+function TrafficModes() {
+  const mode = useUi((s) => s.subViews.traffic)
+  const setSubView = useUi((s) => s.setSubView)
+  const hasWs = useHasWebSockets()
+  return (
+    <Toggle
+      value={mode}
+      onChange={(v) => setSubView('traffic', v as SubViews['traffic'])}
+      options={[
+        { id: 'requests', label: 'Requests' },
+        { id: 'actions', label: 'Actions' },
+        { id: 'endpoints', label: 'Endpoints' },
+        ...(hasWs || mode === 'websockets' ? [{ id: 'websockets', label: 'WebSockets' }] : [])
+      ]}
+    />
+  )
+}
+
 /** Hosts the workspace selected in the panel header. */
 export function WorkspaceView() {
   const tab = useUi((s) => s.workspaceTab)
   const replayMode = useUi((s) => s.subViews.replay)
+  const trafficMode = useUi((s) => s.subViews.traffic)
   switch (tab) {
     case 'traffic':
-      return <NetworkView />
+      return trafficMode === 'actions' ? (
+        <ActionsView lead={<TrafficModes />} />
+      ) : trafficMode === 'endpoints' ? (
+        <EndpointsView lead={<TrafficModes />} />
+      ) : trafficMode === 'websockets' ? (
+        <WebSocketsView lead={<TrafficModes />} />
+      ) : (
+        <NetworkView lead={<TrafficModes />} />
+      )
     case 'replay':
       return replayMode === 'compare' ? <CompareView lead={<ReplayModes />} /> : <ReplayView lead={<ReplayModes />} />
     case 'page':
       return <StorageView />
+    case 'notebook':
+      return <NotebookView />
     case 'decoder':
       return <DecoderView />
   }
