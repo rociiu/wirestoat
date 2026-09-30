@@ -56,4 +56,11 @@ describe('filtering', () => {
     expect(matchStatus(250, '200-299')).toBe(true)
     expect(matchStatus(undefined, 'pending')).toBe(true)
   })
+  it('filters by identity name', () => {
+    const a = makeRequest({ sessionId: 's1' })
+    const b = makeRequest({ sessionId: 's2' })
+    const names = { s1: 'Alice', s2: 'Bob' }
+    expect(filterRequests([a, b], { query: 'identity:bob', quick: 'all', onlyInScope: false, identities: names })).toEqual([b])
+    expect(filterRequests([a, b], { query: '-identity:bob', quick: 'all', onlyInScope: false, identities: names })).toEqual([a])
+  })
 })

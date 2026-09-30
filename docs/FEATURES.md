@@ -133,7 +133,7 @@ and stay as notes.
 - [x] Host filtering
 - [x] MIME filtering
 - [x] In-scope only
-- [ ] Identity filtering
+- [x] Identity filtering
 
 Advanced query syntax:
 
@@ -321,7 +321,7 @@ Features:
 
 - [x] Show only in-scope traffic
 - [x] Highlight out-of-scope traffic
-- [ ] Prevent active tools from operating outside scope
+- [x] Prevent active tools from operating outside scope
 - [x] Project-specific scope
 
 ---
@@ -393,11 +393,11 @@ Anonymous    401
 
 Features:
 
-- [ ] Replay using another identity
-- [ ] Compare identity responses
-- [ ] Side-by-side identity results
-- [ ] Cookie/auth differences
-- [ ] Response structure differences
+- [x] Replay using another identity
+- [x] Compare identity responses
+- [x] Side-by-side identity results
+- [x] Cookie/auth differences
+- [x] Response structure differences
 - [ ] Save identity comparison to Finding
 
 ---
@@ -1347,8 +1347,8 @@ Goal:
 Build:
 
 - [x] Multiple identities
-- [ ] Replay As
-- [ ] Identity comparison
+- [x] Replay As
+- [x] Identity comparison
 - [ ] Browser Actions
 - [ ] Request initiator
 - [ ] API Map

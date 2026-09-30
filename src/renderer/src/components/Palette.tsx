@@ -4,7 +4,7 @@ import type { NetworkRequest } from '@shared/types'
 import { activeTab, useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useNet } from '@/netStore'
-import { newBlankReplay, sendToReplay, useReplay } from '@/replayStore'
+import { newBlankReplay, openReplayAs, replayAsFromRequest, sendToReplay, useReplay } from '@/replayStore'
 import { applyAppSnapshot } from '@/lib/snapshot'
 import { statusText } from '@/lib/requests'
 import * as actions from '@/lib/actions'
@@ -47,8 +47,14 @@ function commands(): Command[] {
         else ui.notify('Select a request in Traffic first')
       }
     },
+    ...(useNet.getState().selectedId
+      ? [{ group: 'Traffic', label: 'Replay selected request as…', detail: 'Send it once per identity', run: () => void replayAsFromRequest(useNet.getState().selectedId!) }]
+      : []),
     { group: 'Traffic', label: 'Clear captured requests', run: actions.clearTraffic },
     { group: 'Replay', label: 'New blank Replay request', run: () => void newBlankReplay() },
+    ...(useReplay.getState().activeId
+      ? [{ group: 'Replay', label: 'Replay As…', detail: 'Current Replay tab, once per identity', run: () => openReplayAs(useReplay.getState().activeId!) }]
+      : []),
 
     ...(host && tab && (!hasScope(ui.scope) || !isInScope(ui.scope, tab.url))
       ? [{ group: 'Scope', label: `Add ${host} to scope`, run: () => actions.addToScope(host) }]

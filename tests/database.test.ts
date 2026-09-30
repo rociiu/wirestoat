@@ -114,3 +114,43 @@ describe('replay history', () => {
     expect(db.listAttempts(r.id)).toEqual([])
   })
 })
+
+describe('identity data', () => {
+  it('stores Replay As identity on attempts and remembers auth headers per identity', () => {
+    const p = db.createProject('x')
+    const s = db.listSessions(p.id)[0]
+    const r = db.createReplay(p.id, 'GET /', { method: 'GET', url: 'https://a.com/', headers: [], body: '' })
+    const identity = { sessionId: s.id, name: 'Default', color: '#fff', runId: 'run1', cookies: ['sid'], headers: ['authorization'] }
+    db.addAttempt(r.id, { request: r.request, sentAt: 1, durationMs: 1, identity })
+    db.addAttempt(r.id, { request: r.request, sentAt: 2, durationMs: 1 })
+    const [a1, a2] = db.listAttempts(r.id)
+    expect(a1.identity).toEqual(identity)
+    expect(a2.identity).toBeUndefined()
+
+    db.saveSeenAuth(s.id, 'a.com', [['Authorization', 'Bearer 1']], 10)
+    db.saveSeenAuth(s.id, 'a.com', [['authorization', 'Bearer 2'], ['x-csrf-token', 'c']], 20)
+    expect(db.listSeenAuth(p.id).get(s.id)).toEqual([{ host: 'a.com', headers: [['authorization', 'Bearer 2'], ['x-csrf-token', 'c']], updatedAt: 20 }])
+    db.removeSession(s.id)
+    expect(db.listSeenAuth(p.id).size).toBe(0)
+  })
+})
+
+describe('migrations', () => {
+  it('adds the identity column to databases created before Replay As', async () => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const { mkdtempSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    const file = join(mkdtempSync(join(tmpdir(), 'tracebit-')), 'old.db')
+    const old = new DatabaseSync(file)
+    old.exec(`CREATE TABLE replay_attempts (id TEXT PRIMARY KEY, replay_id TEXT NOT NULL, number INTEGER NOT NULL, request TEXT NOT NULL,
+      response TEXT, error TEXT, sent_at INTEGER NOT NULL, duration_ms REAL NOT NULL)`)
+    old.close()
+    const migrated = new TracebitDb(file)
+    const p = migrated.createProject('x')
+    const r = migrated.createReplay(p.id, 'r', { method: 'GET', url: 'https://a.com/', headers: [], body: '' })
+    migrated.addAttempt(r.id, { request: r.request, sentAt: 1, durationMs: 1, identity: { sessionId: null, name: 'No credentials', color: '#000', runId: 'x', cookies: [], headers: [] } })
+    expect(migrated.listAttempts(r.id)[0].identity?.name).toBe('No credentials')
+    migrated.close()
+  })
+})

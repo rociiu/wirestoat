@@ -41,8 +41,8 @@ const TYPE_ALIASES: Record<string, ResourceType[]> = {
   preflight: ['Preflight']
 }
 
-export type FilterField = 'method' | 'status' | 'host' | 'type' | 'path' | 'mime' | 'header' | 'scope'
-const FIELDS = new Set<string>(['method', 'status', 'host', 'type', 'path', 'mime', 'header', 'scope'])
+export type FilterField = 'method' | 'status' | 'host' | 'type' | 'path' | 'mime' | 'header' | 'scope' | 'identity'
+const FIELDS = new Set<string>(['method', 'status', 'host', 'type', 'path', 'mime', 'header', 'scope', 'identity'])
 
 export interface FieldClause {
   field: FilterField
@@ -115,7 +115,10 @@ function globMatch(pattern: string, text: string): boolean {
   return re.test(text)
 }
 
-function clauseMatches(req: NetworkRequest, c: FieldClause): boolean {
+/** Identity names by session id, so `identity:alice` can match. */
+export type IdentityNames = Record<string, string>
+
+function clauseMatches(req: NetworkRequest, c: FieldClause, identities: IdentityNames): boolean {
   const v = c.value.toLowerCase()
   switch (c.field) {
     case 'method':
@@ -132,6 +135,8 @@ function clauseMatches(req: NetworkRequest, c: FieldClause): boolean {
       return (TYPE_ALIASES[v] ?? [v as ResourceType]).some((t) => t.toLowerCase() === req.resourceType.toLowerCase())
     case 'scope':
       return v === 'in' ? req.inScope : v === 'out' ? !req.inScope : true
+    case 'identity':
+      return (identities[req.sessionId] ?? '').toLowerCase().includes(v)
     case 'header': {
       const [name, val] = v.split('=', 2)
       const all = [...req.headers, ...(req.response?.headers ?? [])]
@@ -162,17 +167,17 @@ export function matchesQuick(req: NetworkRequest, quick: QuickFilter): boolean {
  * Filters compose with AND across fields; multiple positive clauses on the
  * same field are OR-ed (`method:GET method:POST`); negated clauses all apply.
  */
-export function matchesQuery(req: NetworkRequest, q: ParsedQuery): boolean {
+export function matchesQuery(req: NetworkRequest, q: ParsedQuery, identities: IdentityNames = {}): boolean {
   const byField = new Map<FilterField, FieldClause[]>()
   for (const c of q.clauses) {
     if (c.negate) {
-      if (clauseMatches(req, c)) return false
+      if (clauseMatches(req, c, identities)) return false
     } else {
       byField.set(c.field, [...(byField.get(c.field) ?? []), c])
     }
   }
   for (const clauses of byField.values()) {
-    if (!clauses.some((c) => clauseMatches(req, c))) return false
+    if (!clauses.some((c) => clauseMatches(req, c, identities))) return false
   }
   if (q.terms.length) {
     const h = haystack(req)
@@ -185,11 +190,12 @@ export interface FilterState {
   query: string
   quick: QuickFilter
   onlyInScope: boolean
+  identities?: IdentityNames
 }
 
 export function filterRequests(reqs: NetworkRequest[], state: FilterState): NetworkRequest[] {
   const q = parseQuery(state.query)
   return reqs.filter(
-    (r) => (!state.onlyInScope || r.inScope) && matchesQuick(r, state.quick) && matchesQuery(r, q)
+    (r) => (!state.onlyInScope || r.inScope) && matchesQuick(r, state.quick) && matchesQuery(r, q, state.identities)
   )
 }

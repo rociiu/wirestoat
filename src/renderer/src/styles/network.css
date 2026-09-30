@@ -616,3 +616,14 @@
   color: var(--text-faint);
   line-height: 18px;
 }
+
+/* identity marker, shown only when the list mixes identities */
+.id-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 6px;
+  align-self: center;
+  flex: none;
+}

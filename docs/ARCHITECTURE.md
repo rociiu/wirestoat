@@ -49,7 +49,8 @@ response, initiator, timing) and joins them.
 | Session isolation | Each Tracebit session is an Electron partition (`persist:tracebit-<id>`, or an in-memory partition when ephemeral): separate cookies, storage, cache. Deleting a session wipes its data. |
 
 The Replay HTTP client runs in the main process and uses only what the user types: it has no cookie
-jar, follows no redirects and adds no headers except `Content-Length`.
+jar, follows no redirects and adds no headers except `Content-Length`. The one exception is
+**Replay As**, which the user invokes explicitly and which only runs against in-scope hosts (see below).
 
 ## Data flow: capture
 
@@ -104,6 +105,21 @@ badge, the "only in-scope" filter and a warning in Replay. It does not block tra
 (request snapshot + response + timing) with a per-replay number. Selecting an attempt restores its
 request into the editor and shows its response. `HttpEngine` is the seam for a future Go engine
 (HTTP/2, exact-bytes writers): implement `send(request, options)` and pass it to `Controller`.
+
+## Replay As
+
+An identity's credentials come from two places, combined at send time in `Controller.replayAs`:
+
+* its **cookie jar** — `session.fromPartition(...).cookies.get({ url })`, so domain/path/secure rules apply;
+* the **auth headers its own pages sent** — `AuthTracker` watches captured traffic and keeps, per identity
+  and host, the last `Authorization`, API-key, CSRF… header seen (`isAuthHeader` in `shared/identity.ts`).
+  Tokens in JS memory or `localStorage` never reach the jar, so this is the only way to reuse them.
+  Records are persisted in `identity_auth` (deleted with the identity) and never cross sites.
+
+`applyCredentials` strips every cookie/auth header from the request and adds the identity's. Targets are
+sent **sequentially**, each stored as a normal attempt carrying `identity` (name, colour, run id, credential
+*names*). `identityMatrix` compares every attempt of a run with the first by status and body only (headers
+such as `Date` always differ). Replay As refuses to run without a scope or against an out-of-scope host.
 
 ## Compare
 

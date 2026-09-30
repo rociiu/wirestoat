@@ -10,12 +10,15 @@ const Row = memo(function Row({
   req,
   selected,
   showHost,
+  identity,
   onSelect,
   onContext
 }: {
   req: NetworkRequest
   selected: boolean
   showHost: boolean
+  /** Identity colour + name; only set when traffic from several identities is listed. */
+  identity?: { color: string; name: string }
   onSelect: (id: string) => void
   onContext: (id: string, x: number, y: number) => void
 }) {
@@ -32,6 +35,7 @@ const Row = memo(function Row({
     >
       <span className={`c-method ${methodClass(req.method)}`}>{req.method}</span>
       <span className="c-path">
+        {identity && <span className="id-dot" style={{ background: identity.color }} title={`Identity: ${identity.name}`} />}
         <span className="p">{req.path}</span>
         {req.query && <span className="q">?{req.query}</span>}
         {showHost && <span className="h">{req.host}</span>}
@@ -49,11 +53,13 @@ const Row = memo(function Row({
 export function RequestList({
   requests,
   pageHost,
+  identities,
   selectedId,
   onSelect,
   onContext
 }: {
   requests: NetworkRequest[]
+  identities?: Record<string, { color: string; name: string }>
   /** Host of the active page; other hosts get their host shown inline. */
   pageHost: string | null
   selectedId: string | null
@@ -117,7 +123,7 @@ export function RequestList({
               const req = requests[v.index]
               return (
                 <div key={req.id} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: ROW_H, transform: `translateY(${v.start}px)` }}>
-                  <Row req={req} selected={req.id === selectedId} showHost={req.host !== pageHost} onSelect={onSelect} onContext={onContext} />
+                  <Row req={req} selected={req.id === selectedId} showHost={req.host !== pageHost} identity={identities?.[req.sessionId]} onSelect={onSelect} onContext={onContext} />
                 </div>
               )
             })}

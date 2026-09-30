@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Header, ReplayAttempt, ReplayRequestSnapshot } from '@shared/types'
 import { attemptSummary } from '@shared/replay'
+import { describeAuth, identityMatrix, type Verdict } from '@shared/identity'
 import { buildCookieHeader, formatRawRequest, getHeader, getHeaders, paramsOf, parseCookieHeader, parseRawRequest, setHeader, withParams } from '@shared/http'
 import { formatBytes, formatDuration } from '@shared/format'
-import { newBlankReplay, useReplay, type ReplayItem } from '@/replayStore'
+import { newBlankReplay, openReplayAs, useReplay, type ReplayItem } from '@/replayStore'
 import { useUi } from '@/store'
 import { hasScope, isInScope } from '@shared/scope'
 import { Icon } from '@/components/Icon'
@@ -14,7 +15,7 @@ import { usePicker } from '../compare/pickerStore'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 type ReqTab = 'params' | 'headers' | 'cookies' | 'body' | 'raw'
-type RespTab = 'body' | 'headers' | 'raw'
+type RespTab = 'body' | 'headers' | 'raw' | 'sent'
 
 function RequestEditor({ item }: { item: ReplayItem }) {
   const { setDraft, send } = useReplay()
@@ -60,6 +61,9 @@ function RequestEditor({ item }: { item: ReplayItem }) {
         <input className="input mono grow" value={d.url} spellCheck={false} onChange={(e) => update({ url: e.target.value })} aria-label="URL" />
         <button className="btn primary" disabled={item.sending} onClick={() => void send(id)} title="Send (⌘↵)">
           {item.sending ? 'Sending…' : <>Send <Icon name="send" size={12} /></>}
+        </button>
+        <button className="btn" disabled={item.sending} onClick={() => openReplayAs(id)} title="Send this request once per identity and compare the responses">
+          Replay As…
         </button>
       </div>
       {outOfScope && (
@@ -107,13 +111,78 @@ function RequestEditor({ item }: { item: ReplayItem }) {
   )
 }
 
-function ResponseViewer({ attempt }: { attempt: ReplayAttempt | undefined }) {
+const VERDICT: Record<Verdict, string> = { baseline: 'Baseline', same: 'Same', different: 'Different', error: 'Failed' }
+
+/** Replay As results: one row per identity, each compared with the first (baseline). */
+function IdentityMatrix({ item, attempt }: { item: ReplayItem; attempt: ReplayAttempt }) {
+  const { selectAttempt } = useReplay()
+  const setPair = usePicker((s) => s.setPair)
+  const showWorkspace = useUi((s) => s.showWorkspace)
+  const run = item.attempts.filter((a) => a.identity && a.identity.runId === attempt.identity?.runId)
+  const rows = identityMatrix(run)
+  const base = run[0]
+  const compare = (a: ReplayAttempt) => {
+    setPair({ kind: 'attempt', replayId: item.replay.id, attemptId: base.id }, { kind: 'attempt', replayId: item.replay.id, attemptId: a.id })
+    showWorkspace('replay', 'compare')
+  }
+  return (
+    <div className="id-matrix">
+      <div className="pane-title">
+        Replay As · {run.length} identit{run.length === 1 ? 'y' : 'ies'}
+        <span className="muted mono">{new Date(base.sentAt).toLocaleTimeString()}</span>
+      </div>
+      <table className="grid">
+        <tbody>
+          {rows.map(({ attempt: a, verdict, changes, statusChanged }) => {
+            const r = a.response
+            const cls = !r ? 's-err' : r.status >= 500 ? 's-5xx' : r.status >= 400 ? 's-4xx' : r.status >= 300 ? 's-3xx' : 's-2xx'
+            const detail =
+              verdict === 'different' ? (statusChanged ? 'status differs' : `${changes} change${changes === 1 ? '' : 's'}`) : verdict === 'error' ? a.error : ''
+            return (
+              <tr key={a.id} className={`${cls}${a.id === attempt.id ? ' selected' : ''}`} onClick={() => selectAttempt(item.replay.id, a.id)}>
+                <td className="im-who">
+                  <span className="dot" style={{ background: a.identity!.color }} />
+                  {a.identity!.name}
+                </td>
+                <td className="c-status">{r ? r.status : 'ERR'}</td>
+                <td className="im-num">{r ? formatBytes(r.size) : ''}</td>
+                <td className="im-num">{formatDuration(a.durationMs)}</td>
+                <td>
+                  <span
+                    className={`verdict v-${verdict}`}
+                    title={verdict === 'same' ? 'Same status and body as the baseline — check whether this identity should have access.' : undefined}
+                  >
+                    {VERDICT[verdict]}
+                  </span>
+                  {detail && <span className="muted small"> {detail}</span>}
+                </td>
+                <td className="im-creds muted small" title={describeAuth(a.identity!)}>{describeAuth(a.identity!)}</td>
+                <td className="im-act">
+                  {verdict !== 'baseline' && r && base.response && (
+                    <button className="btn sm ghost" onClick={(e) => (e.stopPropagation(), compare(a))} title="Compare with the baseline">
+                      Compare
+                    </button>
+                  )}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function ResponseViewer({ item, attempt }: { item: ReplayItem; attempt: ReplayAttempt | undefined }) {
   const [tab, setTab] = useState<RespTab>('body')
   const [pretty, setPretty] = useState(true)
+  const matrix = attempt?.identity ? <IdentityMatrix item={item} attempt={attempt} /> : null
+  const activeTab = tab === 'sent' && !attempt?.identity ? 'body' : tab
   if (!attempt) return <div className="rp-pane"><div className="pane-title">Response</div><div className="panel-empty">Send the request to see a response.</div></div>
   if (attempt.error || !attempt.response) {
     return (
       <div className="rp-pane">
+        {matrix}
         <div className="pane-title">Response</div>
         <div className="notice err">Request failed after {formatDuration(attempt.durationMs)}: {attempt.error}</div>
       </div>
@@ -124,28 +193,36 @@ function ResponseViewer({ attempt }: { attempt: ReplayAttempt | undefined }) {
   const cls = r.status >= 500 ? 's-5xx' : r.status >= 400 ? 's-4xx' : r.status >= 300 ? 's-3xx' : 's-2xx'
   return (
     <div className="rp-pane">
+      {matrix}
       <div className="pane-title">
-        Response
+        {attempt.identity ? (
+          <>
+            Response as <span className="dot" style={{ background: attempt.identity.color }} /> <span className="rp-as">{attempt.identity.name}</span>
+          </>
+        ) : (
+          'Response'
+        )}
         <span className={`insp-status ${cls}`}>{r.status} {r.statusText}</span>
         <span className="muted mono">{formatBytes(r.size)} · {formatDuration(attempt.durationMs)}</span>
       </div>
       <div className="insp-tabs">
-        {(['body', 'headers', 'raw'] as RespTab[]).map((t) => (
-          <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-            {t[0].toUpperCase() + t.slice(1)}
+        {(attempt.identity ? (['body', 'headers', 'raw', 'sent'] as RespTab[]) : (['body', 'headers', 'raw'] as RespTab[])).map((t) => (
+          <button key={t} className={activeTab === t ? 'on' : ''} onClick={() => setTab(t)} title={t === 'sent' ? 'The exact request sent with this identity’s credentials' : undefined}>
+            {t === 'sent' ? 'Sent request' : t[0].toUpperCase() + t.slice(1)}
             {t === 'headers' && <span className="tab-n">{r.headers.length}</span>}
           </button>
         ))}
       </div>
       <div className="pane-scroll">
-        {tab === 'body' && (
+        {activeTab === 'body' && (
           <>
             {r.truncated && <div className="notice">Body truncated for storage ({formatBytes(r.size)} total).</div>}
             <BodyView text={r.body} mime={r.mimeType} pretty={pretty} onPretty={setPretty} label="Response body" />
           </>
         )}
-        {tab === 'headers' && <KeyValueTable rows={r.headers} />}
-        {tab === 'raw' && (
+        {activeTab === 'headers' && <KeyValueTable rows={r.headers} />}
+        {activeTab === 'sent' && <HeadBlock text={formatRawRequest(attempt.request)} />}
+        {activeTab === 'raw' && (
           <>
             <HeadBlock text={head} />
             <pre className="code selectable">{r.body}</pre>
@@ -190,7 +267,14 @@ function Attempts({ item }: { item: ReplayItem }) {
               <input type="checkbox" checked={checked.includes(a.id)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(a.id)} aria-label={`Select ${s.label} for compare`} />
               <span className="an">{s.label}</span>
               <span className="c-status">{s.status}</span>
-              <span className="c-method m-other">{a.request.method}</span>
+              {a.identity ? (
+                <span className="attempt-as" title={`Replay As · ${describeAuth(a.identity)}`}>
+                  <span className="dot" style={{ background: a.identity.color }} />
+                  {a.identity.name}
+                </span>
+              ) : (
+                <span className="c-method m-other">{a.request.method}</span>
+              )}
               <span className="grow" />
               <span className="c-size">{s.size === undefined ? '' : formatBytes(s.size)}</span>
               <span className="c-time">{formatDuration(s.durationMs)}</span>
@@ -268,7 +352,7 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
             <RequestEditor item={item} />
             <Attempts item={item} />
           </div>
-          <ResponseViewer attempt={attempt} />
+          <ResponseViewer item={item} attempt={attempt} />
         </div>
       )}
     </div>

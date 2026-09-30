@@ -7,18 +7,21 @@ import type {
   CookieInfo,
   DomStorageSnapshot,
   NetworkRequest,
+  IdentityAuthPreview,
   ReplayAttempt,
   ReplayRequest,
   ReplayRequestSnapshot,
   ScopeRule
 } from '@shared/types'
 import { CH, type ShortcutName } from '@shared/ipc'
-import { isInScope } from '@shared/scope'
+import { hasScope, isInScope } from '@shared/scope'
+import { applyCredentials, pickSeenHeaders, type Credentials } from '@shared/identity'
 import { replayFromCaptured, replayName } from '@shared/replay'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
 import { TabCapture } from './capture/tabCapture'
+import { AuthTracker } from './capture/authTracker'
 import { TrafficStore } from './capture/trafficStore'
 import { TracebitDb } from './db/database'
 import { NodeHttpEngine, type HttpEngine } from './replay/engine'
@@ -27,6 +30,9 @@ import { Workspace } from './workspace'
 
 /** How many persisted requests are restored into memory when a project opens. */
 const RESTORE_LIMIT = 5000
+
+/** Colour of the synthetic "No credentials" identity in Replay As. */
+const NO_CREDENTIALS_COLOR = '#8b94a5'
 
 /**
  * Owns the long-lived pieces (workspace, tabs, capture, replay) and is the
@@ -37,6 +43,7 @@ export class Controller {
   readonly workspace: Workspace
   readonly tabs: TabManager
   readonly traffic: TrafficStore
+  readonly auth: AuthTracker
   private captures = new Map<string, TabCapture>()
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
 
@@ -51,6 +58,8 @@ export class Controller {
       persist: (batch) => this.db.saveRequests(this.workspace.project.id, batch)
     })
     this.traffic.reset(db.listRequests(this.workspace.project.id, RESTORE_LIMIT))
+    this.auth = new AuthTracker((sessionId, host, changed, at) => this.db.saveSeenAuth(sessionId, host, changed, at))
+    this.auth.reset(db.listSeenAuth(this.workspace.project.id))
     this.tabs = new TabManager(ui as unknown as BaseWindow, {
       getSession: (id) => this.workspace.session(id),
       attached: (tab) => this.onTabAttached(tab),
@@ -82,7 +91,10 @@ export class Controller {
       sessionId: tab.sessionId,
       newId: randomUUID,
       isInScope: this.inScope,
-      onUpdate: (req) => this.traffic.upsert(req),
+      onUpdate: (req) => {
+        this.traffic.upsert(req)
+        this.auth.observe(req)
+      },
       bodies: this.bodies
     })
     this.captures.set(tab.id, capture)
@@ -135,6 +147,7 @@ export class Controller {
     if (!session || this.workspace.sessions.length <= 1) return this.workspace.sessions
     for (const t of this.tabs.list().filter((t) => t.sessionId === id)) this.tabs.close(t.id)
     this.workspace.removeSession(id)
+    this.auth.forget(id)
     this.ensureTab()
     const ses = electronSession.fromPartition(partitionFor(session))
     await Promise.allSettled([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()])
@@ -147,6 +160,7 @@ export class Controller {
     this.bodies.clear()
     action()
     this.traffic.reset(this.db.listRequests(this.workspace.project.id, RESTORE_LIMIT))
+    this.auth.reset(this.db.listSeenAuth(this.workspace.project.id))
     this.ensureTab()
     return this.snapshot()
   }
@@ -227,6 +241,81 @@ export class Controller {
     const sentAt = Date.now()
     const result = await this.engine.send(request)
     return this.db.addAttempt(id, { request, response: result.response, error: result.error, sentAt, durationMs: result.durationMs })
+  }
+
+  // ---- replay as ---------------------------------------------------------------
+
+  /** An identity's credentials for `url`: its cookie jar plus the auth headers its pages last sent to that host. */
+  private async credentialsFor(session: BrowserSession, url: URL): Promise<Credentials & { seenAt?: number }> {
+    const jar = await electronSession.fromPartition(partitionFor(session)).cookies.get({ url: url.href })
+    const seen = pickSeenHeaders(this.auth.records(session.id), url.host)
+    return { cookies: jar.map((c): [string, string] => [c.name, c.value]), headers: seen?.headers ?? [], seenAt: seen?.updatedAt }
+  }
+
+  /** Which credentials each identity would contribute for `url` (names only). */
+  async identityPreview(url: string): Promise<IdentityAuthPreview[]> {
+    let u: URL
+    try {
+      u = new URL(url)
+    } catch {
+      return []
+    }
+    return Promise.all(
+      this.workspace.sessions.map(async (s) => {
+        const c = await this.credentialsFor(s, u)
+        return { sessionId: s.id, cookies: c.cookies.map(([k]) => k), headers: c.headers.map(([k]) => k), headersSeenAt: c.seenAt }
+      })
+    )
+  }
+
+  /**
+   * Send `request` once per target identity (null = no credentials), in order,
+   * replacing its cookies and auth headers. Only in-scope hosts: this spreads
+   * several identities' credentials, so it is an active tool.
+   */
+  async replayAs(id: string, request: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]> {
+    let url: URL
+    try {
+      url = new URL(request.url)
+    } catch {
+      throw new Error(`Invalid URL: ${request.url}`)
+    }
+    const scope = this.workspace.scope
+    if (!hasScope(scope)) throw new Error('Set a project scope before using Replay As.')
+    if (!isInScope(scope, request.url)) throw new Error(`${url.host} is outside the project scope.`)
+    const seen = new Set<string | null>()
+    const plan = targets.filter((t) => !seen.has(t) && (seen.add(t), t === null || !!this.workspace.session(t)))
+    if (!plan.length) throw new Error('Choose at least one identity.')
+
+    this.db.updateReplay(id, { request })
+    const runId = randomUUID()
+    const attempts: ReplayAttempt[] = []
+    // Sequential on purpose: predictable order and no burst against the target.
+    for (const target of plan) {
+      const session = target ? this.workspace.session(target)! : null
+      const creds = session ? await this.credentialsFor(session, url) : null
+      const { request: sent, applied } = applyCredentials(request, creds)
+      const sentAt = Date.now()
+      const result = await this.engine.send(sent)
+      attempts.push(
+        this.db.addAttempt(id, {
+          request: sent,
+          response: result.response,
+          error: result.error,
+          sentAt,
+          durationMs: result.durationMs,
+          identity: {
+            sessionId: session?.id ?? null,
+            name: session?.name ?? 'No credentials',
+            color: session?.color ?? NO_CREDENTIALS_COLOR,
+            runId,
+            cookies: applied.cookies,
+            headers: applied.headers
+          }
+        })
+      )
+    }
+    return attempts
   }
 
   // ---- storage ---------------------------------------------------------------
@@ -322,6 +411,9 @@ export class Controller {
       'replay.remove': (id) => this.db.removeReplay(str(id, 'id')),
       'replay.send': (id, request) => this.sendReplay(str(id, 'id'), request),
       'replay.attempts': (id) => this.db.listAttempts(str(id, 'id')),
+      'replay.sendAs': (id, request, targets) =>
+        this.replayAs(str(id, 'id'), request, Array.isArray(targets) ? targets.map((t) => (typeof t === 'string' ? t : null)) : []),
+      'identity.preview': (url) => this.identityPreview(str(url, 'url')),
 
       'storage.cookies': (tabId, all) => this.getCookies(str(tabId, 'tabId'), !!all),
       'storage.setCookie': (tabId, c) => this.setCookie(str(tabId, 'tabId'), c),

@@ -1,7 +1,10 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
+import type { SeenAuth } from '@shared/identity'
 import type {
+  AttemptIdentity,
   BrowserSession,
+  Header,
   NetworkRequest,
   Project,
   ReplayAttempt,
@@ -43,6 +46,11 @@ CREATE TABLE IF NOT EXISTS replay_attempts (
   sent_at INTEGER NOT NULL, duration_ms REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_replay ON replay_attempts(replay_id, number);
+CREATE TABLE IF NOT EXISTS identity_auth (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  host TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (session_id, host, name)
+);
 `
 
 /** Keep at most this many captured requests per project; oldest are pruned. */
@@ -61,6 +69,13 @@ export class TracebitDb {
     this.db = new DatabaseSync(path)
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
     this.db.exec(SCHEMA)
+    this.migrate()
+  }
+
+  /** Additive column migrations for databases created by older versions. */
+  private migrate(): void {
+    const cols = new Set(this.all('PRAGMA table_info(replay_attempts)').map((r) => r.name as string))
+    if (!cols.has('identity')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN identity TEXT')
   }
 
   close(): void {
@@ -263,7 +278,7 @@ export class TracebitDb {
   /** Appends an attempt, assigning the next per-replay sequence number. Bodies are capped. */
   addAttempt(
     replayId: string,
-    data: { request: ReplayRequestSnapshot; response?: ReplayResponseSnapshot; error?: string; sentAt: number; durationMs: number }
+    data: { request: ReplayRequestSnapshot; response?: ReplayResponseSnapshot; error?: string; sentAt: number; durationMs: number; identity?: AttemptIdentity }
   ): ReplayAttempt {
     return this.tx(() => {
       const next = (this.all('SELECT MAX(number) AS n FROM replay_attempts WHERE replay_id = ?', replayId)[0].n as number | null) ?? 0
@@ -276,12 +291,14 @@ export class TracebitDb {
         response,
         error: data.error,
         sentAt: data.sentAt,
-        durationMs: data.durationMs
+        durationMs: data.durationMs,
+        ...(data.identity ? { identity: data.identity } : {})
       }
       this.run(
-        'INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms, identity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         attempt.id, replayId, attempt.number, JSON.stringify(attempt.request),
-        response ? JSON.stringify(response) : null, data.error ?? null, data.sentAt, data.durationMs
+        response ? JSON.stringify(response) : null, data.error ?? null, data.sentAt, data.durationMs,
+        data.identity ? JSON.stringify(data.identity) : null
       )
       return attempt
     })
@@ -296,8 +313,44 @@ export class TracebitDb {
       response: r.response ? (JSON.parse(r.response as string) as ReplayResponseSnapshot) : undefined,
       error: (r.error as string | null) ?? undefined,
       sentAt: r.sent_at as number,
-      durationMs: r.duration_ms as number
+      durationMs: r.duration_ms as number,
+      ...(r.identity ? { identity: JSON.parse(r.identity as string) as AttemptIdentity } : {})
     }))
+  }
+
+  // ---- identity auth (last auth headers seen per identity + host) -----------
+
+  saveSeenAuth(sessionId: string, host: string, headers: Header[], at: number): void {
+    this.tx(() => {
+      for (const [name, value] of headers)
+        this.run(
+          'INSERT INTO identity_auth (session_id, host, name, value, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id, host, name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+          sessionId, host, name.toLowerCase(), value, at
+        )
+    })
+  }
+
+  /** All remembered auth headers of a project's identities, grouped by identity. */
+  listSeenAuth(projectId: string): Map<string, SeenAuth[]> {
+    const rows = this.all(
+      'SELECT a.* FROM identity_auth a JOIN sessions s ON s.id = a.session_id WHERE s.project_id = ? ORDER BY a.updated_at',
+      projectId
+    )
+    const out = new Map<string, Map<string, SeenAuth>>()
+    for (const r of rows) {
+      const bySession = out.get(r.session_id as string) ?? new Map<string, SeenAuth>()
+      out.set(r.session_id as string, bySession)
+      const host = r.host as string
+      const rec = bySession.get(host) ?? { host, headers: [], updatedAt: 0 }
+      rec.headers.push([r.name as string, r.value as string])
+      rec.updatedAt = Math.max(rec.updatedAt, r.updated_at as number)
+      bySession.set(host, rec)
+    }
+    return new Map([...out].map(([k, v]) => [k, [...v.values()]]))
+  }
+
+  clearSeenAuth(sessionId: string): void {
+    this.run('DELETE FROM identity_auth WHERE session_id = ?', sessionId)
   }
 }
 

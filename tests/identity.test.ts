@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest'
+import { applyCredentials, authHeadersOf, describeAuth, identityMatrix, isAuthHeader, pickSeenHeaders, siteOf } from '@shared/identity'
+import type { ReplayAttempt, ReplayRequestSnapshot } from '@shared/types'
+import { AuthTracker } from '../src/main/capture/authTracker'
+
+const req: ReplayRequestSnapshot = {
+  method: 'GET',
+  url: 'https://api.example.com/accounts/123',
+  headers: [
+    ['Accept', 'application/json'],
+    ['Authorization', 'Bearer alice'],
+    ['Cookie', 'sid=alice'],
+    ['X-CSRF-Token', 'c1'],
+    ['X-Request-Id', 'r1']
+  ],
+  body: ''
+}
+
+describe('auth header detection', () => {
+  it('recognises standard and custom credential headers', () => {
+    for (const h of ['Authorization', 'x-api-key', 'X-Auth-Token', 'x-csrf-token', 'X-XSRF-TOKEN', 'x-amz-security-token', 'x-client-session', 'x-jwt'])
+      expect(isAuthHeader(h), h).toBe(true)
+    for (const h of ['accept', 'content-type', 'x-request-id', 'user-agent', 'cookie', 'x-tokenizer-version'])
+      expect(isAuthHeader(h), h).toBe(false)
+  })
+  it('dedupes by name', () => {
+    expect(authHeadersOf([['authorization', 'a'], ['Authorization', 'b'], ['accept', '*/*']])).toEqual([['Authorization', 'b']])
+  })
+})
+
+describe('applyCredentials', () => {
+  it('replaces every credential with the identity’s', () => {
+    const { request, applied } = applyCredentials(req, { cookies: [['sid', 'bob'], ['theme', 'dark']], headers: [['authorization', 'Bearer bob']] })
+    expect(request.headers).toEqual([
+      ['Accept', 'application/json'],
+      ['X-Request-Id', 'r1'],
+      ['authorization', 'Bearer bob'],
+      ['Cookie', 'sid=bob; theme=dark']
+    ])
+    expect(applied).toEqual({ removed: ['Authorization', 'Cookie', 'X-CSRF-Token'], cookies: ['sid', 'theme'], headers: ['authorization'] })
+    expect(describeAuth(applied)).toBe('2 cookies · authorization')
+  })
+  it('strips everything for no credentials', () => {
+    const { request, applied } = applyCredentials(req, null)
+    expect(request.headers.map(([k]) => k)).toEqual(['Accept', 'X-Request-Id'])
+    expect(describeAuth(applied)).toBe('no credentials')
+  })
+})
+
+describe('seen headers', () => {
+  const recs = [
+    { host: 'api.example.com', headers: [['authorization', 'A']] as [string, string][], updatedAt: 1 },
+    { host: 'www.example.com', headers: [['authorization', 'W']] as [string, string][], updatedAt: 5 },
+    { host: 'localhost:4173', headers: [['authorization', 'L']] as [string, string][], updatedAt: 2 }
+  ]
+  it('prefers the exact host, then the same site, never another site', () => {
+    expect(pickSeenHeaders(recs, 'api.example.com')?.headers[0][1]).toBe('A')
+    expect(pickSeenHeaders(recs, 'admin.example.com')?.headers[0][1]).toBe('W')
+    expect(pickSeenHeaders(recs, 'localhost:4173')?.headers[0][1]).toBe('L')
+    expect(pickSeenHeaders(recs, 'example.org')).toBeUndefined()
+    expect(siteOf('a.b.example.com:443')).toBe('example.com')
+    expect(siteOf('127.0.0.1:8080')).toBe('127.0.0.1')
+  })
+
+  it('tracks the latest value per identity and host, persisting only changes', () => {
+    const writes: unknown[] = []
+    const t = new AuthTracker((...args) => writes.push(args))
+    const base = { sessionId: 's1', host: 'api.example.com', timestamp: 10 }
+    t.observe({ ...base, headers: [['Authorization', 'Bearer 1'], ['Accept', '*/*']] })
+    t.observe({ ...base, headers: [['Authorization', 'Bearer 1']], timestamp: 11 })
+    t.observe({ ...base, headers: [['Authorization', 'Bearer 2'], ['X-CSRF-Token', 'c']], timestamp: 12 })
+    t.observe({ ...base, sessionId: 's2', headers: [['Accept', '*/*']] })
+    expect(writes).toHaveLength(2)
+    expect(t.records('s1')).toEqual([{ host: 'api.example.com', headers: [['authorization', 'Bearer 2'], ['x-csrf-token', 'c']], updatedAt: 12 }])
+    expect(t.records('s2')).toEqual([])
+    t.forget('s1')
+    expect(t.records('s1')).toEqual([])
+  })
+})
+
+describe('identityMatrix', () => {
+  const attempt = (n: number, status: number | null, body = '{"id":1}'): ReplayAttempt => ({
+    id: `a${n}`,
+    replayId: 'r',
+    number: n,
+    request: req,
+    response: status === null ? undefined : { status, statusText: '', httpVersion: 'HTTP/1.1', headers: [['date', String(n)]], body, truncated: false, size: body.length, mimeType: 'application/json' },
+    error: status === null ? 'ECONNRESET' : undefined,
+    sentAt: n,
+    durationMs: n
+  })
+  it('compares every identity with the first by status and body, ignoring headers', () => {
+    const rows = identityMatrix([attempt(1, 200), attempt(2, 200), attempt(3, 200, '{"id":1,"role":"admin"}'), attempt(4, 403, '{}'), attempt(5, null)])
+    expect(rows.map((r) => r.verdict)).toEqual(['baseline', 'same', 'different', 'different', 'error'])
+    expect(rows[2].changes).toBe(1)
+    expect(rows[3].statusChanged).toBe(true)
+  })
+})

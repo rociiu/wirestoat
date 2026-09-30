@@ -21,7 +21,7 @@ export function describeSource(src: CompareSource): string {
   if (src.kind === 'attempt') {
     const item = useReplay.getState().items.find((i) => i.replay.id === src.replayId)
     const a = item?.attempts.find((x) => x.id === src.attemptId)
-    return a ? `${item!.replay.name} · Attempt ${a.number}` : 'Replay attempt'
+    return a ? `${item!.replay.name} · Attempt ${a.number}${a.identity ? ` as ${a.identity.name}` : ''}` : 'Replay attempt'
   }
   const r = useTraffic.getState().map.get(src.id)
   return r ? `${r.method} ${r.path} · ${statusText(r)}` : 'Captured request'

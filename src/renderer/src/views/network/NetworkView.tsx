@@ -6,7 +6,7 @@ import { getHeader } from '@shared/http'
 import { activeTab, useUi } from '@/store'
 import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
-import { sendToReplay } from '@/replayStore'
+import { replayAsFromRequest, sendToReplay } from '@/replayStore'
 import { Icon } from '@/components/Icon'
 import { Menu, type MenuItem } from '@/components/Menu'
 import * as actions from '@/lib/actions'
@@ -21,6 +21,8 @@ export function NetworkView() {
   const net = useNet()
   const tab = useUi(activeTab)
   const scope = useUi((s) => s.scope)
+  const sessions = useUi((s) => s.sessions)
+  const names = useMemo(() => Object.fromEntries(sessions.map((s) => [s.id, s.name])), [sessions])
   const version = useTraffic((s) => s.version)
   const search = useRef<HTMLInputElement>(null)
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
@@ -45,9 +47,16 @@ export function NetworkView() {
 
   const visible = useMemo(() => {
     const pool = net.allTabs || !tab ? all : all.filter((r) => r.tabId === tab.id)
-    return filterRequests(pool, { query: net.query, quick: net.quick, onlyInScope: net.onlyInScope && scoped })
+    return filterRequests(pool, { query: net.query, quick: net.quick, onlyInScope: net.onlyInScope && scoped, identities: names })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, net.query, net.quick, net.onlyInScope, net.allTabs, tab?.id, scoped])
+  }, [all, net.query, net.quick, net.onlyInScope, net.allTabs, tab?.id, scoped, names])
+
+  // Mark rows with their identity only when the list actually mixes identities.
+  const identityMarks = useMemo(() => {
+    const ids = new Set(visible.map((r) => r.sessionId))
+    if (ids.size < 2) return undefined
+    return Object.fromEntries(sessions.map((s) => [s.id, { color: s.color, name: s.name }]))
+  }, [visible, sessions])
 
   const selected = net.selectedId ? all.find((r) => r.id === net.selectedId) : undefined
   const menuReq = menu ? all.find((r) => r.id === menu.id) : undefined
@@ -57,6 +66,7 @@ export function NetworkView() {
   const menuItems = (r: NetworkRequest): MenuItem[] => [
     { label: 'Open Details', onClick: () => net.select(r.id) },
     { label: 'Send to Replay', hint: '⇧⌘R', onClick: () => void sendToReplay(r.id) },
+    { label: 'Replay As…', onClick: () => void replayAsFromRequest(r.id) },
     { label: 'Compare With…', onClick: () => openComparePicker({ kind: 'request', id: r.id }) },
     { separator: true },
     { label: 'Copy URL', onClick: () => void actions.copyUrl(r) },
@@ -91,7 +101,7 @@ export function NetworkView() {
             ref={search}
             value={net.query}
             onChange={(e) => net.setQuery(e.target.value)}
-            placeholder="Filter…  method:POST  status:4xx  host:api.example.com  type:xhr"
+            placeholder="Filter…  method:POST  status:4xx  host:api.example.com  identity:alice"
             spellCheck={false}
             onKeyDown={(e) => e.key === 'Escape' && (net.setQuery(''), search.current?.blur())}
           />
@@ -133,7 +143,7 @@ export function NetworkView() {
       </div>
 
       <div className={`net-split${sideBySide ? ' row' : ''}`}>
-        <RequestList requests={visible} pageHost={net.allTabs ? null : hostOf(tab?.url)} selectedId={net.selectedId} onSelect={net.select} onContext={onContext} />
+        <RequestList requests={visible} identities={identityMarks} pageHost={net.allTabs ? null : hostOf(tab?.url)} selectedId={net.selectedId} onSelect={net.select} onContext={onContext} />
         <div className={sideBySide ? 'v-resizer' : 'h-resizer'} onPointerDown={startDrag} />
         <div className="insp-wrap" style={sideBySide ? { width: inspectorSize } : { height: inspectorSize }}>
           <Inspector req={selected} all={all} />

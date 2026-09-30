@@ -72,7 +72,7 @@ identity is always visible in the toolbar and in the status bar.
 ## Build order
 
 1. **Shell** — workspaces + sub-views, status bar, Settings sheet, ⌘K palette, dock/maximize. No new features. ✅
-2. **Identities** — per-identity auth capture, *Replay As*, identity comparison matrix.
+2. **Identities** — per-identity auth capture, *Replay As*, identity comparison matrix. ✅
 3. **Understand** — Endpoints (API map + GraphQL), Browser Actions, WebSocket frames; Notebook / Findings.
 4. **Observe** — passive Observations, Page Overview, global search over bodies.
 5. **Opt-in depth** — DOM sources/sinks, postMessage, rules, interception.

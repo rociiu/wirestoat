@@ -1,7 +1,10 @@
 // A tiny local "target application" for trying Tracebit without touching real sites.
 //   npm run demo-target   →   http://localhost:4173
-// It has a cookie login, a JWT in localStorage, JSON + GraphQL APIs and a
-// deliberately trusting `X-Debug-Role` header so Replay/Compare have something to show.
+// It has a cookie login, a JWT in localStorage, JSON + GraphQL APIs and two
+// deliberate bugs so Replay / Compare / Replay As have something to show:
+//   - `/api/account` trusts an `X-Debug-Role` header;
+//   - `/api/orders/:id` never checks who owns the order (log in as alice in one
+//     identity and bob in another, then Replay As on alice's order).
 import http from 'node:http'
 import crypto from 'node:crypto'
 
@@ -14,13 +17,22 @@ const sign = (payload) => {
   return `${head}.${body}.${sig}`
 }
 
+const USERS = { alice: { sub: '123', role: 'user' }, bob: { sub: '456', role: 'user' } }
+const ORDERS = [
+  { id: 1001, owner: 'alice', item: 'Keyboard', total: 89 },
+  { id: 1002, owner: 'alice', item: 'Monitor', total: 249 },
+  { id: 2001, owner: 'bob', item: 'Headphones', total: 129 }
+]
+
 const PAGE = `<!doctype html><meta charset="utf-8"><title>Demo Shop — Tracebit target</title>
 <style>body{font:15px system-ui;max-width:640px;margin:40px auto;padding:0 20px;color:#222}button{padding:6px 12px;margin:4px 4px 4px 0}
 pre{background:#f4f4f6;padding:10px;border-radius:6px;overflow:auto}img{width:48px;height:48px;border-radius:50%}</style>
 <h1>Demo Shop</h1>
 <p><img src="/avatar.svg" alt=""> Signed in as <b id="who">nobody</b></p>
 <div>
-  <button id="login">Log in as alice</button>
+  <button class="login" data-user="alice">Log in as alice</button>
+  <button class="login" data-user="bob">Log in as bob</button>
+  <button id="orders">My orders</button>
   <button id="add-to-cart">Add to cart</button>
   <button id="profile">Update profile</button>
   <button id="gql">GraphQL query</button>
@@ -34,10 +46,15 @@ async function me() {
   const r = await fetch('/api/me', { headers: auth() }); const j = await r.json()
   document.getElementById('who').textContent = j.name || 'nobody'; return j
 }
-document.getElementById('login').onclick = async () => {
-  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'alice', password: 'hunter2' }) })
+for (const b of document.querySelectorAll('.login')) b.onclick = async () => {
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: b.dataset.user, password: 'hunter2' }) })
   const j = await r.json(); localStorage.setItem('access_token', j.token); sessionStorage.setItem('tab_id', crypto.randomUUID()); localStorage.setItem('theme', 'dark')
   out(j); me()
+}
+document.getElementById('orders').onclick = async () => {
+  const list = await (await fetch('/api/orders', { headers: auth() })).json()
+  if (!Array.isArray(list) || !list.length) return out(list)
+  out(await (await fetch('/api/orders/' + list[0].id, { headers: auth() })).json())
 }
 document.getElementById('add-to-cart').onclick = async () => out(await (await fetch('/api/cart', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ sku: 'SKU-42', qty: 1 }) })).json())
 document.getElementById('profile').onclick = async () => out(await (await fetch('/api/profile', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ name: 'Alice' }) })).json())
@@ -60,7 +77,8 @@ function identify(req) {
   if (bearer.split('.').length === 3) {
     try { user = JSON.parse(Buffer.from(bearer.split('.')[1], 'base64url').toString()) } catch {}
   }
-  if (!user && /session=alice/.test(req.headers.cookie || '')) user = { sub: '123', name: 'alice', role: 'user' }
+  const session = (req.headers.cookie || '').match(/(?:^|;\s*)session=(\w+)/)?.[1]
+  if (!user && USERS[session]) user = { ...USERS[session], name: session }
   if (user && req.headers['x-debug-role']) user = { ...user, role: req.headers['x-debug-role'] } // intentionally weak
   return user
 }
@@ -83,9 +101,21 @@ http
       return res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#6c8dff"/><circle cx="24" cy="19" r="8" fill="#fff"/><path d="M8 44c2-10 30-10 32 0z" fill="#fff"/></svg>')
     }
     if (url.pathname === '/api/login' && req.method === 'POST') {
+      const name = JSON.parse(body || '{}').user
+      if (!USERS[name]) return json(res, 401, { error: 'unknown user' })
       const now = Math.floor(Date.now() / 1000)
-      const token = sign({ sub: '123', name: 'alice', role: 'user', iat: now, exp: now + 3600 })
-      return json(res, 200, { token }, { 'set-cookie': ['session=alice; Path=/; HttpOnly; SameSite=Lax', 'theme=dark; Path=/; Max-Age=86400'] })
+      const token = sign({ ...USERS[name], name, iat: now, exp: now + 3600 })
+      return json(res, 200, { token }, { 'set-cookie': [`session=${name}; Path=/; HttpOnly; SameSite=Lax`, 'theme=dark; Path=/; Max-Age=86400'] })
+    }
+    if (url.pathname === '/api/orders') {
+      if (!user) return json(res, 401, { error: 'unauthenticated' })
+      return json(res, 200, ORDERS.filter((o) => o.owner === user.name).map(({ id, item }) => ({ id, item })))
+    }
+    const order = url.pathname.match(/^\/api\/orders\/(\d+)$/)
+    if (order) {
+      if (!user) return json(res, 401, { error: 'unauthenticated' })
+      const o = ORDERS.find((x) => x.id === Number(order[1]))
+      return o ? json(res, 200, o) : json(res, 404, { error: 'not found' }) // BUG: no ownership check
     }
     if (url.pathname === '/api/logout') return json(res, 200, { ok: true }, { 'set-cookie': 'session=; Path=/; Max-Age=0' })
     if (url.pathname === '/api/me') return json(res, 200, user ? { id: user.sub, name: user.name, role: user.role } : { name: null })

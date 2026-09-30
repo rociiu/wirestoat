@@ -20,6 +20,7 @@ export type DialogState =
   | { kind: 'deleteProject' }
   | { kind: 'newIdentity' }
   | { kind: 'settings'; section: SettingsSection }
+  | { kind: 'replayAs'; replayId: string }
   | null
 
 const PANEL_KEY = 'tracebit.panel'

@@ -22,6 +22,8 @@ interface ReplayState {
   setDraft(id: string, draft: ReplayRequestSnapshot): void
   rename(id: string, name: string): void
   send(id: string): Promise<void>
+  /** Replay As: send once per identity (null = no credentials). Resolves true on success. */
+  sendAs(id: string, targets: Array<string | null>): Promise<boolean>
   selectAttempt(id: string, attemptId: string): void
 }
 
@@ -87,7 +89,25 @@ export const useReplay = create<ReplayState>((set, get) => ({
       }))
     } catch (e) {
       set((s) => ({ items: patch(s.items, id, () => ({ sending: false })) }))
-      useUi.getState().notify(`Send failed: ${e instanceof Error ? e.message : String(e)}`)
+      useUi.getState().notify(`Send failed: ${ipcMessage(e)}`)
+    }
+  },
+
+  sendAs: async (id, targets) => {
+    const item = get().items.find((i) => i.replay.id === id)
+    if (!item || item.sending) return false
+    clearTimeout(persistTimers.get(id))
+    set((s) => ({ items: patch(s.items, id, () => ({ sending: true })) }))
+    try {
+      const attempts = await window.tracebit.replay.sendAs(id, item.draft, targets)
+      set((s) => ({
+        items: patch(s.items, id, (i) => ({ attempts: [...i.attempts, ...attempts], selectedAttemptId: attempts[0]?.id ?? i.selectedAttemptId, sending: false }))
+      }))
+      return true
+    } catch (e) {
+      set((s) => ({ items: patch(s.items, id, () => ({ sending: false })) }))
+      useUi.getState().notify(`Replay As failed: ${ipcMessage(e)}`)
+      return false
     }
   },
 
@@ -96,7 +116,8 @@ export const useReplay = create<ReplayState>((set, get) => ({
     const attempt = item?.attempts.find((a) => a.id === attemptId)
     if (!item || !attempt) return
     // Clicking an attempt restores both its request (into the editor) and its response.
-    set((s) => ({ items: patch(s.items, id, () => ({ selectedAttemptId: attemptId, draft: attempt.request })) }))
+    // Replay As attempts carry another identity's credentials, so they leave the editor alone.
+    set((s) => ({ items: patch(s.items, id, () => (attempt.identity ? { selectedAttemptId: attemptId } : { selectedAttemptId: attemptId, draft: attempt.request })) }))
   }
 }))
 
@@ -107,11 +128,27 @@ async function loadAttempts(id: string): Promise<void> {
   }))
 }
 
+/** Electron wraps errors thrown in the main process; keep only the message. */
+export function ipcMessage(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e)
+  return msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+}
+
 /** Create a Replay from a captured request and show it. */
-export async function sendToReplay(requestId: string): Promise<void> {
+export async function sendToReplay(requestId: string): Promise<string> {
   const replay = await window.tracebit.replay.create({ fromRequestId: requestId })
   useReplay.getState().add(replay)
   useUi.getState().showWorkspace('replay', 'requests')
+  return replay.id
+}
+
+export function openReplayAs(replayId: string): void {
+  useUi.getState().openDialog({ kind: 'replayAs', replayId })
+}
+
+/** Traffic → "Replay As…": the request becomes a Replay tab, then the identity picker opens. */
+export async function replayAsFromRequest(requestId: string): Promise<void> {
+  openReplayAs(await sendToReplay(requestId))
 }
 
 export async function newBlankReplay(): Promise<void> {

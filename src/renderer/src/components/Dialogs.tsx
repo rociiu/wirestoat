@@ -3,6 +3,7 @@ import { useUi } from '@/store'
 import { useOverlay } from './Menu'
 import { applyAppSnapshot } from '@/lib/snapshot'
 import { Settings } from './Settings'
+import { ReplayAsDialog } from '../views/replay/ReplayAsDialog'
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   useOverlay(true)
@@ -127,5 +128,7 @@ export function Dialogs() {
       )
     case 'settings':
       return <Settings section={dialog.section} />
+    case 'replayAs':
+      return <ReplayAsDialog replayId={dialog.replayId} />
   }
 }

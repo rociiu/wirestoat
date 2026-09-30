@@ -184,6 +184,19 @@ export interface ReplayResponseSnapshot {
   mimeType: string
 }
 
+/** Set on attempts sent by Replay As: whose credentials were used. */
+export interface AttemptIdentity {
+  /** null = sent with every credential removed. */
+  sessionId: string | null
+  name: string
+  color: string
+  /** Groups the attempts of one Replay As run. */
+  runId: string
+  /** Credential names that were used (never values). */
+  cookies: string[]
+  headers: string[]
+}
+
 export interface ReplayAttempt {
   id: string
   replayId: string
@@ -194,6 +207,16 @@ export interface ReplayAttempt {
   error?: string
   sentAt: number
   durationMs: number
+  identity?: AttemptIdentity
+}
+
+/** What Tracebit would send for an identity on a URL (names only, for the Replay As picker). */
+export interface IdentityAuthPreview {
+  sessionId: string
+  cookies: string[]
+  headers: string[]
+  /** When the auth headers were last seen in this identity's traffic. */
+  headersSeenAt?: number
 }
 
 export interface ReplayRequest {

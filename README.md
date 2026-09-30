@@ -21,6 +21,7 @@ authorized to test.
 | **Initiator** | Shows *why* a request happened: `button #add-to-cart → click handler → cart.ts:84 → fetch("/api/cart") → POST /api/cart`, using the CDP stack trace plus a tamper-proof click/submit tracker. |
 | **Filter & scope** | Free text over URL + headers, plus `method:` `status:` `host:` `type:` `path:` `mime:` `header:` clauses; quick type chips; include/exclude host scope (Settings → Scope) with an `IN SCOPE` / `OUT OF SCOPE` badge and "In scope only". |
 | **Replay** | Right-click → *Send to Replay*. Edit method, URL, query params, headers, cookies, body (or raw text), send with Tracebit's own HTTP client, keep every attempt and restore any of them. |
+| **Replay As** | Re-send a request once per identity (plus *No credentials*): Tracebit swaps in each identity's cookie jar and the auth headers (Authorization, API keys, CSRF tokens) its own pages last sent to that host, then shows a matrix — status, size, time and *Baseline / Same / Different* against the first identity — with one-click Compare. Only runs against in-scope hosts. |
 | **Compare** | Any two Replay attempts (or captured responses): status, size, duration, headers, and a structural JSON diff (`added` / `removed` / `changed`) or side-by-side text diff. |
 | **Storage** | Cookies (name, value, domain, path, secure, httpOnly, sameSite, expires), Local Storage, Session Storage — copy, edit, delete, send to Decoder. |
 | **Decoder** | Detects JWTs, decodes header/payload/signature, formats `iat`/`exp`/`nbf`. Decoding is **not** verification and the UI says so. |
@@ -66,6 +67,12 @@ right-click → **Send to Replay**, delete the `Authorization` and `Cookie` head
 tick both attempts and **Compare selected** (Replay → Compare). The demo's `/api/account` deliberately trusts an
 `X-Debug-Role` header, so Replay + Compare has something to show.
 
+To try **Replay As**: log in as alice and click *My orders* (captures `GET /api/orders/1001`). Create an
+identity *Bob* (status bar → identity → Identities), use the identity chip → *Open this page as Bob*,
+log in as bob and click *My orders*. Back on alice's `GET /api/orders/1001`, right-click → **Replay
+As…** → *Send*. Bob gets alice's order (**Same** as the baseline): the demo never checks who owns an
+order.
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
@@ -97,6 +104,7 @@ path:/graphql   mime:json
 type:xhr                     xhr|fetch|doc|js|css|img|font|media|ws|other
 header:authorization         header present;  header:x-role=admin  name=value substring
 scope:in                     only in-scope
+identity:alice               requests made by an identity (name substring)
 -status:200                  a leading - negates any term
 method:GET method:POST       same field = OR;  different fields = AND
 ```

@@ -5,6 +5,7 @@ import type {
   BrowserTab,
   CookieInfo,
   DomStorageSnapshot,
+  IdentityAuthPreview,
   NetworkRequest,
   Project,
   ReplayAttempt,
@@ -66,6 +67,11 @@ export interface TracebitApi {
     remove(id: string): Promise<void>
     send(id: string, request: ReplayRequestSnapshot): Promise<ReplayAttempt>
     attempts(id: string): Promise<ReplayAttempt[]>
+    /** Replay As: one attempt per identity (null = no credentials). */
+    sendAs(id: string, request: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]>
+  }
+  identity: {
+    preview(url: string): Promise<IdentityAuthPreview[]>
   }
   storage: {
     cookies(tabId: string, all?: boolean): Promise<CookieInfo[]>
@@ -111,7 +117,8 @@ export const INVOKE_METHODS = [
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
   'tab.reload', 'tab.stop', 'tab.setSession',
   'traffic.getBody', 'traffic.getPostData', 'traffic.clear',
-  'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts',
+  'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts', 'replay.sendAs',
+  'identity.preview',
   'storage.cookies', 'storage.setCookie', 'storage.removeCookie', 'storage.domStorage',
   'storage.setItem', 'storage.removeItem'
 ] as const
