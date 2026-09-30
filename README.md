@@ -24,6 +24,7 @@ authorized to test.
 | **Actions** | Traffic grouped by what you did: each click, form submit, key press or page load, with the requests it caused (Traffic → Actions). |
 | **Endpoints** | The API inferred from traffic: host → resource → `GET /api/orders/:id`, GraphQL grouped by operation, status history and which identity got which status; send any endpoint to Replay or Replay As. |
 | **WebSockets** | Connections and their sent / received messages (in memory only), filter, pretty-print, send to Decoder. Appears once a WebSocket is seen. |
+| **Page** | *Overview*: identity, scope, auth in use, API calls, GraphQL, WebSockets, storage, scripts and observations for the current page. *Observations*: passive checks on captured traffic — cookie flags, security headers, CSP, CORS, version banners, source maps, stack traces, exposed API docs, JWT/Basic/OAuth usage, tokens in URLs, GraphQL and WebSocket endpoints. Leads to verify, not verdicts; nothing is sent. |
 | **Notebook** | Findings with status, tags, notes and evidence — requests, Replay attempts, Replay As comparisons, endpoints, WebSocket messages, page screenshots. *Save to Notebook…* works on each of them; *Copy as Markdown* exports a finding. |
 | **Replay As** | Re-send a request once per identity (plus *No credentials*): Tracebit swaps in each identity's cookie jar and the auth headers (Authorization, API keys, CSRF tokens) its own pages last sent to that host, then shows a matrix — status, size, time and *Baseline / Same / Different* against the first identity — with one-click Compare. Only runs against in-scope hosts. |
 | **Compare** | Any two Replay attempts (or captured responses): status, size, duration, headers, and a structural JSON diff (`added` / `removed` / `changed`) or side-by-side text diff. |
@@ -31,7 +32,7 @@ authorized to test.
 | **Decoder** | Detects JWTs, decodes header/payload/signature, formats `iat`/`exp`/`nbf`. Decoding is **not** verification and the UI says so. |
 | **Identities** | Isolated browser profiles (Default, Alice, Admin, Anonymous…) with separate cookies, storage and cache; ephemeral identities are wiped on quit. The tab's identity is always visible in the toolbar and status bar; *Open this page as…* duplicates a tab under another identity. |
 | **Projects** | Local SQLite storage for projects, identities, scope, request metadata, Replay requests and history. No cloud, no account, no analytics. |
-| **Command palette** | `⌘K` searches captured URLs and Replay tabs and runs any command (switch identity, add the current site to scope, dock the panel…). |
+| **Command palette** | `⌘K` searches captured URLs, response bodies still cached in memory, findings and Replay tabs and runs any command (switch identity, add the current site to scope, dock the panel…). |
 
 More screenshots: [Replay](docs/screenshots/replay.png) ·
 [Compare](docs/screenshots/compare.png) · [Decoder](docs/screenshots/decoder.png)
@@ -93,7 +94,7 @@ order.
 | `⇧⌘N` | New project |
 
 The panel has five workspaces — **Traffic** (Requests, Actions, Endpoints, WebSockets), **Replay** (with
-Compare), **Page** (storage), **Notebook** and **Decoder** —
+Compare), **Page** (Overview, Observations, Storage), **Notebook** and **Decoder** —
 and docks on the right or at the bottom (bottom dock shows list and inspector side by side). Drag the
 divider to resize, double-click it to reset. Scope, identities and project options live in one Settings
 sheet, opened from any status-bar item. See [docs/UI-PLAN.md](docs/UI-PLAN.md) for how new features fit in.

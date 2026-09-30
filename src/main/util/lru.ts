@@ -37,6 +37,11 @@ export class ByteLru<V> {
     }
   }
 
+  /** Iterate without touching recency. */
+  *entries(): IterableIterator<[string, V]> {
+    for (const [k, e] of this.map) yield [k, e.value]
+  }
+
   clear(): void {
     this.map.clear()
     this.bytes = 0

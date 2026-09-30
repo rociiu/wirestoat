@@ -6,7 +6,8 @@ const KIND_LABEL: Record<Evidence['kind'], string> = {
   identityRun: 'Replay As',
   endpoint: 'Endpoint',
   wsFrame: 'WebSocket message',
-  screenshot: 'Screenshot'
+  screenshot: 'Screenshot',
+  observation: 'Observation'
 }
 
 export function evidenceLabel(e: Evidence): string {

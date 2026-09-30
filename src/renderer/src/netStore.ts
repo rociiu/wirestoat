@@ -15,6 +15,7 @@ interface NetState {
   endpointKey: string | null
   wsId: string | null
   wsSeq: number | null
+  observationKey: string | null
   inspectorTab: InspectorTab
   prettyRequest: boolean
   prettyResponse: boolean
@@ -26,6 +27,7 @@ interface NetState {
   selectAction(id: string | null): void
   selectEndpoint(key: string | null): void
   selectWs(requestId: string | null, seq?: number | null): void
+  selectObservation(key: string | null): void
   setInspectorTab(t: InspectorTab): void
   setPretty(which: 'request' | 'response', v: boolean): void
 }
@@ -40,6 +42,7 @@ export const useNet = create<NetState>((set) => ({
   endpointKey: null,
   wsId: null,
   wsSeq: null,
+  observationKey: null,
   inspectorTab: 'response',
   prettyRequest: true,
   prettyResponse: true,
@@ -51,6 +54,7 @@ export const useNet = create<NetState>((set) => ({
   selectAction: (actionId) => set({ actionId }),
   selectEndpoint: (endpointKey) => set({ endpointKey }),
   selectWs: (wsId, wsSeq = null) => set({ wsId, wsSeq }),
+  selectObservation: (observationKey) => set({ observationKey }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
   setPretty: (which, v) => set(which === 'request' ? { prettyRequest: v } : { prettyResponse: v })
 }))

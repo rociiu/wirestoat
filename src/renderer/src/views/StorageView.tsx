@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { CookieInfo, DomStorageSnapshot, StorageItem } from '@shared/types'
 import { findJwt } from '@shared/jwt'
 import { activeTab, useUi } from '@/store'
@@ -122,9 +122,10 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
   )
 }
 
-export function StorageView() {
+export function StorageView({ lead }: { lead?: ReactNode }) {
   const tab = useUi(activeTab)
-  const kind = useUi((s) => s.subViews.page)
+  const page = useUi((s) => s.subViews.page)
+  const kind: Kind = page === 'local' || page === 'session' ? page : 'cookies'
   const setSubView = useUi((s) => s.setSubView)
   const setKind = (k: Kind) => setSubView('page', k)
   const [allCookies, setAllCookies] = useState(false)
@@ -152,6 +153,7 @@ export function StorageView() {
   return (
     <div className="storage-view">
       <div className="storage-head">
+        {lead}
         <Toggle
           value={kind}
           onChange={(v) => setKind(v as Kind)}

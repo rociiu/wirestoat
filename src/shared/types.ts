@@ -266,6 +266,7 @@ export type Evidence = { id: string; addedAt: number; summary: string } & (
   | { kind: 'endpoint'; endpointKey: string }
   | { kind: 'wsFrame'; requestId: string; seq: number }
   | { kind: 'screenshot'; dataUrl: string; url: string }
+  | { kind: 'observation'; observationKey: string }
 )
 
 /** Evidence as supplied by the UI; id and time are assigned when saved. */
@@ -306,6 +307,12 @@ export interface DomStorageSnapshot {
   origin: string
   local: StorageItem[]
   session: StorageItem[]
+}
+
+/** A response body cached in memory that matched a search. */
+export interface BodyMatch {
+  requestId: string
+  snippet: string
 }
 
 export interface BodyResult {

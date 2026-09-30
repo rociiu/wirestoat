@@ -90,7 +90,10 @@ function identify(req) {
 }
 
 const json = (res, status, body, headers = {}) => {
-  res.writeHead(status, { 'content-type': 'application/json', ...headers })
+  // Deliberately chatty: a version banner, and CORS that trusts any Origin with credentials.
+  const origin = res.req.headers.origin
+  const cors = origin ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' } : {}
+  res.writeHead(status, { 'content-type': 'application/json', 'x-powered-by': 'DemoShop/1.4.2', ...cors, ...headers })
   res.end(JSON.stringify(body))
 }
 
@@ -132,7 +135,7 @@ http
     const user = identify(req)
     await new Promise((r) => setTimeout(r, 15 + Math.random() * 60))
 
-    if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(PAGE) }
+    if (url.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html', 'x-powered-by': 'DemoShop/1.4.2' }); return res.end(PAGE) }
     if (url.pathname === '/avatar.svg') {
       res.writeHead(200, { 'content-type': 'image/svg+xml' })
       return res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#6c8dff"/><circle cx="24" cy="19" r="8" fill="#fff"/><path d="M8 44c2-10 30-10 32 0z" fill="#fff"/></svg>')

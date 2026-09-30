@@ -1,5 +1,6 @@
 import type { Evidence, EvidenceInput, NetworkRequest, ReplayAttempt, WsFrame } from '@shared/types'
 import type { Endpoint } from '@shared/endpoints'
+import type { Observation } from '@shared/observations'
 import { identityMatrix } from '@shared/identity'
 import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
@@ -52,6 +53,10 @@ export function saveWsFrame(conn: NetworkRequest, f: WsFrame): void {
   )
 }
 
+export function saveObservation(o: Observation): void {
+  saveToNotebook({ kind: 'observation', observationKey: o.key, summary: `${o.title} on ${o.host} — ${o.detail}` }, o.title)
+}
+
 function pathOf(url: string | undefined): string {
   try {
     return url ? new URL(url).pathname : ''
@@ -89,6 +94,10 @@ export function openEvidence(e: Evidence): boolean {
       if (!useTraffic.getState().map.has(e.requestId)) return false
       useNet.getState().selectWs(e.requestId, e.seq)
       ui.showWorkspace('traffic', 'websockets')
+      return true
+    case 'observation':
+      useNet.getState().selectObservation(e.observationKey)
+      ui.showWorkspace('page', 'observations')
       return true
     case 'screenshot':
       return true

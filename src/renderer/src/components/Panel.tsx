@@ -12,7 +12,7 @@ const MIN_H = 180
 export const WORKSPACES: Array<{ id: WorkspaceTab; label: string; hint: string }> = [
   { id: 'traffic', label: 'Traffic', hint: 'Everything the page sent and received' },
   { id: 'replay', label: 'Replay', hint: 'Edit, resend and compare requests' },
-  { id: 'page', label: 'Page', hint: 'Cookies and storage of the current page' },
+  { id: 'page', label: 'Page', hint: 'Overview, passive observations and storage of the current page' },
   { id: 'notebook', label: 'Notebook', hint: 'Findings and the evidence you saved' },
   { id: 'decoder', label: 'Decoder', hint: 'Decode JWTs, Base64 and URL-encoded values' }
 ]

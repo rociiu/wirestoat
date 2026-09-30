@@ -135,6 +135,13 @@ such as `Date` always differ). Replay As refuses to run without a scope or again
 * **Findings** live in the `findings` table; evidence is stored with a human summary so it stays readable
   after the request or attempt it points to is gone. Screenshots are JPEGs from `capturePage`.
 
+## Observations
+
+`shared/observations.ts` runs passive checks over captured requests (headers, Set-Cookie, Authorization,
+query strings) and, for stack traces, over response bodies still cached in the main process — which is
+why `traffic.observations` is computed there. Results fold by check + host and are sorted in-scope first,
+then *notice* before *info*. Nothing is ever sent to the target.
+
 ## Compare
 
 `shared/diff.ts`: `compareResponses` returns status/size/duration deltas, a header diff

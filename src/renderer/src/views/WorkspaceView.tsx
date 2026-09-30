@@ -10,6 +10,8 @@ import { ActionsView } from './traffic/ActionsView'
 import { EndpointsView } from './traffic/EndpointsView'
 import { WebSocketsView } from './traffic/WebSocketsView'
 import { Toggle } from './network/parts'
+import { OverviewView } from './page/OverviewView'
+import { ObservationsView } from './page/ObservationsView'
 
 /** Replay's sub-view switch; rendered at the start of the view's own toolbar row to save a row. */
 function ReplayModes() {
@@ -54,11 +56,28 @@ function TrafficModes() {
   )
 }
 
+function PageModes() {
+  const mode = useUi((s) => s.subViews.page)
+  const setSubView = useUi((s) => s.setSubView)
+  return (
+    <Toggle
+      value={mode === 'overview' || mode === 'observations' ? mode : 'storage'}
+      onChange={(v) => setSubView('page', (v === 'storage' ? 'cookies' : v) as SubViews['page'])}
+      options={[
+        { id: 'overview', label: 'Overview' },
+        { id: 'observations', label: 'Observations' },
+        { id: 'storage', label: 'Storage' }
+      ]}
+    />
+  )
+}
+
 /** Hosts the workspace selected in the panel header. */
 export function WorkspaceView() {
   const tab = useUi((s) => s.workspaceTab)
   const replayMode = useUi((s) => s.subViews.replay)
   const trafficMode = useUi((s) => s.subViews.traffic)
+  const pageMode = useUi((s) => s.subViews.page)
   switch (tab) {
     case 'traffic':
       return trafficMode === 'actions' ? (
@@ -73,7 +92,13 @@ export function WorkspaceView() {
     case 'replay':
       return replayMode === 'compare' ? <CompareView lead={<ReplayModes />} /> : <ReplayView lead={<ReplayModes />} />
     case 'page':
-      return <StorageView />
+      return pageMode === 'overview' ? (
+        <OverviewView lead={<PageModes />} />
+      ) : pageMode === 'observations' ? (
+        <ObservationsView lead={<PageModes />} />
+      ) : (
+        <StorageView lead={<PageModes />} />
+      )
     case 'notebook':
       return <NotebookView />
     case 'decoder':

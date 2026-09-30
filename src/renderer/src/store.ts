@@ -8,7 +8,8 @@ export type WorkspaceTab = 'traffic' | 'replay' | 'page' | 'notebook' | 'decoder
 export interface SubViews {
   traffic: 'requests' | 'actions' | 'endpoints' | 'websockets'
   replay: 'requests' | 'compare'
-  page: 'cookies' | 'local' | 'session'
+  /** Storage kinds are sub-views of the Storage section. */
+  page: 'overview' | 'observations' | 'cookies' | 'local' | 'session'
   notebook: 'findings'
   decoder: 'decoder'
 }
@@ -45,7 +46,8 @@ function loadPanel(): PanelLayout {
         height: typeof v.height === 'number' ? v.height : fallback.height,
         collapsed: !!v.collapsed,
         dock: v.dock === 'bottom' ? 'bottom' : 'right',
-        maximized: !!v.maximized
+        // A maximized panel hides the page; always start with the page visible.
+        maximized: false
       }
   } catch {
     /* first run */
@@ -112,7 +114,7 @@ export const useUi = create<UiState>((set, get) => ({
   dock: initialPanel.dock,
   maximized: initialPanel.maximized,
   workspaceTab: 'traffic',
-  subViews: { traffic: 'requests', replay: 'requests', page: 'cookies', notebook: 'findings', decoder: 'decoder' },
+  subViews: { traffic: 'requests', replay: 'requests', page: 'overview', notebook: 'findings', decoder: 'decoder' },
   paletteOpen: false,
   overlays: 0,
   dialog: null,

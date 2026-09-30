@@ -36,6 +36,8 @@ function commands(): Command[] {
     { group: 'Go to', label: 'WebSockets', detail: 'Connections and messages', run: () => ui.showWorkspace('traffic', 'websockets') },
     { group: 'Go to', label: 'Replay', detail: 'Edit and resend requests', run: () => ui.showWorkspace('replay', 'requests') },
     { group: 'Go to', label: 'Compare', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
+    { group: 'Go to', label: 'Page overview', detail: 'Security context of the current page', run: () => ui.showWorkspace('page', 'overview') },
+    { group: 'Go to', label: 'Observations', detail: 'Passive checks on captured traffic', run: () => ui.showWorkspace('page', 'observations') },
     { group: 'Go to', label: 'Cookies', detail: 'Page', run: () => ui.showWorkspace('page', 'cookies') },
     { group: 'Go to', label: 'Local Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'local') },
     { group: 'Go to', label: 'Session Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'session') },
@@ -192,10 +194,48 @@ function PaletteDialog() {
   const list = useRef<HTMLDivElement>(null)
   useOverlay(true)
 
+  const [bodyHits, setBodyHits] = useState<Command[]>([])
+
+  // Response bodies live in the main process; search them after typing pauses.
+  useEffect(() => {
+    setBodyHits([])
+    if (query.trim().length < 3) return
+    let live = true
+    const t = setTimeout(
+      () =>
+        void window.tracebit.traffic.searchBodies(query).then((hits) => {
+          if (!live) return
+          const { map } = useTraffic.getState()
+          setBodyHits(
+            hits.flatMap((h) => {
+              const r = map.get(h.requestId)
+              if (!r) return []
+              return [
+                {
+                  group: 'In response bodies (cached in memory)',
+                  label: `${r.method} ${r.path}`,
+                  detail: h.snippet,
+                  run: () => {
+                    actions.revealRequest(r)
+                    useNet.getState().setInspectorTab('response')
+                  }
+                }
+              ]
+            })
+          )
+        }),
+      250
+    )
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [query])
+
   const results = useMemo(() => {
     const cmds = commands().filter((c) => !query.trim() || matches(query, `${c.group} ${c.label} ${c.detail ?? ''}`))
-    return [...cmds, ...searchFindings(query), ...searchReplays(query), ...searchRequests(query)]
-  }, [query])
+    return [...cmds, ...searchFindings(query), ...searchReplays(query), ...searchRequests(query), ...bodyHits]
+  }, [query, bodyHits])
 
   useEffect(() => setIndex(0), [query])
   useEffect(() => {
@@ -230,7 +270,7 @@ function PaletteDialog() {
           />
         </div>
         <div className="pal-list" ref={list}>
-          {results.length === 0 && <div className="muted pad">No matches. Only requests still in memory are searched.</div>}
+          {results.length === 0 && <div className="muted pad">No matches. URLs of captured requests and response bodies still cached in memory are searched.</div>}
           {results.map((c, i) => {
             const heading = c.group !== lastGroup ? c.group : null
             lastGroup = c.group

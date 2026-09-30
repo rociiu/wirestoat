@@ -714,48 +714,48 @@ Possible observations:
 
 ## Cookies
 
-- [ ] Missing Secure
-- [ ] Missing HttpOnly
-- [ ] SameSite observations
-- [ ] Broad cookie domain
+- [x] Missing Secure
+- [x] Missing HttpOnly
+- [x] SameSite observations
+- [x] Broad cookie domain
 
 ## Headers
 
-- [ ] CSP observations
-- [ ] HSTS observations
-- [ ] X-Content-Type-Options
-- [ ] Referrer-Policy
+- [x] CSP observations
+- [x] HSTS observations
+- [x] X-Content-Type-Options
+- [x] Referrer-Policy
 - [ ] Permissions-Policy
 
 ## CORS
 
-- [ ] Broad origins
-- [ ] Credentials configuration
+- [x] Broad origins
+- [x] Credentials configuration
 - [ ] Interesting preflight behavior
 
 ## Information Disclosure
 
-- [ ] Server headers
-- [ ] Framework headers
-- [ ] Debug information
-- [ ] Stack traces
-- [ ] Source maps
-- [ ] API documentation exposure
+- [x] Server headers
+- [x] Framework headers
+- [x] Debug information
+- [x] Stack traces
+- [x] Source maps
+- [x] API documentation exposure
 
 ## Authentication
 
-- [ ] JWT detected
-- [ ] Session cookie detected
-- [ ] OAuth/OIDC flows detected
-- [ ] Token expiration information
+- [x] JWT detected
+- [x] Session cookie detected
+- [x] OAuth/OIDC flows detected
+- [x] Token expiration information
 
 ## APIs
 
-- [ ] GraphQL detected
+- [x] GraphQL detected
 - [ ] REST endpoints
-- [ ] WebSocket endpoints
+- [x] WebSocket endpoints
 - [ ] OpenAPI documents
-- [ ] Swagger UI
+- [x] Swagger UI
 
 Present these as **observations**, not automatically as confirmed vulnerabilities.
 
@@ -846,7 +846,7 @@ Search across:
 
 - [x] URLs
 - [ ] Requests
-- [ ] Responses
+- [x] Responses
 - [ ] Headers
 - [ ] Cookies
 - [ ] API endpoints
@@ -1370,14 +1370,14 @@ Goal:
 
 Build:
 
-- [ ] Passive security analysis
+- [x] Passive security analysis
 - [ ] DOM security inspector
 - [ ] Source/sink tracing
 - [ ] postMessage inspector
 - [ ] DOM → JavaScript correlation
 - [ ] JavaScript → network correlation
 - [ ] Network → DOM correlation
-- [ ] Security Context view
+- [x] Security Context view
 - [ ] Enhanced browser action tracing
 
 ---

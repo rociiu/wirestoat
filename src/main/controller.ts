@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { BaseWindow, session as electronSession, type BrowserWindow, type Session } from 'electron'
 import type {
   AppSnapshot,
+  BodyMatch,
   BodyResult,
   BrowserSession,
   CookieInfo,
@@ -17,6 +18,7 @@ import type {
 import { CH, type ShortcutName } from '@shared/ipc'
 import { hasScope, isInScope } from '@shared/scope'
 import { applyCredentials, pickSeenHeaders, type Credentials } from '@shared/identity'
+import { observe, type Observation } from '@shared/observations'
 import { replayFromCaptured, replayName } from '@shared/replay'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
@@ -229,6 +231,33 @@ export class Controller {
     this.db.clearRequests(this.workspace.project.id, tabId)
   }
 
+  // ---- observations & body search ---------------------------------------------
+
+  private cachedText(id: string): string | undefined {
+    const b = this.bodies.get(id)
+    return b && !b.base64Encoded ? b.body : undefined
+  }
+
+  observations(): Observation[] {
+    return observe(this.traffic.all(), (id) => this.cachedText(id))
+  }
+
+  /** Response bodies still cached in memory that contain `query` (case-insensitive). */
+  searchBodies(query: string, limit = 20): BodyMatch[] {
+    const q = query.trim().toLowerCase()
+    if (q.length < 3) return []
+    const out: BodyMatch[] = []
+    for (const [id, b] of this.bodies.entries()) {
+      if (b.base64Encoded || !this.traffic.get(id)) continue
+      const i = b.body.toLowerCase().indexOf(q)
+      if (i === -1) continue
+      const start = Math.max(0, i - 40)
+      out.push({ requestId: id, snippet: `${start ? '…' : ''}${b.body.slice(start, i + q.length + 60).replace(/\s+/g, ' ')}` })
+      if (out.length >= limit) break
+    }
+    return out
+  }
+
   // ---- notebook ----------------------------------------------------------------
 
   /** JPEG of the tab's visible page, for screenshot evidence. */
@@ -243,7 +272,7 @@ export class Controller {
 
   private checkEvidence(e: unknown): EvidenceInput {
     const ev = e as EvidenceInput
-    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'screenshot']
+    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'screenshot', 'observation']
     if (!ev || typeof ev !== 'object' || !kinds.includes(ev.kind) || typeof ev.summary !== 'string') throw new Error('Invalid evidence')
     if (ev.kind === 'screenshot' && (!/^data:image\/(jpeg|png);base64,/.test(ev.dataUrl) || ev.dataUrl.length > 4 * 1024 * 1024))
       throw new Error('Invalid screenshot')
@@ -444,6 +473,8 @@ export class Controller {
         this.replayAs(str(id, 'id'), request, Array.isArray(targets) ? targets.map((t) => (typeof t === 'string' ? t : null)) : []),
       'identity.preview': (url) => this.identityPreview(str(url, 'url')),
       'traffic.wsFrames': (id) => this.ws.get(str(id, 'id')),
+      'traffic.observations': () => this.observations(),
+      'traffic.searchBodies': (query) => this.searchBodies(str(query, 'query')),
 
       'notebook.list': () => this.db.listFindings(this.workspace.project.id),
       'notebook.create': (title, evidence) =>

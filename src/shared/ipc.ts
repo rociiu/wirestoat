@@ -1,5 +1,7 @@
+import type { Observation } from './observations'
 import type {
   AppSnapshot,
+  BodyMatch,
   BodyResult,
   BrowserSession,
   BrowserTab,
@@ -65,6 +67,9 @@ export interface TracebitApi {
     clear(tabId?: string): Promise<void>
     /** WebSocket messages of one connection (memory only). */
     wsFrames(requestId: string): Promise<WsFrame[]>
+    /** Passive observations over captured traffic (and cached bodies). */
+    observations(): Promise<Observation[]>
+    searchBodies(query: string): Promise<BodyMatch[]>
   }
   replay: {
     create(opts: { fromRequestId?: string; request?: ReplayRequestSnapshot; name?: string }): Promise<ReplayRequest>
@@ -133,7 +138,7 @@ export const INVOKE_METHODS = [
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
   'tab.reload', 'tab.stop', 'tab.setSession',
-  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames',
+  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.searchBodies',
   'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts', 'replay.sendAs',
   'identity.preview',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
