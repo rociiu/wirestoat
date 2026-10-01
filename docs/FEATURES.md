@@ -58,9 +58,9 @@ Technical notes:
 * **Global Search (19)** can only search response bodies still cached in memory; persisted history is
   metadata. Results must say so.
 
-Removed from the roadmap (see [Not planned](#not-planned)): 29 Controlled Request Automation,
-30 OAST, 35 Active Scanner. 33 Plugins and 34 Local Proxy are architecture decisions, not features,
-and stay as notes.
+29 Controlled Request Automation (Intruder) is now built — see [IMPLEMENTED.md](IMPLEMENTED.md) §4.
+Removed from the roadmap (see [Not planned](#not-planned)): 30 OAST, 35 Active Scanner. 33 Plugins
+and 34 Local Proxy are architecture decisions, not features, and stay as notes.
 
 ---
 
@@ -1569,8 +1569,6 @@ That relationship should remain the foundation of every major Tracebit feature.
 Removed during review because they conflict with the non-goals in the README or need infrastructure
 Tracebit deliberately avoids:
 
-* **Controlled Request Automation** (was 29) — Intruder-style value lists. Replay + Compare covers the
-  manual workflow; automation invites use outside scope.
 * **OAST / External Interaction Detection** (was 30) — needs hosted Tracebit infrastructure, which breaks
   "local-first, no accounts".
 * **Active Scanner** (was 35) — effectively a separate product. Passive Observations are the ceiling.

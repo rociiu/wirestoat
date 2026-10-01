@@ -6,6 +6,7 @@ import { saveAttempt, saveIdentityRun } from '@/lib/evidence'
 import { buildCookieHeader, formatRawRequest, getHeader, getHeaders, paramsOf, parseCookieHeader, parseRawRequest, setHeader, withParams } from '@shared/http'
 import { formatBytes, formatDuration } from '@shared/format'
 import { newBlankReplay, openReplayAs, useReplay, type ReplayItem } from '@/replayStore'
+import { openIntruder } from '@/intruderStore'
 import { useUi } from '@/store'
 import { hasScope, isInScope } from '@shared/scope'
 import { Icon } from '@/components/Icon'
@@ -65,6 +66,9 @@ function RequestEditor({ item }: { item: ReplayItem }) {
         </button>
         <button className="btn" disabled={item.sending} onClick={() => openReplayAs(id)} title="Send this request once per identity and compare the responses">
           Replay As…
+        </button>
+        <button className="btn" disabled={item.sending} onClick={() => openIntruder(id)} title="Send this request repeatedly with a list of payloads">
+          Intruder…
         </button>
       </div>
       {outOfScope && (

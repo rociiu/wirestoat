@@ -10,6 +10,8 @@ import type {
   EvidenceInput,
   NetworkRequest,
   IdentityAuthPreview,
+  IntruderConfig,
+  IntruderResult,
   ReplayAttempt,
   ReplayRequest,
   ReplayRequestSnapshot,
@@ -20,6 +22,8 @@ import { hasScope, isInScope } from '@shared/scope'
 import { applyCredentials, pickSeenHeaders, type Credentials } from '@shared/identity'
 import { observe, type Observation } from '@shared/observations'
 import { replayFromCaptured, replayName } from '@shared/replay'
+import { parseRawRequest } from '@shared/http'
+import { applyPayload, countPositions, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
@@ -51,6 +55,8 @@ export class Controller {
   readonly ws: WsFrameStore
   private captures = new Map<string, TabCapture>()
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
+  /** The one in-flight Intruder run, if any. Only one runs at a time. */
+  private intruderRun: { id: string; cancel: boolean } | null = null
 
   constructor(
     readonly db: TracebitDb,
@@ -173,6 +179,7 @@ export class Controller {
   }
 
   switchProject(action: () => void): AppSnapshot {
+    if (this.intruderRun) this.intruderRun.cancel = true
     this.traffic.flushNow()
     this.tabs.closeAll()
     this.bodies.clear()
@@ -386,6 +393,77 @@ export class Controller {
     return attempts
   }
 
+  // ---- intruder --------------------------------------------------------------
+
+  /**
+   * Launch a run: send `request` once per payload, each spliced into the single
+   * marked position of the raw template. In-scope hosts only (like Replay As)
+   * and one run at a time, so the tool cannot be turned into a flood. Results
+   * stream back over CH.intruder; nothing is persisted.
+   */
+  startIntruder(_replayId: string, config: IntruderConfig): string {
+    const payloads = (Array.isArray(config.payloads) ? config.payloads : []).filter((p) => typeof p === 'string').slice(0, MAX_PAYLOADS)
+    if (!payloads.length) throw new Error('Add at least one payload.')
+    if (typeof config.rawTemplate !== 'string' || countPositions(config.rawTemplate) !== 1) {
+      throw new Error(`Mark exactly one insertion point (${MARKER}…${MARKER}) in the request.`)
+    }
+    let url: URL
+    try {
+      url = new URL(config.baseUrl)
+    } catch {
+      throw new Error('Enter a valid URL first.')
+    }
+    const scope = this.workspace.scope
+    if (!hasScope(scope)) throw new Error('Set a project scope before using Intruder.')
+    if (!isInScope(scope, config.baseUrl)) throw new Error(`${url.host} is outside the project scope.`)
+    if (this.intruderRun) throw new Error('An Intruder run is already in progress.')
+
+    const delayMs = Math.max(0, Math.min(MAX_DELAY_MS, Math.round(Number(config.delayMs) || 0)))
+    const runId = randomUUID()
+    this.intruderRun = { id: runId, cancel: false }
+    void this.runIntruder(runId, { ...config, payloads, delayMs })
+    return runId
+  }
+
+  stopIntruder(runId: string): void {
+    if (this.intruderRun?.id === runId) this.intruderRun.cancel = true
+  }
+
+  private async runIntruder(runId: string, config: IntruderConfig): Promise<void> {
+    const total = config.payloads.length
+    const scope = this.workspace.scope
+    const emit = (p: { results?: IntruderResult[]; done?: boolean; stopped?: boolean; error?: string }): void => this.send(CH.intruder, { runId, total, ...p })
+    try {
+      for (let i = 0; i < total; i++) {
+        if (this.intruderRun?.id !== runId || this.intruderRun.cancel) {
+          emit({ done: true, stopped: true })
+          return
+        }
+        const payload = config.payloads[i]
+        const sentAt = Date.now()
+        let result: IntruderResult
+        try {
+          const request = parseRawRequest(applyPayload(config.rawTemplate, payload, config.encode), config.baseUrl)
+          if (!isInScope(scope, request.url)) {
+            result = { id: randomUUID(), index: i, payload, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
+          } else {
+            const sent = await this.engine.send(request)
+            result = { id: randomUUID(), index: i, payload, request, response: sent.response, error: sent.error, sentAt, durationMs: sent.durationMs }
+          }
+        } catch (e) {
+          result = { id: randomUUID(), index: i, payload, request: { method: '', url: config.baseUrl, headers: [], body: '' }, error: e instanceof Error ? e.message : 'Could not build request', sentAt, durationMs: 0 }
+        }
+        emit({ results: [result] })
+        if (config.delayMs > 0 && i < total - 1) await new Promise((r) => setTimeout(r, config.delayMs))
+      }
+      emit({ done: true, stopped: false })
+    } catch (e) {
+      emit({ done: true, stopped: true, error: e instanceof Error ? e.message : String(e) })
+    } finally {
+      if (this.intruderRun?.id === runId) this.intruderRun = null
+    }
+  }
+
   // ---- storage ---------------------------------------------------------------
 
   private tabSession(tabId: string): { ses: Session; url: string } | null {
@@ -482,6 +560,9 @@ export class Controller {
       'replay.sendAs': (id, request, targets) =>
         this.replayAs(str(id, 'id'), request, Array.isArray(targets) ? targets.map((t) => (typeof t === 'string' ? t : null)) : []),
       'identity.preview': (url) => this.identityPreview(str(url, 'url')),
+
+      'intruder.start': (id, config) => this.startIntruder(str(id, 'id'), config as IntruderConfig),
+      'intruder.stop': (runId) => this.stopIntruder(str(runId, 'runId')),
       'traffic.wsFrames': (id) => this.ws.get(str(id, 'id')),
       'traffic.observations': () => this.observations(),
       'traffic.searchBodies': (query) => this.searchBodies(str(query, 'query')),
@@ -505,6 +586,7 @@ export class Controller {
   }
 
   dispose(): void {
+    if (this.intruderRun) this.intruderRun.cancel = true
     this.traffic.flushNow()
     this.ws.flushNow()
     this.tabs.closeAll()

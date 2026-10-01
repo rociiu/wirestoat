@@ -23,6 +23,7 @@ export type DialogState =
   | { kind: 'newIdentity' }
   | { kind: 'settings'; section: SettingsSection }
   | { kind: 'replayAs'; replayId: string }
+  | { kind: 'intruder'; replayId: string }
   | { kind: 'saveEvidence'; evidence: EvidenceInput; suggestedTitle: string }
   | null
 

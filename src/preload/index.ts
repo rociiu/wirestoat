@@ -31,7 +31,8 @@ api.on = {
   traffic: subscribe(CH.traffic) as Fn,
   shortcut: subscribe(CH.shortcut) as Fn,
   decoder: subscribe(CH.decoder) as Fn,
-  ws: subscribe(CH.ws) as Fn
+  ws: subscribe(CH.ws) as Fn,
+  intruder: subscribe(CH.intruder) as Fn
 }
 
 contextBridge.exposeInMainWorld('tracebit', api)

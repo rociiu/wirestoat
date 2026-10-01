@@ -10,6 +10,8 @@ import type {
   EvidenceInput,
   Finding,
   IdentityAuthPreview,
+  IntruderConfig,
+  IntruderProgress,
   NetworkRequest,
   Project,
   ReplayAttempt,
@@ -80,6 +82,11 @@ export interface TracebitApi {
     /** Replay As: one attempt per identity (null = no credentials). */
     sendAs(id: string, request: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]>
   }
+  intruder: {
+    /** Start a run; results stream back over `on.intruder`. Returns the run id. */
+    start(replayId: string, config: IntruderConfig): Promise<string>
+    stop(runId: string): Promise<void>
+  }
   identity: {
     preview(url: string): Promise<IdentityAuthPreview[]>
   }
@@ -107,6 +114,7 @@ export interface TracebitApi {
     shortcut(cb: (name: ShortcutName) => void): () => void
     decoder(cb: (text: string) => void): () => void
     ws(cb: (batch: WsFrame[]) => void): () => void
+    intruder(cb: (progress: IntruderProgress) => void): () => void
   }
 }
 
@@ -127,7 +135,8 @@ export const CH = {
   traffic: 'tracebit:traffic',
   shortcut: 'tracebit:shortcut',
   decoder: 'tracebit:decoder',
-  ws: 'tracebit:ws'
+  ws: 'tracebit:ws',
+  intruder: 'tracebit:intruder'
 } as const
 
 /** Request/response methods exposed through the preload bridge (allow-list). */
@@ -140,6 +149,7 @@ export const INVOKE_METHODS = [
   'tab.reload', 'tab.stop', 'tab.setSession',
   'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.searchBodies',
   'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts', 'replay.sendAs',
+  'intruder.start', 'intruder.stop',
   'identity.preview',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
   'notebook.remove', 'notebook.screenshot',

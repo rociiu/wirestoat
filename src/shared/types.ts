@@ -221,6 +221,45 @@ export interface IdentityAuthPreview {
   headersSeenAt?: number
 }
 
+// ---- Intruder -------------------------------------------------------------
+
+/** What the UI hands the main process to launch a run. Markers live in `rawTemplate`. */
+export interface IntruderConfig {
+  /** Raw request with exactly one `§…§` marked span (see shared/intruder). */
+  rawTemplate: string
+  /** Origin used to resolve the request path and to scope-check the run. */
+  baseUrl: string
+  payloads: string[]
+  /** URL-encode each payload before splicing it in. */
+  encode: boolean
+  /** Pause between requests, in ms (politeness / rate limiting). */
+  delayMs: number
+}
+
+/** One sent request in a run. Results are streamed to the UI and kept in memory only. */
+export interface IntruderResult {
+  id: string
+  /** 0-based index into the payload list. */
+  index: number
+  payload: string
+  request: ReplayRequestSnapshot
+  response?: ReplayResponseSnapshot
+  error?: string
+  sentAt: number
+  durationMs: number
+}
+
+/** A streamed update for a run: a batch of new results, and/or the terminal frame. */
+export interface IntruderProgress {
+  runId: string
+  total: number
+  results?: IntruderResult[]
+  done?: boolean
+  /** True when the run ended because it was stopped rather than finishing. */
+  stopped?: boolean
+  error?: string
+}
+
 export interface ReplayRequest {
   id: string
   projectId: string

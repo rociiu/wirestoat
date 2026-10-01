@@ -15,6 +15,7 @@ import { useNet } from './netStore'
 import { useWs } from './wsStore'
 import { focusTrafficFilter } from './lib/actions'
 import { sendToReplay } from './replayStore'
+import { useIntruder } from './intruderStore'
 import { useOverlay } from './components/Menu'
 
 /** Blocks the app (and hides the native page view) while a slow operation runs. */
@@ -50,6 +51,7 @@ export function App() {
       api.on.traffic((batch) => useTraffic.getState().upsert(batch)),
       api.on.decoder((text) => sendToDecoder(text)),
       api.on.ws((batch) => useWs.getState().add(batch)),
+      api.on.intruder((p) => useIntruder.getState()._ingest(p)),
       api.on.shortcut((name) => {
         if (name === 'newProject') openDialog({ kind: 'newProject' })
         if (name === 'toggleTraffic') togglePanel()

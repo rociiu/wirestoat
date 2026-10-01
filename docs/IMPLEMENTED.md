@@ -79,6 +79,7 @@ Settings (⌘, or ⌘K → "Edit scope…" / "Manage identities…" / "Project s
 |---|---|
 | **Replay** | Editable raw request in tabs. Send it and keep a history of attempts. Replay tabs persist per project. |
 | **Replay As** | Resends a request as each identity, using that identity's cookies and last-seen auth headers. Requests go out one at a time to in-scope hosts only. A matrix compares status, size and a body diff against the original, with a verdict per identity (e.g. *same data as owner → possible IDOR*). |
+| **Intruder** | Mark one spot in the request (auto-suggested on a path id or query value), give a list of payloads — typed, pasted, or from a built-in preset — and send one request per payload. Sequential, in-scope hosts only, with an optional delay and a 5,000-payload cap. Results stream into a table (status, length, time); rows whose status or length stands out are highlighted so the odd one out is easy to spot. Any row opens its response, or becomes a Replay tab. Runs are in-memory only. |
 | **Compare** | Side-by-side and structured (JSON-aware) diff of any two requests or attempts. |
 
 ---

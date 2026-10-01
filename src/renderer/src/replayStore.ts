@@ -151,6 +151,13 @@ export async function replayAsFromRequest(requestId: string): Promise<void> {
   openReplayAs(await sendToReplay(requestId))
 }
 
+/** Promote a concrete request (e.g. one Intruder result) into a persistent Replay tab. */
+export async function createReplayFrom(request: ReplayRequestSnapshot, name?: string): Promise<void> {
+  const replay = await window.tracebit.replay.create({ request, name })
+  useReplay.getState().add(replay)
+  useUi.getState().showWorkspace('replay', 'requests')
+}
+
 export async function newBlankReplay(): Promise<void> {
   const replay = await window.tracebit.replay.create({ request: { method: 'GET', url: 'https://', headers: [], body: '' }, name: 'New request' })
   useReplay.getState().add(replay)
