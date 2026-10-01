@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useUi } from '@/store'
 
 export type MenuItem =
@@ -52,7 +53,10 @@ export function Menu({
     }
   }, [onClose])
 
-  return (
+  // Portalled to <body>: menus are opened from the toolbar / tab strip, which are window drag
+  // regions, and `-webkit-app-region: drag` is inherited — real clicks on the items would
+  // start a window drag instead of reaching them.
+  return createPortal(
     <>
       <div className="overlay-backdrop" onMouseDown={onClose} onContextMenu={(e) => (e.preventDefault(), onClose())} />
       <div className="menu" ref={ref} style={pos} role="menu">
@@ -77,7 +81,8 @@ export function Menu({
           )
         })}
       </div>
-    </>
+    </>,
+    document.body
   )
 }
 
