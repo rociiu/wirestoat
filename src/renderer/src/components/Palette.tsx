@@ -5,7 +5,7 @@ import { activeTab, useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useNet } from '@/netStore'
 import { newBlankReplay, openReplayAs, replayAsFromRequest, sendToReplay, useReplay } from '@/replayStore'
-import { applyAppSnapshot } from '@/lib/snapshot'
+import { changeProject } from '@/lib/snapshot'
 import { saveRequest } from '@/lib/evidence'
 import { useNotebook } from '@/notebookStore'
 import { statusText } from '@/lib/requests'
@@ -107,7 +107,7 @@ function commands(): Command[] {
       .map((p) => ({
         group: 'Project',
         label: `Switch to ${p.name}`,
-        run: () => void api.project.open(p.id).then((s) => (applyAppSnapshot(s), ui.notify(`Opened ${p.name}`)))
+        run: () => void changeProject(() => api.project.open(p.id), (s) => `Opened ${s.project.name}`)
       })),
     { group: 'Project', label: 'New project…', hint: '⇧⌘N', run: () => ui.openDialog({ kind: 'newProject' }) },
     { group: 'Project', label: 'Project settings…', run: () => ui.openSettings('project') }

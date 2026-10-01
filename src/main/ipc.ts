@@ -56,7 +56,7 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
 
   const send: Record<string, Handler> = {
     'layout.setPageBounds': (b) => c.tabs.setBounds(b),
-    'layout.setPageVisible': (v) => c.tabs.setVisible(!!v)
+    'layout.setPageVisible': (v) => c.setPageVisible(!!v)
   }
 
   ipcMain.handle(CH.invoke, async (e, method: string, ...args: unknown[]) => {

@@ -3,7 +3,7 @@ import { hasScope, isInScope } from '@shared/scope'
 import { activeTab, useUi } from '@/store'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
-import { applyAppSnapshot } from '@/lib/snapshot'
+import { changeProject } from '@/lib/snapshot'
 import * as actions from '@/lib/actions'
 
 function displayUrl(url: string): string {
@@ -128,7 +128,7 @@ function IdentityChip() {
 }
 
 function ProjectMenu() {
-  const { projects, project, openDialog, openSettings, notify, setPaletteOpen } = useUi()
+  const { projects, project, openDialog, openSettings, setPaletteOpen } = useUi()
   const menu = useMenu()
   const api = window.tracebit
   const items: MenuItem[] = [
@@ -136,7 +136,7 @@ function ProjectMenu() {
     ...projects.map((p) => ({
       label: `${p.id === project?.id ? '● ' : '   '}${p.name}`,
       onClick: () => {
-        if (p.id !== project?.id) void api.project.open(p.id).then((s) => (applyAppSnapshot(s), notify(`Opened ${p.name}`)))
+        if (p.id !== project?.id) void changeProject(() => api.project.open(p.id), (s) => `Opened ${s.project.name}`)
       }
     })),
     { label: 'New Project…', onClick: () => openDialog({ kind: 'newProject' }), hint: '⇧⌘N' },

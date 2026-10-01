@@ -103,8 +103,12 @@ export class TabManager {
    * navigation commits, so boot it on about:blank before attaching capture.
    */
   private async instrument(tab: ManagedTab): Promise<void> {
+    const view = tab.view
     try {
-      await tab.view.webContents.loadURL('about:blank')
+      await view.webContents.loadURL('about:blank')
+      // Closed (e.g. by a project switch) or moved to another session while booting:
+      // attaching now would start a capture that nothing ever stops.
+      if (this.tabs.get(tab.id) !== tab || tab.view !== view || view.webContents.isDestroyed()) return
       await this.hooks.attached(tab)
     } catch {
       /* capture is best-effort; the tab still works */

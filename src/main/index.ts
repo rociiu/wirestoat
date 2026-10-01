@@ -1,6 +1,5 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
-import { CH } from '@shared/ipc'
 import { Controller } from './controller'
 import { TracebitDb } from './db/database'
 import { registerIpc } from './ipc'
@@ -50,7 +49,7 @@ function createWindow(): void {
     hardReload: () => c.tabs.active()?.view.webContents.reloadIgnoringCache(),
     back: () => c.tabs.active() && c.tabs.back(c.tabs.activeTabId!),
     forward: () => c.tabs.active() && c.tabs.forward(c.tabs.activeTabId!),
-    newProject: () => c.send(CH.shortcut, 'newProject'),
+    newProject: () => c.shortcut('newProject'),
     shortcut: (name) => c.shortcut(name)
   })
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useUi } from '@/store'
 import { useOverlay } from './Menu'
-import { applyAppSnapshot } from '@/lib/snapshot'
+import { changeProject } from '@/lib/snapshot'
 import { Settings } from './Settings'
 import { ReplayAsDialog } from '../views/replay/ReplayAsDialog'
 import { SaveEvidenceDialog } from '../views/notebook/SaveEvidenceDialog'
@@ -87,7 +87,7 @@ export function Dialogs() {
           initial="Untitled project"
           confirm="Create"
           onClose={close}
-          onSubmit={(name) => void api.project.create(name).then((s) => (applyAppSnapshot(s), notify(`Created ${name}`)))}
+          onSubmit={(name) => void changeProject(() => api.project.create(name), (s) => `Created ${s.project.name}`)}
         />
       )
     case 'newIdentity':
@@ -118,7 +118,7 @@ export function Dialogs() {
             <button
               className="btn primary"
               onClick={() => {
-                if (project) void api.project.remove(project.id).then(applyAppSnapshot)
+                if (project) void changeProject(() => api.project.remove(project.id), () => `Deleted ${project.name}`)
                 close()
               }}
             >

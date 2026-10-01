@@ -83,8 +83,18 @@ export class Controller {
 
   shortcut(name: ShortcutName): void {
     // Menu accelerators fire while the page may have focus: hand focus back to the UI first.
-    if (name === 'focusAddress' || name === 'focusSearch' || name === 'sendReplay' || name === 'palette') this.ui.webContents.focus()
+    if (name === 'focusAddress' || name === 'focusSearch' || name === 'sendReplay' || name === 'palette' || name === 'newProject') this.ui.webContents.focus()
     this.send(CH.shortcut, name)
+  }
+
+  /**
+   * Show / hide the native page view (hidden while a UI overlay covers it).
+   * Hiding a focused page would leave keyboard focus nowhere, so the overlay
+   * that caused it could not be typed into or dismissed with Esc.
+   */
+  setPageVisible(visible: boolean): void {
+    this.tabs.setVisible(visible)
+    if (!visible && !this.ui.webContents.isFocused()) this.ui.webContents.focus()
   }
 
   // ---- tab instrumentation -------------------------------------------------
