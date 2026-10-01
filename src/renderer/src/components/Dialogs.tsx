@@ -87,7 +87,7 @@ export function Dialogs() {
           initial="Untitled project"
           confirm="Create"
           onClose={close}
-          onSubmit={(name) => void changeProject(() => api.project.create(name), (s) => `Created ${s.project.name}`)}
+          onSubmit={(name) => void changeProject(`Creating ${name}…`, () => api.project.create(name), (s) => `Created ${s.project.name}`)}
         />
       )
     case 'newIdentity':
@@ -118,7 +118,7 @@ export function Dialogs() {
             <button
               className="btn primary"
               onClick={() => {
-                if (project) void changeProject(() => api.project.remove(project.id), () => `Deleted ${project.name}`)
+                if (project) void changeProject(`Deleting ${project.name}…`, () => api.project.remove(project.id), () => `Deleted ${project.name}`)
                 close()
               }}
             >

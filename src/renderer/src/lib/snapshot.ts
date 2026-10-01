@@ -19,17 +19,37 @@ export function applyAppSnapshot(s: AppSnapshot): void {
   useNotebook.getState().init(s.findings)
 }
 
+let changing = false
+
+/** Resolve once the current state has been painted (or shortly after, if the window is hidden and frames are paused). */
+const painted = () =>
+  Promise.race([
+    new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+    new Promise<void>((r) => setTimeout(r, 50))
+  ])
+
 /**
  * Open, create or delete a project. The main process swaps everything over and
- * returns the new snapshot; failures are reported instead of silently ignored.
+ * returns the new snapshot. Receiving and rendering a large project blocks this
+ * thread for a moment, so the spinner labelled `label` is put up and painted
+ * *before* starting (it fades in after a delay in CSS, so quick switches never
+ * show it, and its animation runs off the main thread). Failures are reported
+ * instead of silently ignored.
  */
-export async function changeProject(run: () => Promise<AppSnapshot>, done?: (s: AppSnapshot) => string): Promise<void> {
-  const { notify } = useUi.getState()
+export async function changeProject(label: string, run: () => Promise<AppSnapshot>, done?: (s: AppSnapshot) => string): Promise<void> {
+  if (changing) return
+  changing = true
+  const ui = useUi.getState()
+  useUi.setState({ busy: label })
   try {
+    await painted()
     const s = await run()
     applyAppSnapshot(s)
-    if (done) notify(done(s))
+    if (done) ui.notify(done(s))
   } catch (e) {
-    notify(`Could not switch project: ${e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)}`)
+    ui.notify(`Could not switch project: ${e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)}`)
+  } finally {
+    useUi.setState({ busy: null })
+    changing = false
   }
 }

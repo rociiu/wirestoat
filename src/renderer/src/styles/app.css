@@ -639,6 +639,33 @@
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
   pointer-events: none;
 }
+.overlay-backdrop.busy {
+  z-index: 70;
+  cursor: progress;
+  /* Invisible for quick switches; compositor-driven, so it still appears while the UI thread is busy. */
+  animation: busy-in 120ms ease-out 150ms both;
+}
+@keyframes busy-in {
+  from {
+    opacity: 0;
+  }
+}
+.busy-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  padding: 12px 16px;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  color: var(--text-strong);
+}
+.busy-box .spinner {
+  width: 16px;
+  height: 16px;
+  border-width: 2px;
+}
 
 /* ---- settings sheet ---------------------------------------------------- */
 .dialog.settings {

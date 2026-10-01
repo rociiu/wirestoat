@@ -77,6 +77,8 @@ interface UiState {
   overlays: number
   dialog: DialogState
   toast: string | null
+  /** Shown with a spinner while a slow operation (e.g. opening a large project) runs. */
+  busy: string | null
 
   applySnapshot(s: AppSnapshot): void
   setTabs(tabs: BrowserTab[], activeTabId: string | null): void
@@ -119,6 +121,7 @@ export const useUi = create<UiState>((set, get) => ({
   overlays: 0,
   dialog: null,
   toast: null,
+  busy: null,
 
   applySnapshot: (s) =>
     set({

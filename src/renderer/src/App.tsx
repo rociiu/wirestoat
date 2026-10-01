@@ -15,11 +15,26 @@ import { useNet } from './netStore'
 import { useWs } from './wsStore'
 import { focusTrafficFilter } from './lib/actions'
 import { sendToReplay } from './replayStore'
+import { useOverlay } from './components/Menu'
+
+/** Blocks the app (and hides the native page view) while a slow operation runs. */
+function BusyOverlay({ label }: { label: string }) {
+  useOverlay(true)
+  return (
+    <div className="overlay-backdrop dim busy" role="status" aria-live="polite">
+      <div className="busy-box">
+        <span className="spinner" />
+        {label}
+      </div>
+    </div>
+  )
+}
 
 export function App() {
   const ready = useUi((s) => s.ready)
   const toast = useUi((s) => s.toast)
   const dockBottom = useUi((s) => s.dock === 'bottom')
+  const busy = useUi((s) => s.busy)
 
   useEffect(() => {
     const api = window.tracebit
@@ -64,6 +79,7 @@ export function App() {
       <Dialogs />
       <ComparePicker />
       <Palette />
+      {busy && <BusyOverlay label={busy} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   )

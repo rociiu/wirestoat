@@ -136,7 +136,7 @@ function ProjectMenu() {
     ...projects.map((p) => ({
       label: `${p.id === project?.id ? '● ' : '   '}${p.name}`,
       onClick: () => {
-        if (p.id !== project?.id) void changeProject(() => api.project.open(p.id), (s) => `Opened ${s.project.name}`)
+        if (p.id !== project?.id) void changeProject(`Opening ${p.name}…`, () => api.project.open(p.id), (s) => `Opened ${s.project.name}`)
       }
     })),
     { label: 'New Project…', onClick: () => openDialog({ kind: 'newProject' }), hint: '⇧⌘N' },

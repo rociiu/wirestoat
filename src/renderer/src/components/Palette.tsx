@@ -107,7 +107,7 @@ function commands(): Command[] {
       .map((p) => ({
         group: 'Project',
         label: `Switch to ${p.name}`,
-        run: () => void changeProject(() => api.project.open(p.id), (s) => `Opened ${s.project.name}`)
+        run: () => void changeProject(`Opening ${p.name}…`, () => api.project.open(p.id), (s) => `Opened ${s.project.name}`)
       })),
     { group: 'Project', label: 'New project…', hint: '⇧⌘N', run: () => ui.openDialog({ kind: 'newProject' }) },
     { group: 'Project', label: 'Project settings…', run: () => ui.openSettings('project') }
