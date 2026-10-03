@@ -295,6 +295,57 @@ export interface IntruderProgress {
   error?: string
 }
 
+// ---- Sequences (request chains / login macros) ----------------------------
+
+/** Capture a value from a step's response into a variable later steps can use via `{{name}}`. */
+export interface Extraction {
+  /** Variable name this sets. */
+  name: string
+  source: 'header' | 'json' | 'regex' | 'status'
+  /** Header name, JSON dot path, or regex (first capture group). Unused for `status`. */
+  expr: string
+}
+
+export interface SequenceStep {
+  id: string
+  name: string
+  request: ReplayRequestSnapshot
+  extractions: Extraction[]
+}
+
+/** An ordered chain of requests, run in sequence, passing extracted values forward. */
+export interface Sequence {
+  id: string
+  projectId: string
+  name: string
+  steps: SequenceStep[]
+  createdAt: number
+  updatedAt: number
+}
+
+export interface SequenceStepResult {
+  stepId: string
+  request: ReplayRequestSnapshot
+  response?: ReplayResponseSnapshot
+  error?: string
+  /** Variables this step set (name → value). */
+  extracted: Record<string, string>
+  durationMs: number
+}
+
+/** A streamed update for a sequence run: one completed step, and/or the terminal frame. */
+export interface SequenceRunProgress {
+  runId: string
+  total: number
+  stepIndex: number
+  result?: SequenceStepResult
+  /** All variables accumulated so far. */
+  vars?: Record<string, string>
+  done?: boolean
+  stopped?: boolean
+  error?: string
+}
+
 export interface ReplayRequest {
   id: string
   projectId: string

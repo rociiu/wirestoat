@@ -23,6 +23,9 @@ import type {
   NetworkRequest,
   Project,
   ProjectStats,
+  Sequence,
+  SequenceStep,
+  SequenceRunProgress,
   ReplayAttempt,
   ReplayRequest,
   ReplayRequestSnapshot,
@@ -123,6 +126,15 @@ export interface TracebitApi {
     /** Pop the persistent browser into its own window, or re-dock it. Page state is preserved. */
     setDetached(on: boolean): Promise<void>
   }
+  sequence: {
+    list(): Promise<Sequence[]>
+    create(name: string): Promise<Sequence>
+    update(id: string, patch: { name?: string; steps?: SequenceStep[] }): Promise<Sequence | undefined>
+    remove(id: string): Promise<void>
+    /** Run a sequence; steps stream back over `on.sequence`. Returns the run id. */
+    run(id: string): Promise<string>
+    stop(runId: string): Promise<void>
+  }
   intercept: {
     state(): Promise<InterceptState>
     set(patch: { enabled?: boolean; onlyInScope?: boolean }): Promise<InterceptState>
@@ -168,6 +180,7 @@ export interface TracebitApi {
     ws(cb: (batch: WsFrame[]) => void): () => void
     intruder(cb: (progress: IntruderProgress) => void): () => void
     intercept(cb: (state: InterceptState) => void): () => void
+    sequence(cb: (progress: SequenceRunProgress) => void): () => void
   }
 }
 
@@ -192,7 +205,8 @@ export const CH = {
   decoder: 'tracebit:decoder',
   ws: 'tracebit:ws',
   intruder: 'tracebit:intruder',
-  intercept: 'tracebit:intercept'
+  intercept: 'tracebit:intercept',
+  sequence: 'tracebit:sequence'
 } as const
 
 /** Request/response methods exposed through the preload bridge (allow-list). */
@@ -210,6 +224,7 @@ export const INVOKE_METHODS = [
   'rules.get', 'rules.set',
   'sites.get', 'sites.set',
   'browser.setDetached',
+  'sequence.list', 'sequence.create', 'sequence.update', 'sequence.remove', 'sequence.run', 'sequence.stop',
   'intercept.state', 'intercept.set', 'intercept.forward', 'intercept.drop', 'intercept.forwardAll',
   'identity.preview',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',

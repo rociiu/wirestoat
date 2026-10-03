@@ -29,6 +29,8 @@ import { sanitizeEnv, type EnvVar } from '@shared/env'
 import { sanitizeRules, type Rule } from '@shared/rules'
 import { sanitizeSiteStatus, type SiteStatusMap } from '@shared/sites'
 import { remapExport, sanitizeExport, EXPORT_VERSION, type ProjectExport } from '@shared/transfer'
+import { sanitizeSteps } from '@shared/sequence'
+import type { Sequence, SequenceStep } from '@shared/types'
 import { FINDING_STATUSES, MAX_STORED_BODY_BYTES } from '@shared/types'
 
 const SCHEMA = `
@@ -78,6 +80,10 @@ CREATE TABLE IF NOT EXISTS intruder_runs (
   config TEXT NOT NULL, results TEXT NOT NULL, count INTEGER NOT NULL, created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_intruder_runs_project ON intruder_runs(project_id, created_at);
+CREATE TABLE IF NOT EXISTS sequences (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, steps TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS identity_auth (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   host TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -198,6 +204,41 @@ export class TracebitDb {
     this.run('DELETE FROM meta WHERE key = ?', `sites:${id}`)
   }
 
+  // ---- sequences ------------------------------------------------------------
+
+  listSequences(projectId: string): Sequence[] {
+    return this.all('SELECT * FROM sequences WHERE project_id = ? ORDER BY created_at, rowid', projectId).map(toSequence)
+  }
+
+  getSequence(id: string): Sequence | undefined {
+    const row = this.all('SELECT * FROM sequences WHERE id = ?', id)[0]
+    return row ? toSequence(row) : undefined
+  }
+
+  createSequence(projectId: string, name: string): Sequence {
+    const now = Date.now()
+    const seq: Sequence = { id: randomUUID(), projectId, name: name.trim() || 'New sequence', steps: [], createdAt: now, updatedAt: now }
+    this.run('INSERT INTO sequences (id, project_id, name, steps, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', seq.id, projectId, seq.name, '[]', now, now)
+    return seq
+  }
+
+  updateSequence(id: string, patch: { name?: string; steps?: SequenceStep[] }): Sequence | undefined {
+    const seq = this.getSequence(id)
+    if (!seq) return undefined
+    const next: Sequence = {
+      ...seq,
+      name: patch.name !== undefined ? patch.name.trim() || seq.name : seq.name,
+      steps: patch.steps !== undefined ? sanitizeSteps(patch.steps) : seq.steps,
+      updatedAt: Date.now()
+    }
+    this.run('UPDATE sequences SET name = ?, steps = ?, updated_at = ? WHERE id = ?', next.name, JSON.stringify(next.steps), next.updatedAt, id)
+    return next
+  }
+
+  removeSequence(id: string): void {
+    this.run('DELETE FROM sequences WHERE id = ?', id)
+  }
+
   // ---- import / export ------------------------------------------------------
 
   /** Serialize a whole project to a portable document (captured auth headers are excluded). */
@@ -217,7 +258,8 @@ export class TracebitDb {
       env: this.getEnv(projectId),
       rules: this.getRules(projectId),
       siteStatus: this.getSiteStatus(projectId),
-      intruderRuns: this.listIntruderRuns(projectId).map((s) => this.getIntruderRun(s.id)).filter((r): r is NonNullable<typeof r> => !!r)
+      intruderRuns: this.listIntruderRuns(projectId).map((s) => this.getIntruderRun(s.id)).filter((r): r is NonNullable<typeof r> => !!r),
+      sequences: this.listSequences(projectId)
     }
   }
 
@@ -253,6 +295,8 @@ export class TracebitDb {
         this.run('INSERT INTO notes (id, project_id, title, body, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', n.id, id, n.title, n.body, JSON.stringify(n.links), n.createdAt, n.updatedAt)
       for (const run of d.intruderRuns)
         this.run('INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', run.id, id, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(run.results), run.results.length, run.createdAt)
+      for (const seq of d.sequences)
+        this.run('INSERT INTO sequences (id, project_id, name, steps, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', seq.id, id, seq.name, JSON.stringify(seq.steps), seq.createdAt, seq.updatedAt)
       if (d.env.length) this.setMeta(`env:${id}`, JSON.stringify(d.env))
       if (d.rules.length) this.setMeta(`rules:${id}`, JSON.stringify(d.rules))
       if (Object.keys(d.siteStatus).length) this.setMeta(`sites:${id}`, JSON.stringify(d.siteStatus))
@@ -706,6 +750,17 @@ function toNote(r: Row): Note {
     title: r.title as string,
     body: r.body as string,
     links: JSON.parse(r.links as string) as NoteLink[],
+    createdAt: r.created_at as number,
+    updatedAt: r.updated_at as number
+  }
+}
+
+function toSequence(r: Row): Sequence {
+  return {
+    id: r.id as string,
+    projectId: r.project_id as string,
+    name: r.name as string,
+    steps: sanitizeSteps(JSON.parse(r.steps as string)),
     createdAt: r.created_at as number,
     updatedAt: r.updated_at as number
   }

@@ -4,6 +4,7 @@ import { NetworkView } from './network/NetworkView'
 import { ReplayView } from './replay/ReplayView'
 import { CompareView } from './compare/CompareView'
 import { IntruderView } from './replay/IntruderView'
+import { SequencesView } from './automate/SequencesView'
 import { SitemapView } from './traffic/SitemapView'
 import { DecoderView } from './DecoderView'
 import { StorageView } from './StorageView'
@@ -99,6 +100,8 @@ export function WorkspaceView() {
       return <SitemapView />
     case 'intruder':
       return <IntruderView />
+    case 'automate':
+      return <SequencesView />
     case 'page':
       return pageMode === 'overview' ? (
         <OverviewView lead={<PageModes />} />

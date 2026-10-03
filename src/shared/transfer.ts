@@ -8,7 +8,8 @@ import type {
   NoteLink,
   ReplayAttempt,
   ReplayRequest,
-  ScopeRule
+  ScopeRule,
+  Sequence
 } from './types'
 import type { EnvVar } from './env'
 import type { Rule } from './rules'
@@ -33,6 +34,7 @@ export interface ProjectExport {
   rules: Rule[]
   siteStatus: SiteStatusMap
   intruderRuns: IntruderRun[]
+  sequences: Sequence[]
 }
 
 function arr<T>(v: unknown): T[] {
@@ -61,7 +63,8 @@ export function sanitizeExport(v: unknown): ProjectExport | null {
     env: arr<EnvVar>(d.env),
     rules: arr<Rule>(d.rules),
     siteStatus: d.siteStatus && typeof d.siteStatus === 'object' ? (d.siteStatus as SiteStatusMap) : {},
-    intruderRuns: arr<IntruderRun>(d.intruderRuns)
+    intruderRuns: arr<IntruderRun>(d.intruderRuns),
+    sequences: arr<Sequence>(d.sequences)
   }
 }
 
@@ -157,6 +160,12 @@ export function remapExport(doc: ProjectExport, newProjectId: string, newId: () 
       id: newId(),
       projectId: pid,
       replayId: run.replayId ? mapId(maps.replays, run.replayId) ?? null : null
+    })),
+    sequences: doc.sequences.map((seq) => ({
+      ...seq,
+      id: newId(),
+      projectId: pid,
+      steps: seq.steps.map((st) => ({ ...st, id: newId() }))
     }))
   }
 }

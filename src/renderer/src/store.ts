@@ -5,7 +5,7 @@ import type { AppSnapshot, BrowserSession, BrowserTab, EvidenceInput, NoteLinkIn
  * Top-level workspaces, reached from the sidebar. 'browser' is the browser on its own (no tool);
  * every other workspace is a tool that the browser can be docked next to.
  */
-export type WorkspaceTab = 'browser' | 'traffic' | 'sitemap' | 'replay' | 'intruder' | 'page' | 'notebook' | 'notes' | 'decoder' | 'sites'
+export type WorkspaceTab = 'browser' | 'traffic' | 'sitemap' | 'replay' | 'intruder' | 'automate' | 'page' | 'notebook' | 'notes' | 'decoder' | 'sites'
 
 /** The sub-view shown inside each workspace. */
 export interface SubViews {
@@ -14,6 +14,7 @@ export interface SubViews {
   sitemap: 'sitemap'
   replay: 'requests' | 'compare'
   intruder: 'intruder'
+  automate: 'automate'
   /** Storage kinds are sub-views of the Storage section. */
   page: 'overview' | 'observations' | 'cookies' | 'local' | 'session'
   notebook: 'findings'
@@ -132,7 +133,7 @@ export const useUi = create<UiState>((set, get) => ({
   workspaceTab: 'traffic',
   browserDetached: false,
   lastTool: 'traffic',
-  subViews: { browser: 'browser', traffic: 'requests', sitemap: 'sitemap', replay: 'requests', intruder: 'intruder', page: 'overview', notebook: 'findings', notes: 'notes', decoder: 'decoder', sites: 'sites' },
+  subViews: { browser: 'browser', traffic: 'requests', sitemap: 'sitemap', replay: 'requests', intruder: 'intruder', automate: 'automate', page: 'overview', notebook: 'findings', notes: 'notes', decoder: 'decoder', sites: 'sites' },
   siteFilter: null,
   paletteOpen: false,
   overlays: 0,

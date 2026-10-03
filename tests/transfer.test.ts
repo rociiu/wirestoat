@@ -18,6 +18,7 @@ function emptyExport(over: Partial<ProjectExport> = {}): ProjectExport {
     rules: [],
     siteStatus: {},
     intruderRuns: [],
+    sequences: [],
     ...over
   }
 }

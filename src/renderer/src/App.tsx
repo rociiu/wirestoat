@@ -15,6 +15,7 @@ import { useWs } from './wsStore'
 import { focusTrafficFilter } from './lib/actions'
 import { sendToReplay } from './replayStore'
 import { useIntruder } from './intruderStore'
+import { useSequences } from './sequenceStore'
 import { useIntercept } from './interceptStore'
 import { InterceptQueue } from './components/InterceptQueue'
 import { DecodePopover } from './components/DecodePopover'
@@ -56,6 +57,7 @@ export function App() {
       api.on.ws((batch) => useWs.getState().add(batch)),
       api.on.intruder((p) => useIntruder.getState()._ingest(p)),
       api.on.intercept((s) => useIntercept.getState()._apply(s)),
+      api.on.sequence((p) => useSequences.getState()._ingest(p)),
       api.on.shortcut((name) => {
         // ⌘L reveals a hidden browser before its address bar takes focus.
         if (name === 'focusAddress' && !useUi.getState().browserShown && useUi.getState().workspaceTab !== 'browser') useUi.getState().toggleBrowser()

@@ -137,7 +137,8 @@ export function Sidebar() {
       title: 'Testing',
       items: [
         { label: 'Repeater', icon: 'repeat', to: { tab: 'replay', sub: 'requests' }, count: replays },
-        { label: 'Intruder', icon: 'target', to: { tab: 'intruder' }, run: goIntruder, hint: 'Send a request once per payload' }
+        { label: 'Intruder', icon: 'target', to: { tab: 'intruder' }, run: goIntruder, hint: 'Send a request once per payload' },
+        { label: 'Automate', icon: 'bolt', to: { tab: 'automate' }, hint: 'Chain requests, passing values forward' }
       ]
     },
     {

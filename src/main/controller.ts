@@ -30,6 +30,8 @@ import { resolveRequest, substitute, type EnvVar } from '@shared/env'
 import { applyRules, hasLiveRules, liveRules, type Rule } from '@shared/rules'
 import type { Note, NoteLinkInput } from '@shared/types'
 import { applyPayloads, countPositions, jobCount, jobLabel, markedSpans, planJobs, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
+import { applyExtractions } from '@shared/sequence'
+import type { Sequence, SequenceStepResult, SequenceRunProgress } from '@shared/types'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
@@ -63,6 +65,7 @@ export class Controller {
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
   /** The one in-flight Intruder run, if any. Only one runs at a time. */
   private intruderRun: { id: string; cancel: boolean } | null = null
+  private sequenceRun: { id: string; cancel: boolean } | null = null
   /** Intercept is global testing state: it applies to every tab, including ones opened later. */
   private intercept = { enabled: false, onlyInScope: true }
   private paused = new Map<string, { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined }>()
@@ -347,6 +350,7 @@ export class Controller {
 
   switchProject(action: () => void): AppSnapshot {
     if (this.intruderRun) this.intruderRun.cancel = true
+    if (this.sequenceRun) this.sequenceRun.cancel = true
     this.traffic.flushNow()
     this.tabs.closeAll()
     this.bodies.clear()
@@ -675,6 +679,66 @@ export class Controller {
     }
   }
 
+  // ---- sequences -------------------------------------------------------------
+
+  runSequence(sequenceId: string): string {
+    const seq = this.db.getSequence(sequenceId)
+    if (!seq) throw new Error('Sequence not found.')
+    if (!seq.steps.length) throw new Error('Add at least one step.')
+    if (!hasScope(this.workspace.scope)) throw new Error('Set a project scope before running a sequence.')
+    if (this.sequenceRun) throw new Error('A sequence is already running.')
+    const runId = randomUUID()
+    this.sequenceRun = { id: runId, cancel: false }
+    void this.execSequence(runId, seq)
+    return runId
+  }
+
+  stopSequence(runId: string): void {
+    if (this.sequenceRun?.id === runId) this.sequenceRun.cancel = true
+  }
+
+  private async execSequence(runId: string, seq: Sequence): Promise<void> {
+    const total = seq.steps.length
+    const scope = this.workspace.scope
+    // Start from the project environment; each step's extractions add to this scope.
+    const vars = new Map<string, string>(this.env().filter((v) => v.enabled && v.name).map((v) => [v.name, v.value]))
+    const emit = (p: Partial<SequenceRunProgress> & { stepIndex: number }): void => this.send(CH.sequence, { runId, total, ...p })
+    try {
+      for (let i = 0; i < total; i++) {
+        if (this.sequenceRun?.id !== runId || this.sequenceRun.cancel) {
+          emit({ stepIndex: i, done: true, stopped: true })
+          return
+        }
+        const step = seq.steps[i]
+        const sentAt = Date.now()
+        let result: SequenceStepResult
+        try {
+          const env = [...vars].map(([name, value]) => ({ name, value, enabled: true }))
+          const request = applyRules(resolveRequest(step.request, env), this.rules()).request
+          if (!isInScope(scope, request.url)) {
+            result = { stepId: step.id, request, error: 'Skipped: out of scope', extracted: {}, durationMs: 0 }
+          } else {
+            const sent = await this.engine.send(request)
+            const extracted = sent.response ? applyExtractions(step, sent.response) : {}
+            for (const [k, v] of Object.entries(extracted)) vars.set(k, v)
+            result = { stepId: step.id, request, response: sent.response, error: sent.error, extracted, durationMs: sent.durationMs }
+          }
+        } catch (e) {
+          result = { stepId: step.id, request: step.request, error: e instanceof Error ? e.message : 'Could not build request', extracted: {}, durationMs: Date.now() - sentAt }
+        }
+        emit({ stepIndex: i, result, vars: Object.fromEntries(vars) })
+        // A real failure (not an out-of-scope skip) aborts the chain: later steps likely depend on it.
+        if (result.error && !result.error.startsWith('Skipped')) {
+          emit({ stepIndex: i, done: true, stopped: true, error: result.error })
+          return
+        }
+      }
+      emit({ stepIndex: total, done: true, vars: Object.fromEntries(vars) })
+    } finally {
+      if (this.sequenceRun?.id === runId) this.sequenceRun = null
+    }
+  }
+
   // ---- storage ---------------------------------------------------------------
 
   private tabSession(tabId: string): { ses: Session; url: string } | null {
@@ -788,6 +852,12 @@ export class Controller {
       'identity.preview': (url) => this.identityPreview(str(url, 'url')),
 
       'browser.setDetached': (on) => this.tabs.setDetached(!!on),
+      'sequence.list': () => this.db.listSequences(this.workspace.project.id),
+      'sequence.create': (name) => this.db.createSequence(this.workspace.project.id, str(name, 'name')),
+      'sequence.update': (id, patch) => this.db.updateSequence(str(id, 'id'), patch ?? {}),
+      'sequence.remove': (id) => this.db.removeSequence(str(id, 'id')),
+      'sequence.run': (id) => this.runSequence(str(id, 'id')),
+      'sequence.stop': (runId) => this.stopSequence(str(runId, 'runId')),
       'intruder.start': (id, config) => this.startIntruder(str(id, 'id'), config as IntruderConfig),
       'intruder.stop': (runId) => this.stopIntruder(str(runId, 'runId')),
       'intruder.runs': () => this.db.listIntruderRuns(this.workspace.project.id),
@@ -824,6 +894,7 @@ export class Controller {
 
   dispose(): void {
     if (this.intruderRun) this.intruderRun.cancel = true
+    if (this.sequenceRun) this.sequenceRun.cancel = true
     this.traffic.flushNow()
     this.ws.flushNow()
     this.tabs.closeAll()
