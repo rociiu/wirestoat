@@ -1,5 +1,5 @@
 import { useMemo, useRef, type ReactNode } from 'react'
-import { filterRequests, QUICK_FILTERS } from '@shared/filter'
+import { filterRequests, matchesQuick, QUICK_FILTERS, type QuickFilter } from '@shared/filter'
 import { hasScope } from '@shared/scope'
 import { activeTab, useUi } from '@/store'
 import { useNet } from '@/netStore'
@@ -18,11 +18,22 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
   const scoped = hasScope(scope)
   const all = useAllRequests()
 
-  const visible = useMemo(() => {
-    const pool = net.allTabs || !tab ? all : all.filter((r) => r.tabId === tab.id)
-    return filterRequests(pool, { query: net.query, quick: net.quick, onlyInScope: net.onlyInScope && scoped, identities: names })
+  const pool = useMemo(
+    () => (net.allTabs || !tab ? all : all.filter((r) => r.tabId === tab.id)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, net.query, net.quick, net.onlyInScope, net.allTabs, tab?.id, scoped, names])
+    [all, net.allTabs, tab?.id]
+  )
+  const visible = useMemo(
+    () => filterRequests(pool, { query: net.query, quick: net.quick, onlyInScope: net.onlyInScope && scoped, identities: names }),
+    [pool, net.query, net.quick, net.onlyInScope, scoped, names]
+  )
+  // Chip counts follow the search and scope filters, so each chip says what clicking it would show.
+  const counts = useMemo(() => {
+    const base = filterRequests(pool, { query: net.query, quick: 'all', onlyInScope: net.onlyInScope && scoped, identities: names })
+    const c = {} as Record<QuickFilter, number>
+    for (const f of QUICK_FILTERS) c[f.id] = f.id === 'all' ? base.length : base.reduce((n, r) => n + (matchesQuick(r, f.id) ? 1 : 0), 0)
+    return c
+  }, [pool, net.query, net.onlyInScope, scoped, names])
 
   return (
     <div className="net-view">
@@ -48,10 +59,14 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
       </div>
       <div className="net-filters">
         <div className="chips">
-          {QUICK_FILTERS.map((f) => (
-            <button key={f.id} className={`chip${net.quick === f.id ? ' on' : ''}`} onClick={() => net.setQuick(f.id)}>
-              {f.label}
-            </button>
+          {QUICK_FILTERS.map((f, i) => (
+            <span key={f.id} className="chip-slot">
+              {i > 0 && f.group !== QUICK_FILTERS[i - 1].group && <span className="chip-sep" />}
+              <button className={`chip${net.quick === f.id ? ' on' : ''}${f.group === 'status' ? ` st-${f.id}` : ''}`} onClick={() => net.setQuick(f.id)} disabled={!counts[f.id] && net.quick !== f.id}>
+                {f.label}
+                {f.id !== 'all' && counts[f.id] > 0 && <span className="chip-n">{counts[f.id]}</span>}
+              </button>
+            </span>
           ))}
         </div>
         <span className="grow" />

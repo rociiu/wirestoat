@@ -142,6 +142,12 @@ export async function sendToReplay(requestId: string): Promise<string> {
   return replay.id
 }
 
+/** Traffic → "Send to Intruder": the request becomes a Repeater tab and Intruder opens on it. */
+export async function sendToIntruder(requestId: string): Promise<void> {
+  const replayId = await sendToReplay(requestId)
+  useUi.getState().openDialog({ kind: 'intruder', replayId })
+}
+
 export function openReplayAs(replayId: string): void {
   useUi.getState().openDialog({ kind: 'replayAs', replayId })
 }

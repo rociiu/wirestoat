@@ -73,6 +73,19 @@ export function revealRequest(req: NetworkRequest): void {
   useUi.getState().showWorkspace('traffic', 'requests')
 }
 
+/** Open a captured request's URL in a new tab with the same session (GET only; the browser re-sends it). */
+export function openInBrowser(req: NetworkRequest): void {
+  const ui = useUi.getState()
+  void window.tracebit.tab.create({ url: req.url, sessionId: req.sessionId })
+  if (ui.workspaceTab !== 'browser' && !ui.browserShown) ui.setLayout({ browserShown: true })
+}
+
+/** Restrict every traffic view to this request's site. */
+export function filterBySite(req: NetworkRequest): void {
+  useUi.getState().setSiteFilter(req.host)
+  useUi.getState().notify(`Showing ${req.host} only. Site: All Sites to undo`)
+}
+
 /** Open the current page (or a blank tab) in a new tab that uses another identity. */
 export function openPageAs(sessionId: string): void {
   const tab = activeTab(useUi.getState())

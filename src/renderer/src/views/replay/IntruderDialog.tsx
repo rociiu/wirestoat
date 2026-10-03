@@ -220,7 +220,7 @@ export function IntruderDialog({ replayId }: { replayId: string }) {
                         <span className="mono grow" title={selected.payload}>Payload: {selected.payload || '∅'}</span>
                         <button className="btn sm ghost" onClick={() => copyText(selected.payload, 'Payload copied')}><Icon name="copy" size={11} /> Payload</button>
                         <button className="btn sm" onClick={() => void createReplayFrom(selected.request, `Intruder: ${selected.payload || 'empty'}`).then(close)} title="Open this exact request as a Replay tab">
-                          <Icon name="send" size={11} /> Send to Replay
+                          <Icon name="send" size={11} /> Send to Repeater
                         </button>
                       </div>
                       {selected.error ? (

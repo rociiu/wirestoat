@@ -32,7 +32,7 @@ export function NotebookView() {
         <div style={{ maxWidth: 380 }}>
           <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>No findings yet</p>
           <p className="muted" style={{ margin: '0 0 12px', lineHeight: 1.55 }}>
-            Right-click a request and choose <b>Save to Notebook…</b>, or save a Replay attempt, a Replay As comparison, an endpoint or a WebSocket
+            Right-click a request and choose <b>Add to Finding…</b>, or save a Repeater attempt, a Replay As comparison, an endpoint or a WebSocket
             message. Each finding keeps its evidence, status, tags and notes — all stored locally.
           </p>
           <button className="btn" onClick={() => void create('Untitled finding')}>New finding</button>
@@ -121,7 +121,7 @@ function FindingDetail({ f }: { f: Finding }) {
         </button>
       </div>
       <div className="nb-evidence">
-        {f.evidence.length === 0 && <div className="muted pad">No evidence yet. Use “Save to Notebook…” on a request, attempt, endpoint or message.</div>}
+        {f.evidence.length === 0 && <div className="muted pad">No evidence yet. Use “Add to Finding…” on a request, attempt, endpoint or message.</div>}
         {f.evidence.map((e) => (
           <div key={e.id} className="ev-row">
             <span className="ev-kind">{evidenceLabel(e)}</span>

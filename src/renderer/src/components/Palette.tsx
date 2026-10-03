@@ -34,7 +34,7 @@ function commands(): Command[] {
     { group: 'Go to', label: 'Actions', detail: 'Traffic grouped by what you did', run: () => ui.showWorkspace('traffic', 'actions') },
     { group: 'Go to', label: 'Endpoints', detail: 'API map', run: () => ui.showWorkspace('traffic', 'endpoints') },
     { group: 'Go to', label: 'WebSockets', detail: 'Connections and messages', run: () => ui.showWorkspace('traffic', 'websockets') },
-    { group: 'Go to', label: 'Replay', detail: 'Edit and resend requests', run: () => ui.showWorkspace('replay', 'requests') },
+    { group: 'Go to', label: 'Repeater', detail: 'Edit and resend requests', run: () => ui.showWorkspace('replay', 'requests') },
     { group: 'Go to', label: 'Compare', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
     { group: 'Go to', label: 'Page overview', detail: 'Security context of the current page', run: () => ui.showWorkspace('page', 'overview') },
     { group: 'Go to', label: 'Observations', detail: 'Passive checks on captured traffic', run: () => ui.showWorkspace('page', 'observations') },
@@ -64,7 +64,7 @@ function commands(): Command[] {
       ? [
           {
             group: 'Traffic',
-            label: 'Save selected request to Notebook…',
+            label: 'Add selected request to a Finding…',
             run: () => {
               const r = useTraffic.getState().map.get(useNet.getState().selectedId!)
               if (r) saveRequest(r)
@@ -78,9 +78,9 @@ function commands(): Command[] {
       label: 'New finding',
       run: () => void useNotebook.getState().create('Untitled finding').then(() => ui.showWorkspace('notebook'))
     },
-    { group: 'Replay', label: 'New blank Replay request', run: () => void newBlankReplay() },
+    { group: 'Repeater', label: 'New blank Repeater request', run: () => void newBlankReplay() },
     ...(useReplay.getState().activeId
-      ? [{ group: 'Replay', label: 'Replay As…', detail: 'Current Replay tab, once per identity', run: () => openReplayAs(useReplay.getState().activeId!) }]
+      ? [{ group: 'Repeater', label: 'Replay As…', detail: 'Current Repeater tab, once per identity', run: () => openReplayAs(useReplay.getState().activeId!) }]
       : []),
 
     ...(host && tab && (!hasScope(ui.scope) || !isInScope(ui.scope, tab.url))

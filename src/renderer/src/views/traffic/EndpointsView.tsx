@@ -115,7 +115,7 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
             </span>
             <span className="grow" />
             <button className="btn sm" onClick={() => void sendToReplay(selected.requestIds[0])} title="Send the most recent request to Replay">
-              Send to Replay
+              Send to Repeater
             </button>
             <button className="btn sm" onClick={() => void replayAsFromRequest(selected.requestIds[0])} title="Replay the most recent request as each identity">
               Replay As…

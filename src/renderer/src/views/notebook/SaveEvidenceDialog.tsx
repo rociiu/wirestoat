@@ -40,13 +40,13 @@ export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: Evi
       <form
         className="dialog save-evidence"
         role="dialog"
-        aria-label="Save to Notebook"
+        aria-label="Add to Finding"
         onSubmit={(e) => {
           e.preventDefault()
           void save()
         }}
       >
-        <h2>Save to Notebook</h2>
+        <h2>Add to Finding</h2>
         <div className="ev-preview">
           <span className="ev-kind">{evidenceLabel(evidence as never)}</span>
           <span className="mono small">{evidence.summary}</span>

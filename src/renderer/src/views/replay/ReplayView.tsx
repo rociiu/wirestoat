@@ -323,7 +323,7 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
         <div className="panel-empty">
           <div>
             <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>Nothing to replay yet</p>
-            <p className="muted" style={{ margin: '0 0 12px' }}>Right-click a request in Traffic and choose <b>Send to Replay</b>, or press <span className="kbd">⇧⌘R</span> with one selected.</p>
+            <p className="muted" style={{ margin: '0 0 12px' }}>Right-click a request in Traffic and choose <b>Send to Repeater</b>, or press <span className="kbd">⇧⌘R</span> with one selected.</p>
             <button className="btn" onClick={() => void newBlankReplay()}>New blank request</button>
           </div>
         </div>

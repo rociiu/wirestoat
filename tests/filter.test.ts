@@ -64,3 +64,15 @@ describe('filtering', () => {
     expect(filterRequests([a, b], { query: '-identity:bob', quick: 'all', onlyInScope: false, identities: names })).toEqual([a])
   })
 })
+
+describe('quick filters', () => {
+  it('filters by status class and API', async () => {
+    const { matchesQuick } = await import('../src/shared/filter')
+    const { makeRequest } = await import('./helpers')
+    const ok = makeRequest({ url: 'https://a.test/api/users/1', status: 200 })
+    const nf = makeRequest({ url: 'https://a.test/x', status: 404 })
+    expect(matchesQuick(ok, '2xx')).toBe(true)
+    expect(matchesQuick(nf, '2xx')).toBe(false)
+    expect(matchesQuick(nf, '4xx')).toBe(true)
+  })
+})

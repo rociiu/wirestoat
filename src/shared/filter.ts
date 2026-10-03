@@ -1,18 +1,25 @@
+import { isApiRequest } from './endpoints'
 import type { NetworkRequest, ResourceType } from './types'
 
-export type QuickFilter = 'all' | 'xhr' | 'doc' | 'js' | 'css' | 'img' | 'ws'
+export type QuickFilter = 'all' | 'xhr' | 'api' | 'doc' | 'js' | 'css' | 'img' | 'ws' | '2xx' | '3xx' | '4xx' | '5xx'
 
-export const QUICK_FILTERS: Array<{ id: QuickFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'xhr', label: 'Fetch/XHR' },
-  { id: 'doc', label: 'Document' },
-  { id: 'js', label: 'JS' },
-  { id: 'css', label: 'CSS' },
-  { id: 'img', label: 'Image' },
-  { id: 'ws', label: 'WS' }
+/** Type chips, then status-class chips (the UI renders them as two groups). */
+export const QUICK_FILTERS: Array<{ id: QuickFilter; label: string; group: 'type' | 'status' }> = [
+  { id: 'all', label: 'All', group: 'type' },
+  { id: 'xhr', label: 'XHR', group: 'type' },
+  { id: 'api', label: 'API', group: 'type' },
+  { id: 'doc', label: 'Doc', group: 'type' },
+  { id: 'js', label: 'JS', group: 'type' },
+  { id: 'css', label: 'CSS', group: 'type' },
+  { id: 'img', label: 'Img', group: 'type' },
+  { id: 'ws', label: 'WS', group: 'type' },
+  { id: '2xx', label: '2xx', group: 'status' },
+  { id: '3xx', label: '3xx', group: 'status' },
+  { id: '4xx', label: '4xx', group: 'status' },
+  { id: '5xx', label: '5xx', group: 'status' }
 ]
 
-const TYPE_GROUPS: Record<Exclude<QuickFilter, 'all'>, ResourceType[]> = {
+const TYPE_GROUPS: Record<'xhr' | 'doc' | 'js' | 'css' | 'img' | 'ws', ResourceType[]> = {
   xhr: ['XHR', 'Fetch'],
   doc: ['Document'],
   js: ['Script'],
@@ -160,7 +167,11 @@ function haystack(req: NetworkRequest): string {
 }
 
 export function matchesQuick(req: NetworkRequest, quick: QuickFilter): boolean {
-  return quick === 'all' || TYPE_GROUPS[quick].includes(req.resourceType)
+  if (quick === 'all') return true
+  if (quick === 'api') return isApiRequest(req)
+  const m = quick.match(/^([2-5])xx$/)
+  if (m) return !!req.response && Math.floor(req.response.status / 100) === Number(m[1])
+  return TYPE_GROUPS[quick as keyof typeof TYPE_GROUPS].includes(req.resourceType)
 }
 
 /**

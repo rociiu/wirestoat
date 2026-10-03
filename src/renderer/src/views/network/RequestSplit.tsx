@@ -5,7 +5,7 @@ import { siteOf } from '@shared/sites'
 import { useUi } from '@/store'
 import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
-import { replayAsFromRequest, sendToReplay } from '@/replayStore'
+import { replayAsFromRequest, sendToIntruder, sendToReplay } from '@/replayStore'
 import { Menu, type MenuItem } from '@/components/Menu'
 import * as actions from '@/lib/actions'
 import { saveRequest } from '@/lib/evidence'
@@ -32,21 +32,35 @@ export function useAllRequests(): NetworkRequest[] {
   }, [version, site])
 }
 
+/** Capture number ("#") of every request, in project capture order. */
+export function useRequestNumbers(): Map<string, number> {
+  const version = useTraffic((s) => s.version)
+  return useMemo(() => {
+    const m = new Map<string, number>()
+    useTraffic.getState().order.forEach((id, i) => m.set(id, i + 1))
+    return m
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version])
+}
+
 /** The same verbs on a request wherever it is listed. */
 export function requestMenuItems(r: NetworkRequest): MenuItem[] {
   return [
-    { label: 'Send to Replay', hint: '⇧⌘R', onClick: () => void sendToReplay(r.id) },
+    { label: 'Send to Repeater', hint: '⇧⌘R', onClick: () => void sendToReplay(r.id) },
+    { label: 'Send to Intruder', onClick: () => void sendToIntruder(r.id) },
     { label: 'Replay As…', onClick: () => void replayAsFromRequest(r.id) },
     { label: 'Compare With…', onClick: () => openComparePicker({ kind: 'request', id: r.id }) },
-    { label: 'Save to Notebook…', onClick: () => saveRequest(r) },
+    { label: 'Add to Finding…', onClick: () => saveRequest(r) },
     { separator: true },
+    { label: 'Open in Browser', disabled: r.method !== 'GET', onClick: () => actions.openInBrowser(r) },
     { label: 'Copy URL', onClick: () => void actions.copyUrl(r) },
     { label: 'Copy as cURL', onClick: () => void actions.copyCurl(r) },
-    { label: 'Copy Request', onClick: () => void actions.copyRequest(r) },
+    { label: 'Copy Raw Request', onClick: () => void actions.copyRequest(r) },
     { separator: true },
     { label: 'Decode Authorization Token', disabled: !getHeader(r.headers, 'authorization'), onClick: () => actions.decodeAuthorization(r) },
+    { label: 'Show Only This Site', onClick: () => (actions.filterBySite(r), useUi.getState().showWorkspace('traffic', 'requests')) },
     { label: 'Filter Requests by Host', onClick: () => (actions.filterByHost(r), useUi.getState().showWorkspace('traffic', 'requests')) },
-    { label: 'Show in Requests', onClick: () => actions.revealRequest(r) }
+    { label: 'Show in Traffic', onClick: () => actions.revealRequest(r) }
   ]
 }
 
@@ -63,12 +77,12 @@ export function RequestSplit({ requests, pageHost, all, emptyText }: { requests:
   const [inspectorSize, setInspectorSize] = useState(() => Number(localStorage.getItem(sizeKey)) || (sideBySide ? 520 : 300))
   useEffect(() => setInspectorSize(Number(localStorage.getItem(sizeKey)) || (sideBySide ? 520 : 300)), [sizeKey, sideBySide])
 
-  // Mark rows with their identity only when the list actually mixes identities.
-  const identityMarks = useMemo(() => {
-    const ids = new Set(requests.map((r) => r.sessionId))
-    if (ids.size < 2) return undefined
-    return Object.fromEntries(sessions.map((s) => [s.id, { color: s.color, name: s.name }]))
-  }, [requests, sessions])
+  // The Session column appears once the project has more than one session.
+  const identityMarks = useMemo(
+    () => (sessions.length < 2 ? undefined : Object.fromEntries(sessions.map((s) => [s.id, { color: s.color, name: s.name }]))),
+    [sessions]
+  )
+  const numbers = useRequestNumbers()
 
   const selected = net.selectedId ? useTraffic.getState().map.get(net.selectedId) : undefined
   const menuReq = menu ? useTraffic.getState().map.get(menu.id) : undefined
@@ -91,7 +105,7 @@ export function RequestSplit({ requests, pageHost, all, emptyText }: { requests:
 
   return (
     <div className={`net-split${sideBySide ? ' row' : ''}`}>
-      <RequestList requests={requests} identities={identityMarks} pageHost={pageHost} selectedId={net.selectedId} onSelect={net.select} onContext={onContext} emptyText={emptyText} />
+      <RequestList requests={requests} identities={identityMarks} numbers={numbers} pageHost={pageHost} selectedId={net.selectedId} onSelect={net.select} onContext={onContext} emptyText={emptyText} />
       <div className={sideBySide ? 'v-resizer' : 'h-resizer'} onPointerDown={startDrag} />
       <div className="insp-wrap" style={sideBySide ? { width: inspectorSize } : { height: inspectorSize }}>
         <Inspector req={selected} all={all} />
