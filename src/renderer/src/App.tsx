@@ -15,6 +15,8 @@ import { useWs } from './wsStore'
 import { focusTrafficFilter } from './lib/actions'
 import { sendToReplay } from './replayStore'
 import { useIntruder } from './intruderStore'
+import { useIntercept } from './interceptStore'
+import { InterceptQueue } from './components/InterceptQueue'
 import { useOverlay } from './components/Menu'
 
 /** Blocks the app (and hides the native page view) while a slow operation runs. */
@@ -39,6 +41,7 @@ export function App() {
     const api = window.tracebit
     const { setTabs, openDialog } = useUi.getState()
     void api.app.snapshot().then(applyAppSnapshot)
+    void api.intercept.state().then((s) => useIntercept.getState()._apply(s))
     const offs = [
       api.on.tabs(({ tabs, activeTabId }) => {
         setTabs(tabs, activeTabId)
@@ -50,9 +53,11 @@ export function App() {
       api.on.decoder((text) => sendToDecoder(text)),
       api.on.ws((batch) => useWs.getState().add(batch)),
       api.on.intruder((p) => useIntruder.getState()._ingest(p)),
+      api.on.intercept((s) => useIntercept.getState()._apply(s)),
       api.on.shortcut((name) => {
         // ⌘L reveals a hidden browser before its address bar takes focus.
         if (name === 'focusAddress' && !useUi.getState().browserShown && useUi.getState().workspaceTab !== 'browser') useUi.getState().toggleBrowser()
+        if (name === 'toggleIntercept') void useIntercept.getState().toggle()
         if (name === 'newProject') openDialog({ kind: 'newProject' })
         if (name === 'toggleBrowser') useUi.getState().toggleBrowser()
         if (name === 'toggleTraffic') useUi.getState().toggleBrowserOnly()
@@ -80,6 +85,7 @@ export function App() {
       </div>
       <Dialogs />
       <ComparePicker />
+      <InterceptQueue />
       <Palette />
       {busy && <BusyOverlay label={busy} />}
       {toast && <div className="toast">{toast}</div>}

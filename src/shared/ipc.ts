@@ -1,4 +1,5 @@
 import type { Observation } from './observations'
+import type { InterceptState } from './intercept'
 import type {
   AppSnapshot,
   BodyMatch,
@@ -89,6 +90,14 @@ export interface TracebitApi {
     start(replayId: string, config: IntruderConfig): Promise<string>
     stop(runId: string): Promise<void>
   }
+  intercept: {
+    state(): Promise<InterceptState>
+    set(patch: { enabled?: boolean; onlyInScope?: boolean }): Promise<InterceptState>
+    /** Forward a held request, optionally edited. */
+    forward(id: string, edited?: ReplayRequestSnapshot): Promise<void>
+    drop(id: string): Promise<void>
+    forwardAll(): Promise<void>
+  }
   identity: {
     preview(url: string): Promise<IdentityAuthPreview[]>
   }
@@ -117,6 +126,7 @@ export interface TracebitApi {
     decoder(cb: (text: string) => void): () => void
     ws(cb: (batch: WsFrame[]) => void): () => void
     intruder(cb: (progress: IntruderProgress) => void): () => void
+    intercept(cb: (state: InterceptState) => void): () => void
   }
 }
 
@@ -129,6 +139,7 @@ export type ShortcutName =
   | 'toggleBrowser'
   | 'maximizePanel'
   | 'palette'
+  | 'toggleIntercept'
   | 'newProject'
 
 export const CH = {
@@ -139,7 +150,8 @@ export const CH = {
   shortcut: 'tracebit:shortcut',
   decoder: 'tracebit:decoder',
   ws: 'tracebit:ws',
-  intruder: 'tracebit:intruder'
+  intruder: 'tracebit:intruder',
+  intercept: 'tracebit:intercept'
 } as const
 
 /** Request/response methods exposed through the preload bridge (allow-list). */
@@ -153,6 +165,7 @@ export const INVOKE_METHODS = [
   'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.searchBodies',
   'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts', 'replay.sendAs',
   'intruder.start', 'intruder.stop',
+  'intercept.state', 'intercept.set', 'intercept.forward', 'intercept.drop', 'intercept.forwardAll',
   'identity.preview',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
   'notebook.remove', 'notebook.screenshot',

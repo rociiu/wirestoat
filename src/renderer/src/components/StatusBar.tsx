@@ -1,6 +1,7 @@
 import { hasScope } from '@shared/scope'
 import { activeTab, useUi } from '@/store'
 import { useTraffic } from '@/traffic'
+import { useIntercept } from '@/interceptStore'
 
 /**
  * State only — no tools live here. Every item shows one piece of context
@@ -12,6 +13,7 @@ export function StatusBar() {
   const total = useTraffic((s) => s.version && s.map.size)
   const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
   const rules = scope.filter((r) => r.enabled).length
+  const intercept = useIntercept()
 
   return (
     <footer className="statusbar">
@@ -19,6 +21,9 @@ export function StatusBar() {
         <span className="dot live" />
         Capturing
         <span className="num">{total}</span>
+      </button>
+      <button className={`st-item${intercept.enabled ? ' warn' : ''}`} onClick={() => (intercept.enabled ? intercept.setOpen(true) : void intercept.toggle())} title="Intercept (⌘I)">
+        Intercept: {intercept.enabled ? `ON${intercept.queue.length ? ` · ${intercept.queue.length} held` : ''}` : 'OFF'}
       </button>
       <button className={`st-item${hasScope(scope) ? '' : ' warn'}`} onClick={() => openSettings('scope')} title="Hosts you are authorized to test">
         {hasScope(scope) ? `Scope · ${rules} rule${rules === 1 ? '' : 's'}` : 'No scope set'}

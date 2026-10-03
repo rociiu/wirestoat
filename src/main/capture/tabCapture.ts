@@ -13,6 +13,8 @@ export interface TabCaptureDeps {
   isInScope: (url: string) => boolean
   onUpdate: (req: NetworkRequest) => void
   onWsFrame?: (frame: WsFrame) => void
+  /** CDP `Fetch.requestPaused` (only while interception is on). `sessionId` is the child session, if any. */
+  onPaused?: (params: any, sessionId: string | undefined) => void
   bodies: ByteLru<BodyResult>
 }
 
@@ -37,6 +39,9 @@ export class TabCapture {
   /** cdpId (possibly prefixed with the child session) -> child session id. */
   private childSessions = new Map<string, string>()
   private stopped = false
+  /** Attached child sessions (iframes, workers), so interception can follow them. */
+  private children = new Set<string>()
+  private intercepting = false
 
   constructor(
     private cdp: CdpTransport,
@@ -87,10 +92,20 @@ export class TabCapture {
       const child: string = params.sessionId
       const type: string = params.targetInfo?.type
       if (type === 'iframe' || type === 'worker' || type === 'service_worker' || type === 'shared_worker') {
+        this.children.add(child)
         void this.enableSession(child)
+        if (this.intercepting) void this.enableFetch(child)
         void this.cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, child).catch(() => {})
         void this.cdp.send('Runtime.runIfWaitingForDebugger', {}, child).catch(() => {})
       }
+      return
+    }
+    if (method === 'Target.detachedFromTarget') {
+      this.children.delete(params.sessionId)
+      return
+    }
+    if (method === 'Fetch.requestPaused') {
+      this.deps.onPaused?.(params, sessionId)
       return
     }
     if (method === 'Runtime.bindingCalled') {
@@ -161,6 +176,28 @@ export class TabCapture {
     )
     rec.postData = r.postData
     return r.postData
+  }
+
+  // ---- interception -----------------------------------------------------
+
+  private enableFetch(sessionId: string | undefined): Promise<unknown> {
+    return this.cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }, sessionId).catch(() => {})
+  }
+
+  /** Pause every request at the request stage (the controller decides which ones to hold). */
+  async setIntercept(on: boolean): Promise<void> {
+    if (this.stopped || on === this.intercepting) return
+    this.intercepting = on
+    const sessions = [undefined, ...this.children]
+    await Promise.all(sessions.map((s) => (on ? this.enableFetch(s) : this.cdp.send('Fetch.disable', {}, s).catch(() => {}))))
+  }
+
+  continuePaused(requestId: string, sessionId: string | undefined, overrides: Record<string, unknown> | null): Promise<unknown> {
+    return this.cdp.send('Fetch.continueRequest', { requestId, ...(overrides ?? {}) }, sessionId)
+  }
+
+  failPaused(requestId: string, sessionId: string | undefined): Promise<unknown> {
+    return this.cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, sessionId)
   }
 
   // ---- DOM storage ------------------------------------------------------

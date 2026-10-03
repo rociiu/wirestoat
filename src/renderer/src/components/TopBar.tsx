@@ -4,6 +4,7 @@ import { buildSites } from '@shared/sites'
 import { useUi, type BrowserDock } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useNet } from '@/netStore'
+import { useIntercept } from '@/interceptStore'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
 import { compactCount } from './Sidebar'
@@ -75,6 +76,40 @@ function ScopeFilter() {
   )
 }
 
+/**
+ * Intercept is state, not a page: always visible here, so a page that stopped loading is never a
+ * mystery. Click toggles it when off; when on, it opens the queue.
+ */
+function InterceptToggle() {
+  const { enabled, queue, toggle, setOpen } = useIntercept()
+  const menu = useMenu()
+  if (!enabled)
+    return (
+      <button className="tb-state no-drag" onClick={() => void toggle()} title="Hold requests before they are sent (⌘I)">
+        <span className="dot off" />
+        Intercept
+      </button>
+    )
+  const items: MenuItem[] = [
+    { label: 'Show Queue', onClick: () => setOpen(true) },
+    { label: 'Turn Intercept Off', hint: '⌘I', onClick: () => void toggle() }
+  ]
+  return (
+    <>
+      <button
+        className="tb-state no-drag intercepting"
+        onClick={() => setOpen(true)}
+        onContextMenu={(e) => (e.preventDefault(), menu.openAt(e.clientX, e.clientY))}
+        title="Intercept is on: requests wait for you. Click for the queue, ⌘I to turn off."
+      >
+        <span className="dot hold" />
+        {queue.length ? `Intercepting ${queue.length}` : 'Intercepting'}
+      </button>
+      {menu.node(items)}
+    </>
+  )
+}
+
 /** Persistent testing state and layout. Capture is state, not a destination. */
 export function TopBar() {
   const { workspaceTab, browserShown, browserDock, toggleBrowser, setLayout, showWorkspace, setPaletteOpen } = useUi()
@@ -91,6 +126,7 @@ export function TopBar() {
         <span className="num">{compactCount(total)}</span>
         {visible !== total && <span className="muted">({compactCount(visible)} shown)</span>}
       </button>
+      <InterceptToggle />
       <ScopeFilter />
       <SiteFilter />
       <span className="grow" />

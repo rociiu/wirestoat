@@ -23,6 +23,7 @@ import { applyCredentials, pickSeenHeaders, type Credentials } from '@shared/ide
 import { observe, type Observation } from '@shared/observations'
 import { replayFromCaptured, replayName } from '@shared/replay'
 import { parseRawRequest } from '@shared/http'
+import { continueOverrides, headersFromCdp, shouldPause, type InterceptedRequest, type InterceptState } from '@shared/intercept'
 import { applyPayload, countPositions, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
@@ -57,6 +58,9 @@ export class Controller {
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
   /** The one in-flight Intruder run, if any. Only one runs at a time. */
   private intruderRun: { id: string; cancel: boolean } | null = null
+  /** Intercept is global testing state: it applies to every tab, including ones opened later. */
+  private intercept = { enabled: false, onlyInScope: true }
+  private paused = new Map<string, { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined }>()
 
   constructor(
     readonly db: TracebitDb,
@@ -118,15 +122,100 @@ export class Controller {
         this.auth.observe(req)
       },
       onWsFrame: (frame) => this.ws.add(frame),
+      onPaused: (params, cdpSession) => this.onPaused(tab, capture, params, cdpSession),
       bodies: this.bodies
     })
     this.captures.set(tab.id, capture)
     await capture.start()
+    if (this.intercept.enabled) await capture.setIntercept(true)
   }
 
   private onTabDetached(tab: ManagedTab): void {
     this.captures.get(tab.id)?.stop()
     this.captures.delete(tab.id)
+    // Its paused requests died with it.
+    let changed = false
+    for (const [id, p] of this.paused) if (p.item.tabId === tab.id) changed = this.paused.delete(id) || changed
+    if (changed) this.broadcastIntercept()
+  }
+
+  // ---- intercept -------------------------------------------------------------
+
+  interceptState(): InterceptState {
+    return { ...this.intercept, queue: [...this.paused.values()].map((p) => p.item) }
+  }
+
+  private broadcastIntercept(): void {
+    this.send(CH.intercept, this.interceptState())
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private onPaused(tab: ManagedTab, capture: TabCapture, params: any, cdpSession: string | undefined): void {
+    const req = params.request ?? {}
+    const url: string = req.url ?? ''
+    const hold =
+      this.intercept.enabled &&
+      shouldPause({
+        resourceType: params.resourceType ?? 'Other',
+        url,
+        inScope: this.inScope(url),
+        scoped: hasScope(this.workspace.scope),
+        onlyInScope: this.intercept.onlyInScope,
+        queued: this.paused.size
+      })
+    if (!hold) {
+      void capture.continuePaused(params.requestId, cdpSession, null).catch(() => {})
+      return
+    }
+    const item: InterceptedRequest = {
+      id: randomUUID(),
+      tabId: tab.id,
+      sessionId: tab.sessionId,
+      resourceType: params.resourceType ?? 'Other',
+      request: { method: req.method ?? 'GET', url, headers: headersFromCdp(req.headers), body: req.postData ?? '' },
+      pausedAt: Date.now()
+    }
+    this.paused.set(item.id, { item, cdpId: params.requestId, cdpSession })
+    this.broadcastIntercept()
+  }
+
+  async setIntercept(patch: { enabled?: boolean; onlyInScope?: boolean }): Promise<InterceptState> {
+    if (typeof patch.onlyInScope === 'boolean') this.intercept.onlyInScope = patch.onlyInScope
+    if (typeof patch.enabled === 'boolean' && patch.enabled !== this.intercept.enabled) {
+      this.intercept.enabled = patch.enabled
+      // Turning Intercept off must never strand requests: release everything first.
+      if (!patch.enabled) await this.forwardAll()
+      await Promise.all([...this.captures.values()].map((c) => c.setIntercept(patch.enabled!)))
+    }
+    this.broadcastIntercept()
+    return this.interceptState()
+  }
+
+  async forwardIntercepted(id: string, edited?: ReplayRequestSnapshot): Promise<void> {
+    const p = this.paused.get(id)
+    if (!p) return
+    this.paused.delete(id)
+    const overrides = edited ? continueOverrides(p.item.request, checkSnapshot(edited)) : null
+    try {
+      await this.captures.get(p.item.tabId)?.continuePaused(p.cdpId, p.cdpSession, overrides)
+    } finally {
+      this.broadcastIntercept()
+    }
+  }
+
+  async dropIntercepted(id: string): Promise<void> {
+    const p = this.paused.get(id)
+    if (!p) return
+    this.paused.delete(id)
+    await this.captures.get(p.item.tabId)?.failPaused(p.cdpId, p.cdpSession).catch(() => {})
+    this.broadcastIntercept()
+  }
+
+  async forwardAll(): Promise<void> {
+    const all = [...this.paused.values()]
+    this.paused.clear()
+    await Promise.all(all.map((p) => this.captures.get(p.item.tabId)?.continuePaused(p.cdpId, p.cdpSession, null).catch(() => {})))
+    this.broadcastIntercept()
   }
 
   // ---- state ---------------------------------------------------------------
@@ -555,6 +644,11 @@ export class Controller {
       'replay.create': (opts) => this.createReplay(opts ?? {}),
       'replay.update': (id, patch) => this.db.updateReplay(str(id, 'id'), patch ?? {}),
       'replay.remove': (id) => this.db.removeReplay(str(id, 'id')),
+      'intercept.state': () => this.interceptState(),
+      'intercept.set': (patch) => this.setIntercept(patch ?? {}),
+      'intercept.forward': (id, edited) => this.forwardIntercepted(str(id, 'id'), edited ?? undefined),
+      'intercept.drop': (id) => this.dropIntercepted(str(id, 'id')),
+      'intercept.forwardAll': () => this.forwardAll(),
       'replay.send': (id, request) => this.sendReplay(str(id, 'id'), request),
       'replay.attempts': (id) => this.db.listAttempts(str(id, 'id')),
       'replay.sendAs': (id, request, targets) =>
@@ -604,4 +698,18 @@ function bodyError(e: unknown): string {
   if (/No resource with given identifier|No data found/i.test(msg))
     return 'Chromium no longer holds this response body (it was evicted or the page navigated).'
   return msg
+}
+
+/** Validates a request snapshot coming from the renderer. */
+function checkSnapshot(v: unknown): ReplayRequestSnapshot {
+  const r = v as ReplayRequestSnapshot
+  if (!r || typeof r.method !== 'string' || typeof r.url !== 'string' || typeof r.body !== 'string' || !Array.isArray(r.headers))
+    throw new Error('Invalid request')
+  if (!/^https?:\/\//i.test(r.url)) throw new Error('Only http(s) URLs can be forwarded')
+  return {
+    method: r.method,
+    url: r.url,
+    body: r.body,
+    headers: r.headers.filter((h) => Array.isArray(h) && typeof h[0] === 'string' && typeof h[1] === 'string').map(([n, v]) => [n, v])
+  }
 }

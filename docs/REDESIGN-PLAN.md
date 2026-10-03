@@ -24,7 +24,7 @@ This plan is based on what already exists (see IMPLEMENTED.md and ARCHITECTURE.m
 - **No schema change.** Sites are derived, so existing projects work as they are.
 
 ## Next phases
-2. **Workspace**: detached browser window; per-tool layout memory. **Intercept** needs real backend work: CDP `Fetch.enable` request pausing, a queue in main, and Forward/Drop IPC. Until that exists the UI shows no Intercept toggle, rather than a fake one.
+2. **Workspace / Intercept (Intercept done).** Intercept is global state (⌘I). When it is on, every tab and every child frame or worker has CDP `Fetch` enabled at the request stage. The controller holds Document/XHR/Fetch requests (by default only in-scope ones) in a queue; everything else continues at once. The queue has a cap of 200. The queue drawer (top bar → "Intercepting N") supports edit, Forward, Drop and Forward All. Turning Intercept off forwards everything that is held. Edited requests are sent with `Fetch.continueRequest` overrides, and only changed fields are overridden (`shared/intercept.ts`). Remaining for this phase: a detached browser window and per-tool layout memory.
 3. **Traffic**: Site/Session columns, resizable columns, status-class chips, and one shared `RequestActions` menu (`requestMenuItems` already is one, so extend it).
 4. **Repeater**: environment variables (`{{base_url}}`), and a history table that can be compared.
 5. **Intruder**: a full page with Request / Positions / Payloads (numbers generator) / Options / Results, multiple positions, outlier signals (status, length, hash, timing), persisted runs (new `intruder_runs` table, additive).

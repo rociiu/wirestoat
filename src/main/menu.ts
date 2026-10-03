@@ -58,6 +58,7 @@ export function installMenu(a: MenuActions): void {
       label: 'Security',
       submenu: [
         { label: 'Command Palette…', accelerator: 'CmdOrCtrl+K', click: () => a.shortcut('palette') },
+        { label: 'Toggle Intercept', accelerator: 'CmdOrCtrl+I', click: () => a.shortcut('toggleIntercept') },
         { label: 'Filter Traffic', accelerator: 'CmdOrCtrl+F', click: () => a.shortcut('focusSearch') },
         { label: 'Send Selected Request to Replay', accelerator: 'CmdOrCtrl+Shift+R', click: () => a.shortcut('sendToReplay') }
       ]
