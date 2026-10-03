@@ -5,6 +5,7 @@ import { changeProject } from '@/lib/snapshot'
 import { Settings } from './Settings'
 import { ReplayAsDialog } from '../views/replay/ReplayAsDialog'
 import { SaveEvidenceDialog } from '../views/notebook/SaveEvidenceDialog'
+import { AddToNoteDialog } from '../views/notebook/AddToNoteDialog'
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   useOverlay(true)
@@ -133,5 +134,7 @@ export function Dialogs() {
       return <ReplayAsDialog replayId={dialog.replayId} />
     case 'saveEvidence':
       return <SaveEvidenceDialog evidence={dialog.evidence} suggestedTitle={dialog.suggestedTitle} />
+    case 'addToNote':
+      return <AddToNoteDialog link={dialog.link} suggestedTitle={dialog.suggestedTitle} />
   }
 }

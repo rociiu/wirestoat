@@ -7,6 +7,9 @@ import type {
   Evidence,
   EvidenceInput,
   Finding,
+  Note,
+  NoteLink,
+  NoteLinkInput,
   FindingStatus,
   Header,
   NetworkRequest,
@@ -57,6 +60,11 @@ CREATE TABLE IF NOT EXISTS findings (
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   title TEXT NOT NULL, status TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
   evidence TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notes (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', links TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS identity_auth (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -480,6 +488,82 @@ export class TracebitDb {
 
   removeFinding(id: string): void {
     this.run('DELETE FROM findings WHERE id = ?', id)
+  }
+
+  // ---- notes --------------------------------------------------------------
+
+  listNotes(projectId: string): Note[] {
+    return this.all('SELECT * FROM notes WHERE project_id = ? ORDER BY updated_at DESC', projectId).map(toNote)
+  }
+
+  getNote(id: string): Note | undefined {
+    const row = this.all('SELECT * FROM notes WHERE id = ?', id)[0]
+    return row ? toNote(row) : undefined
+  }
+
+  createNote(projectId: string, title: string, links: NoteLinkInput[] = []): Note {
+    const now = Date.now()
+    const note: Note = {
+      id: randomUUID(),
+      projectId,
+      title: title.trim() || 'Untitled note',
+      body: '',
+      links: links.map((l) => withLinkId(l, now)),
+      createdAt: now,
+      updatedAt: now
+    }
+    this.run(
+      'INSERT INTO notes (id, project_id, title, body, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      note.id, projectId, note.title, note.body, JSON.stringify(note.links), now, now
+    )
+    return note
+  }
+
+  updateNote(id: string, patch: Partial<Pick<Note, 'title' | 'body'>>): Note | undefined {
+    const n = this.getNote(id)
+    if (!n) return undefined
+    const now = Date.now()
+    const next: Note = { ...n, title: patch.title ?? n.title, body: patch.body ?? n.body, updatedAt: now }
+    this.run('UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE id = ?', next.title, next.body, now, id)
+    return next
+  }
+
+  addNoteLink(id: string, input: NoteLinkInput): Note | undefined {
+    const n = this.getNote(id)
+    if (!n) return undefined
+    const now = Date.now()
+    const links = [...n.links, withLinkId(input, now)]
+    this.run('UPDATE notes SET links = ?, updated_at = ? WHERE id = ?', JSON.stringify(links), now, id)
+    return { ...n, links, updatedAt: now }
+  }
+
+  removeNoteLink(id: string, linkId: string): Note | undefined {
+    const n = this.getNote(id)
+    if (!n) return undefined
+    const now = Date.now()
+    const links = n.links.filter((l) => l.id !== linkId)
+    this.run('UPDATE notes SET links = ?, updated_at = ? WHERE id = ?', JSON.stringify(links), now, id)
+    return { ...n, links, updatedAt: now }
+  }
+
+  removeNote(id: string): void {
+    this.run('DELETE FROM notes WHERE id = ?', id)
+  }
+}
+
+function withLinkId(l: NoteLinkInput, at: number): NoteLink {
+  return { ...l, id: randomUUID(), addedAt: at } as NoteLink
+}
+
+function toNote(r: Row): Note {
+  return {
+    id: r.id as string,
+    projectId: r.project_id as string,
+    title: r.title as string,
+    body: r.body as string,
+    links: JSON.parse(r.links as string) as NoteLink[],
+    createdAt: r.created_at as number,
+    updatedAt: r.updated_at as number
   }
 }
 

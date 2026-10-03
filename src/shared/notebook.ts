@@ -1,4 +1,4 @@
-import type { Evidence, Finding } from './types'
+import type { Evidence, Finding, NoteLink } from './types'
 
 const KIND_LABEL: Record<Evidence['kind'], string> = {
   request: 'Request',
@@ -27,4 +27,19 @@ export function findingToMarkdown(f: Finding): string {
     }
   }
   return lines.join('\n') + '\n'
+}
+
+const LINK_LABEL: Record<NoteLink['kind'], string> = {
+  request: 'Request',
+  attempt: 'Replay attempt',
+  identityRun: 'Replay As',
+  endpoint: 'Endpoint',
+  wsFrame: 'WebSocket message',
+  observation: 'Observation',
+  finding: 'Finding',
+  site: 'Site'
+}
+
+export function noteLinkLabel(l: Pick<NoteLink, 'kind'>): string {
+  return LINK_LABEL[l.kind]
 }

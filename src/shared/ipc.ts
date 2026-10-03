@@ -12,6 +12,8 @@ import type {
   DomStorageSnapshot,
   EvidenceInput,
   Finding,
+  Note,
+  NoteLinkInput,
   IdentityAuthPreview,
   IntruderConfig,
   IntruderProgress,
@@ -111,6 +113,14 @@ export interface TracebitApi {
   identity: {
     preview(url: string): Promise<IdentityAuthPreview[]>
   }
+  notes: {
+    list(): Promise<Note[]>
+    create(title: string, links?: NoteLinkInput[]): Promise<Note>
+    update(id: string, patch: { title?: string; body?: string }): Promise<Note | undefined>
+    addLink(id: string, link: NoteLinkInput): Promise<Note | undefined>
+    removeLink(id: string, linkId: string): Promise<Note | undefined>
+    remove(id: string): Promise<void>
+  }
   notebook: {
     list(): Promise<Finding[]>
     create(title: string, evidence?: EvidenceInput[]): Promise<Finding>
@@ -181,6 +191,7 @@ export const INVOKE_METHODS = [
   'identity.preview',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
   'notebook.remove', 'notebook.screenshot',
+  'notes.list', 'notes.create', 'notes.update', 'notes.addLink', 'notes.removeLink', 'notes.remove',
   'storage.cookies', 'storage.setCookie', 'storage.removeCookie', 'storage.domStorage',
   'storage.setItem', 'storage.removeItem'
 ] as const

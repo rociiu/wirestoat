@@ -318,6 +318,36 @@ export type Evidence = { id: string; addedAt: number; summary: string } & (
 /** Evidence as supplied by the UI; id and time are assigned when saved. */
 export type EvidenceInput = Evidence extends infer E ? (E extends Evidence ? Omit<E, 'id' | 'addedAt'> : never) : never
 
+/**
+ * A note links the same investigation objects a Finding can, plus Findings themselves. Links carry a
+ * stored summary so a note stays readable after the object it points to is gone.
+ */
+export type NoteLink = ({ id: string; addedAt: number; summary: string }) &
+  (
+    | { kind: 'request'; requestId: string; url: string }
+    | { kind: 'attempt'; replayId: string; attemptId: string }
+    | { kind: 'identityRun'; replayId: string; runId: string }
+    | { kind: 'endpoint'; endpointKey: string }
+    | { kind: 'wsFrame'; requestId: string; seq: number }
+    | { kind: 'observation'; observationKey: string }
+    | { kind: 'finding'; findingId: string }
+    | { kind: 'site'; host: string }
+  )
+
+/** A note link as supplied by the UI; id and time are assigned when saved. */
+export type NoteLinkInput = NoteLink extends infer L ? (L extends NoteLink ? Omit<L, 'id' | 'addedAt'> : never) : never
+
+export interface Note {
+  id: string
+  projectId: string
+  title: string
+  /** Free-form body text. */
+  body: string
+  links: NoteLink[]
+  createdAt: number
+  updatedAt: number
+}
+
 export interface Finding {
   id: string
   projectId: string
@@ -381,6 +411,7 @@ export interface AppSnapshot {
   requests: NetworkRequest[]
   replays: ReplayRequest[]
   findings: Finding[]
+  notes: Note[]
 }
 
 export const MAX_STORED_BODY_BYTES = 256 * 1024

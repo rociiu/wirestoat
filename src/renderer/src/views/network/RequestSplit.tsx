@@ -9,6 +9,7 @@ import { replayAsFromRequest, sendToIntruder, sendToReplay } from '@/replayStore
 import { Menu, type MenuItem } from '@/components/Menu'
 import * as actions from '@/lib/actions'
 import { saveRequest } from '@/lib/evidence'
+import { addRequestToNote } from '@/lib/noteLinks'
 import { Inspector } from './Inspector'
 import { RequestList } from './RequestList'
 import { openComparePicker } from '../compare/pickerStore'
@@ -51,6 +52,7 @@ export function requestMenuItems(r: NetworkRequest): MenuItem[] {
     { label: 'Replay As…', onClick: () => void replayAsFromRequest(r.id) },
     { label: 'Compare With…', onClick: () => openComparePicker({ kind: 'request', id: r.id }) },
     { label: 'Add to Finding…', onClick: () => saveRequest(r) },
+    { label: 'Add to Note…', onClick: () => addRequestToNote(r) },
     { separator: true },
     { label: 'Open in Browser', disabled: r.method !== 'GET', onClick: () => actions.openInBrowser(r) },
     { label: 'Copy URL', onClick: () => void actions.copyUrl(r) },

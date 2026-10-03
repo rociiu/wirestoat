@@ -164,4 +164,26 @@ describe('migrations', () => {
     expect(stats[p.id].sites).toBe(2)
     expect(stats[q.id]).toEqual({ requests: 0, sites: 0, findings: 0 })
   })
+
+  it('creates, edits, links and deletes notes', () => {
+    const p = db.createProject('notes')
+    const n = db.createNote(p.id, 'Auth testing', [{ kind: 'site', host: 'api.test', summary: 'api.test' }])
+    expect(n.title).toBe('Auth testing')
+    expect(n.links).toHaveLength(1)
+    const edited = db.updateNote(n.id, { body: 'checking IDOR' })!
+    expect(edited.body).toBe('checking IDOR')
+    const linked = db.addNoteLink(n.id, { kind: 'request', requestId: 'r1', url: 'https://api.test/1', summary: 'GET /1' })!
+    expect(linked.links.map((l) => l.kind)).toEqual(['site', 'request'])
+    const unlinked = db.removeNoteLink(n.id, linked.links[0].id)!
+    expect(unlinked.links.map((l) => l.kind)).toEqual(['request'])
+    db.removeNote(n.id)
+    expect(db.listNotes(p.id)).toHaveLength(0)
+  })
+
+  it('cascades notes when the project is deleted', () => {
+    const p = db.createProject('cascade-notes')
+    db.createNote(p.id, 'n', [])
+    db.removeProject(p.id)
+    expect(db.listNotes(p.id)).toHaveLength(0)
+  })
 })

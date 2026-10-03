@@ -8,6 +8,7 @@ import { SitemapView } from './traffic/SitemapView'
 import { DecoderView } from './DecoderView'
 import { StorageView } from './StorageView'
 import { NotebookView } from './notebook/NotebookView'
+import { NotesView } from './notebook/NotesView'
 import { ActionsView } from './traffic/ActionsView'
 import { EndpointsView } from './traffic/EndpointsView'
 import { WebSocketsView } from './traffic/WebSocketsView'
@@ -108,6 +109,8 @@ export function WorkspaceView() {
       )
     case 'notebook':
       return <NotebookView />
+    case 'notes':
+      return <NotesView />
     case 'decoder':
       return <DecoderView />
     case 'sites':

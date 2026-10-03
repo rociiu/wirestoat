@@ -8,6 +8,7 @@ import { newBlankReplay, openReplayAs, replayAsFromRequest, sendToReplay, useRep
 import { changeProject } from '@/lib/snapshot'
 import { saveRequest } from '@/lib/evidence'
 import { useNotebook } from '@/notebookStore'
+import { useNotes } from '@/notesStore'
 import { statusText } from '@/lib/requests'
 import { buildEndpoints } from '@shared/endpoints'
 import { endpointLabel } from '@/lib/evidence'
@@ -44,7 +45,8 @@ function commands(): Command[] {
     { group: 'Go to', label: 'Cookies', detail: 'Page', run: () => ui.showWorkspace('page', 'cookies') },
     { group: 'Go to', label: 'Local Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'local') },
     { group: 'Go to', label: 'Session Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'session') },
-    { group: 'Go to', label: 'Notebook', detail: 'Findings', run: () => ui.showWorkspace('notebook') },
+    { group: 'Go to', label: 'Findings', detail: 'Findings', run: () => ui.showWorkspace('notebook') },
+    { group: 'Go to', label: 'Notes', detail: 'Linked investigation notes', run: () => ui.showWorkspace('notes') },
     { group: 'Go to', label: 'Decoder', detail: 'JWT, Base64, URL', run: () => ui.showWorkspace('decoder') },
     { group: 'Go to', label: 'Sites', detail: 'Hosts seen in this project', run: () => ui.showWorkspace('sites') },
     { group: 'Go to', label: 'Browser', detail: 'Browser only', run: () => ui.showWorkspace('browser') },
@@ -193,6 +195,23 @@ function searchEndpoints(query: string): Command[] {
     }))
 }
 
+function searchNotes(query: string): Command[] {
+  if (!query.trim()) return []
+  return useNotes
+    .getState()
+    .notes.filter((n) => matches(query, `${n.title} ${n.body}`))
+    .slice(0, 5)
+    .map((n) => ({
+      group: 'Notes',
+      label: n.title || 'Untitled note',
+      detail: `${n.links.length} linked`,
+      run: () => {
+        useNotes.getState().select(n.id)
+        useUi.getState().showWorkspace('notes')
+      }
+    }))
+}
+
 function searchReplays(query: string): Command[] {
   if (!query.trim()) return []
   return useReplay
@@ -262,7 +281,7 @@ function PaletteDialog() {
 
   const results = useMemo(() => {
     const cmds = commands().filter((c) => !query.trim() || matches(query, `${c.group} ${c.label} ${c.detail ?? ''}`))
-    return [...cmds, ...searchFindings(query), ...searchEndpoints(query), ...searchReplays(query), ...searchRequests(query), ...bodyHits]
+    return [...cmds, ...searchFindings(query), ...searchNotes(query), ...searchEndpoints(query), ...searchReplays(query), ...searchRequests(query), ...bodyHits]
   }, [query, bodyHits])
 
   useEffect(() => setIndex(0), [query])

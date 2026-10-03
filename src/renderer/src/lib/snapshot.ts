@@ -3,6 +3,7 @@ import { useRules } from '@/rulesStore'
 import type { AppSnapshot } from '@shared/types'
 import { useNet } from '@/netStore'
 import { useReplay } from '@/replayStore'
+import { useNotes } from '@/notesStore'
 import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useWs } from '@/wsStore'
@@ -22,6 +23,7 @@ export function applyAppSnapshot(s: AppSnapshot): void {
   usePicker.setState({ from: null, a: null, b: null })
   useWs.getState().reset()
   useNotebook.getState().init(s.findings)
+  useNotes.getState().init(s.notes)
 }
 
 let changing = false

@@ -26,6 +26,7 @@ import { parseRawRequest } from '@shared/http'
 import { continueOverrides, headersFromCdp, shouldPause, type InterceptedRequest, type InterceptState } from '@shared/intercept'
 import { resolveRequest, substitute, type EnvVar } from '@shared/env'
 import { applyRules, type Rule } from '@shared/rules'
+import type { Note, NoteLinkInput } from '@shared/types'
 import { applyPayload, countPositions, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
@@ -242,7 +243,8 @@ export class Controller {
       activeTabId: this.tabs.activeTabId,
       requests: this.traffic.all(),
       replays: this.db.listReplays(this.workspace.project.id),
-      findings: this.db.listFindings(this.workspace.project.id)
+      findings: this.db.listFindings(this.workspace.project.id),
+      notes: this.db.listNotes(this.workspace.project.id)
     }
   }
 
@@ -386,6 +388,13 @@ export class Controller {
     if (img.isEmpty()) return null
     if (img.getSize().width > 1280) img = img.resize({ width: 1280 })
     return { dataUrl: `data:image/jpeg;base64,${img.toJPEG(72).toString('base64')}`, url: tab.state.url }
+  }
+
+  private checkNoteLink(l: unknown): NoteLinkInput {
+    const link = l as NoteLinkInput
+    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'observation', 'finding', 'site']
+    if (!link || typeof link !== 'object' || !kinds.includes(link.kind) || typeof link.summary !== 'string') throw new Error('Invalid note link')
+    return { ...link, summary: link.summary.slice(0, 500) }
   }
 
   private checkEvidence(e: unknown): EvidenceInput {
@@ -691,6 +700,13 @@ export class Controller {
       'notebook.addEvidence': (id, evidence) => this.db.addEvidence(str(id, 'id'), this.checkEvidence(evidence)),
       'notebook.removeEvidence': (id, evidenceId) => this.db.removeEvidence(str(id, 'id'), str(evidenceId, 'evidenceId')),
       'notebook.remove': (id) => this.db.removeFinding(str(id, 'id')),
+      'notes.list': () => this.db.listNotes(this.workspace.project.id),
+      'notes.create': (title, links) =>
+        this.db.createNote(this.workspace.project.id, str(title, 'title'), Array.isArray(links) ? links.map((l) => this.checkNoteLink(l)) : []),
+      'notes.update': (id, patch) => this.db.updateNote(str(id, 'id'), (patch ?? {}) as { title?: string; body?: string }),
+      'notes.addLink': (id, link) => this.db.addNoteLink(str(id, 'id'), this.checkNoteLink(link)),
+      'notes.removeLink': (id, linkId) => this.db.removeNoteLink(str(id, 'id'), str(linkId, 'linkId')),
+      'notes.remove': (id) => this.db.removeNote(str(id, 'id')),
       'notebook.screenshot': (tabId) => this.screenshot(str(tabId, 'tabId')),
 
       'storage.cookies': (tabId, all) => this.getCookies(str(tabId, 'tabId'), !!all),

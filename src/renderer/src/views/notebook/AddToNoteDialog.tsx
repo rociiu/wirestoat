@@ -1,0 +1,69 @@
+import { useEffect, useState } from 'react'
+import type { NoteLinkInput } from '@shared/types'
+import { noteLinkLabel } from '@shared/notebook'
+import { useUi } from '@/store'
+import { useNotes } from '@/notesStore'
+import { useOverlay } from '@/components/Menu'
+
+const NEW = '__new__'
+
+/** "Add to Note…": attach the object to a new note or an existing one. */
+export function AddToNoteDialog({ link, suggestedTitle }: { link: NoteLinkInput; suggestedTitle: string }) {
+  const { openDialog, notify, showWorkspace } = useUi()
+  const { notes, create, addLink, select } = useNotes()
+  const [target, setTarget] = useState(NEW)
+  const [title, setTitle] = useState(suggestedTitle)
+  const close = () => openDialog(null)
+  useOverlay(true)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialog(null)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [openDialog])
+
+  const save = async () => {
+    if (target === NEW) {
+      const n = await create(title, [link])
+      notify(`Added to note “${n.title}”`)
+    } else {
+      await addLink(target, link)
+      select(target)
+      notify(`Added to note “${notes.find((n) => n.id === target)?.title}”`)
+    }
+    showWorkspace('notes')
+    close()
+  }
+
+  return (
+    <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <form className="dialog save-evidence" role="dialog" aria-label="Add to Note" onSubmit={(e) => (e.preventDefault(), void save())}>
+        <h2>Add to Note</h2>
+        <div className="ev-preview">
+          <span className="ev-kind">{noteLinkLabel(link)}</span>
+          <span className="mono small">{link.summary}</span>
+        </div>
+        <div className="set-list se-list">
+          <label className="set-row">
+            <input type="radio" name="note-target" checked={target === NEW} onChange={() => setTarget(NEW)} />
+            <span className="nowrap">New note</span>
+            <input className="input grow" value={title} onChange={(e) => setTitle(e.target.value)} onFocus={() => setTarget(NEW)} spellCheck={false} autoFocus aria-label="Note title" />
+          </label>
+          {notes.map((n) => (
+            <label key={n.id} className="set-row">
+              <input type="radio" name="note-target" checked={target === n.id} onChange={() => setTarget(n.id)} />
+              <span className="grow ellipsis">{n.title}</span>
+              <span className="muted small">{n.links.length}</span>
+            </label>
+          ))}
+        </div>
+        <div className="actions">
+          <button type="button" className="btn" onClick={close}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={target === NEW && !title.trim()}>
+            {target === NEW ? 'Create note' : 'Add to note'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}

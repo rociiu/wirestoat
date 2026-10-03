@@ -4,6 +4,7 @@ import { useTraffic } from '@/traffic'
 import { useReplay } from '@/replayStore'
 import { useIntruder, openIntruder } from '@/intruderStore'
 import { useNotebook } from '@/notebookStore'
+import { useNotes } from '@/notesStore'
 import { changeProject } from '@/lib/snapshot'
 import { siteOf } from '@shared/sites'
 import { Icon, Logo } from './Icon'
@@ -117,6 +118,7 @@ export function Sidebar() {
   const requests = useTraffic((s) => s.version && s.map.size)
   const replays = useReplay((s) => s.items.length)
   const findings = useNotebook((s) => s.findings.length)
+  const notes = useNotes((s) => s.notes.length)
   const sites = useSiteCount()
 
   const groups: Array<{ title: string; items: NavItem[] }> = [
@@ -127,6 +129,7 @@ export function Sidebar() {
         { label: 'Traffic', icon: 'list', to: { tab: 'traffic', sub: 'requests' }, count: requests },
         { label: 'Sitemap', icon: 'tree', to: { tab: 'sitemap' }, hint: 'Site → path → endpoint, inferred from traffic' },
         { label: 'Findings', icon: 'flag', to: { tab: 'notebook' }, count: findings },
+        { label: 'Notes', icon: 'note', to: { tab: 'notes' }, count: notes },
         { label: 'Page', icon: 'page', to: { tab: 'page' }, hint: 'Overview, observations and storage of the current page' }
       ]
     },

@@ -234,3 +234,140 @@
   margin: 0;
   accent-color: var(--accent);
 }
+
+/* ---- notes -------------------------------------------------------------- */
+.notes-view {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.notes-list {
+  width: 240px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  min-height: 0;
+}
+.nl-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.nl-head .search {
+  flex: 1;
+}
+.nl-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.nl-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+}
+.nl-item:hover {
+  background: var(--bg-hover);
+}
+.nl-item.on {
+  background: var(--accent-soft);
+}
+.nl-title {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.note-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.note-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.note-title {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 600;
+}
+.note-text {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.note-text:focus {
+  box-shadow: none;
+}
+.note-links {
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  padding: 8px 12px;
+}
+.nlk-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-faint);
+  margin-bottom: 6px;
+}
+.nlk-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+.nlk-kind {
+  flex: none;
+  width: 110px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.nlk-open {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--accent-strong);
+  font: 11.5px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.nlk-open:hover {
+  text-decoration: underline;
+}
+.search.sm {
+  height: 26px;
+}
