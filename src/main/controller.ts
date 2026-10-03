@@ -423,14 +423,14 @@ export class Controller {
 
   private checkNoteLink(l: unknown): NoteLinkInput {
     const link = l as NoteLinkInput
-    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'observation', 'finding', 'site']
+    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'observation', 'finding', 'site', 'session']
     if (!link || typeof link !== 'object' || !kinds.includes(link.kind) || typeof link.summary !== 'string') throw new Error('Invalid note link')
     return { ...link, summary: link.summary.slice(0, 500) }
   }
 
   private checkEvidence(e: unknown): EvidenceInput {
     const ev = e as EvidenceInput
-    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'screenshot', 'observation']
+    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'screenshot', 'observation', 'session']
     if (!ev || typeof ev !== 'object' || !kinds.includes(ev.kind) || typeof ev.summary !== 'string') throw new Error('Invalid evidence')
     if (ev.kind === 'screenshot' && (!/^data:image\/(jpeg|png);base64,/.test(ev.dataUrl) || ev.dataUrl.length > 4 * 1024 * 1024))
       throw new Error('Invalid screenshot')

@@ -313,6 +313,7 @@ export type Evidence = { id: string; addedAt: number; summary: string } & (
   | { kind: 'wsFrame'; requestId: string; seq: number }
   | { kind: 'screenshot'; dataUrl: string; url: string }
   | { kind: 'observation'; observationKey: string }
+  | { kind: 'session'; sessionId: string }
 )
 
 /** Evidence as supplied by the UI; id and time are assigned when saved. */
@@ -332,6 +333,7 @@ export type NoteLink = ({ id: string; addedAt: number; summary: string }) &
     | { kind: 'observation'; observationKey: string }
     | { kind: 'finding'; findingId: string }
     | { kind: 'site'; host: string }
+    | { kind: 'session'; sessionId: string }
   )
 
 /** A note link as supplied by the UI; id and time are assigned when saved. */

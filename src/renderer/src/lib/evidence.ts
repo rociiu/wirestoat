@@ -1,4 +1,4 @@
-import type { Evidence, EvidenceInput, NetworkRequest, ReplayAttempt, WsFrame } from '@shared/types'
+import type { BrowserSession, Evidence, EvidenceInput, NetworkRequest, ReplayAttempt, WsFrame } from '@shared/types'
 import type { Endpoint } from '@shared/endpoints'
 import type { Observation } from '@shared/observations'
 import { identityMatrix } from '@shared/identity'
@@ -57,6 +57,15 @@ export function saveObservation(o: Observation): void {
   saveToNotebook({ kind: 'observation', observationKey: o.key, summary: `${o.title} on ${o.host} — ${o.detail}` }, o.title)
 }
 
+/** Summary for a browser session evidence/link, e.g. "User A (session)". */
+export function sessionSummary(s: BrowserSession): string {
+  return `${s.name}${s.ephemeral ? ' (ephemeral)' : ''} session`
+}
+
+export function saveSession(s: BrowserSession): void {
+  saveToNotebook({ kind: 'session', sessionId: s.id, summary: sessionSummary(s) }, `Found as ${s.name}`)
+}
+
 function pathOf(url: string | undefined): string {
   try {
     return url ? new URL(url).pathname : ''
@@ -98,6 +107,10 @@ export function openEvidence(e: Evidence): boolean {
     case 'observation':
       useNet.getState().selectObservation(e.observationKey)
       ui.showWorkspace('page', 'observations')
+      return true
+    case 'session':
+      if (!ui.sessions.some((s) => s.id === e.sessionId)) return false
+      ui.openSettings('identities')
       return true
     case 'screenshot':
       return true

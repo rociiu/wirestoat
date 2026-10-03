@@ -34,6 +34,16 @@ describe('findings', () => {
     db.removeProject(p.id)
     expect(db.listFindings(p.id)).toEqual([])
   })
+
+  it('accepts a session as evidence and renders it in Markdown', () => {
+    const p = db.createProject('s')
+    const f = db.addEvidence(
+      db.createFinding(p.id, 'Auth check', []).id,
+      { kind: 'session', sessionId: 'sess1', summary: 'Alice session' }
+    )!
+    expect(f.evidence[0]).toMatchObject({ kind: 'session', sessionId: 'sess1' })
+    expect(findingToMarkdown(f)).toContain('- **Session:** Alice session')
+  })
 })
 
 describe('WebSocket frames', () => {

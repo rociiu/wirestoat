@@ -1,10 +1,10 @@
-import type { NetworkRequest, NoteLink, NoteLinkInput, WsFrame } from '@shared/types'
+import type { BrowserSession, NetworkRequest, NoteLink, NoteLinkInput, WsFrame } from '@shared/types'
 import type { Endpoint } from '@shared/endpoints'
 import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useNotebook } from '@/notebookStore'
 import { useNotes, addToNote } from '@/notesStore'
-import { openEvidence } from './evidence'
+import { openEvidence, sessionSummary } from './evidence'
 import { statusText } from './requests'
 
 /** Navigate to the object a note link points at. Returns false when it is gone. */
@@ -52,6 +52,10 @@ export function addWsFrameToNote(conn: NetworkRequest, f: WsFrame): void {
 
 export function addFindingToNote(findingId: string, title: string): void {
   addToNote({ kind: 'finding', findingId, summary: title }, title)
+}
+
+export function addSessionToNote(s: BrowserSession): void {
+  addToNote({ kind: 'session', sessionId: s.id, summary: sessionSummary(s) }, `Session ${s.name}`)
 }
 
 export type { NoteLinkInput }

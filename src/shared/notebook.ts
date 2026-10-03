@@ -7,7 +7,8 @@ const KIND_LABEL: Record<Evidence['kind'], string> = {
   endpoint: 'Endpoint',
   wsFrame: 'WebSocket message',
   screenshot: 'Screenshot',
-  observation: 'Observation'
+  observation: 'Observation',
+  session: 'Session'
 }
 
 export function evidenceLabel(e: Evidence): string {
@@ -37,7 +38,8 @@ const LINK_LABEL: Record<NoteLink['kind'], string> = {
   wsFrame: 'WebSocket message',
   observation: 'Observation',
   finding: 'Finding',
-  site: 'Site'
+  site: 'Site',
+  session: 'Session'
 }
 
 export function noteLinkLabel(l: Pick<NoteLink, 'kind'>): string {

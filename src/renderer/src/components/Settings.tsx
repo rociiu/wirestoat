@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react'
 import { useUi, type SettingsSection } from '@/store'
 import { isInScope } from '@shared/scope'
 import { currentHost } from '@/lib/actions'
+import { saveSession } from '@/lib/evidence'
+import { addSessionToNote } from '@/lib/noteLinks'
 import { useOverlay } from './Menu'
 import { Icon } from './Icon'
 
@@ -95,6 +97,12 @@ function IdentitySettings() {
               <span className="grow">{s.name}</span>
               {s.ephemeral && <span className="tag">ephemeral</span>}
               <span className="muted small">{open ? `${open} tab${open === 1 ? '' : 's'}` : ''}</span>
+              <button className="btn sm ghost" onClick={() => saveSession(s)} title="Record this identity as evidence on a finding">
+                Add to Finding…
+              </button>
+              <button className="btn sm ghost" onClick={() => addSessionToNote(s)} title="Link this identity from a note">
+                Add to Note…
+              </button>
               <button className="btn sm danger" disabled={sessions.length <= 1} onClick={() => void api.session.remove(s.id).then(setSessions)}>
                 Delete
               </button>
