@@ -1291,3 +1291,63 @@
   overflow: auto;
   margin: 4px 0 0;
 }
+
+/* ---- contextual decode popover ---------------------------------------- */
+.decode-pop {
+  position: fixed;
+  z-index: 60;
+  max-width: 440px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+.dp-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+}
+.dp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dp-btn:hover {
+  background: var(--bg-hover);
+}
+.dp-btn.on {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.dp-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 3px 2px;
+  background: var(--border);
+}
+.dp-result {
+  border-top: 1px solid var(--border);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dp-result pre {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  font: 11.5px/1.5 var(--mono);
+  color: var(--text-strong);
+  white-space: pre-wrap;
+  word-break: break-all;
+}

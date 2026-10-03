@@ -17,6 +17,7 @@ import { sendToReplay } from './replayStore'
 import { useIntruder } from './intruderStore'
 import { useIntercept } from './interceptStore'
 import { InterceptQueue } from './components/InterceptQueue'
+import { DecodePopover } from './components/DecodePopover'
 import { useOverlay } from './components/Menu'
 
 /** Blocks the app (and hides the native page view) while a slow operation runs. */
@@ -86,6 +87,7 @@ export function App() {
       <Dialogs />
       <ComparePicker />
       <InterceptQueue />
+      <DecodePopover />
       <Palette />
       {busy && <BusyOverlay label={busy} />}
       {toast && <div className="toast">{toast}</div>}

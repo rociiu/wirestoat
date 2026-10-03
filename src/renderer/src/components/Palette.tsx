@@ -9,6 +9,8 @@ import { changeProject } from '@/lib/snapshot'
 import { saveRequest } from '@/lib/evidence'
 import { useNotebook } from '@/notebookStore'
 import { statusText } from '@/lib/requests'
+import { buildEndpoints } from '@shared/endpoints'
+import { endpointLabel } from '@/lib/evidence'
 import * as actions from '@/lib/actions'
 import { useOverlay } from './Menu'
 import { Icon } from './Icon'
@@ -171,6 +173,24 @@ function searchFindings(query: string): Command[] {
     }))
 }
 
+function searchEndpoints(query: string): Command[] {
+  const q = query.trim()
+  if (q.length < 2) return []
+  const endpoints = buildEndpoints([...useTraffic.getState().map.values()])
+  return endpoints
+    .filter((e) => matches(q, `${e.method} ${e.host}${e.template} ${e.operation ?? ''}`))
+    .slice(0, 6)
+    .map((e) => ({
+      group: 'Endpoints',
+      label: endpointLabel(e),
+      detail: `${e.host} · ${e.count} request${e.count === 1 ? '' : 's'}`,
+      run: () => {
+        useNet.getState().selectEndpoint(e.key)
+        useUi.getState().showWorkspace('sitemap')
+      }
+    }))
+}
+
 function searchReplays(query: string): Command[] {
   if (!query.trim()) return []
   return useReplay
@@ -240,7 +260,7 @@ function PaletteDialog() {
 
   const results = useMemo(() => {
     const cmds = commands().filter((c) => !query.trim() || matches(query, `${c.group} ${c.label} ${c.detail ?? ''}`))
-    return [...cmds, ...searchFindings(query), ...searchReplays(query), ...searchRequests(query), ...bodyHits]
+    return [...cmds, ...searchFindings(query), ...searchEndpoints(query), ...searchReplays(query), ...searchRequests(query), ...bodyHits]
   }, [query, bodyHits])
 
   useEffect(() => setIndex(0), [query])
