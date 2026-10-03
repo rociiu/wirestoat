@@ -20,7 +20,7 @@ const result = (over: Partial<IntruderResult>): IntruderResult => ({
   durationMs: 1,
   ...over
 })
-const ok = (status: number, size: number) => result({ response: { status, statusText: '', httpVersion: 'HTTP/1.1', headers: [], body: '', truncated: false, size, mimeType: 'text/html' } })
+const ok = (status: number, size: number, durationMs = 1) => result({ durationMs, response: { status, statusText: '', httpVersion: 'HTTP/1.1', headers: [], body: '', truncated: false, size, mimeType: 'text/html' } })
 
 describe('markers', () => {
   it('marks a selection and reports one position', () => {
@@ -94,5 +94,18 @@ describe('summarizeResults', () => {
   it('stays quiet below three responses', () => {
     const results = [ok(200, 1), ok(500, 9)]
     expect(summarizeResults(results).anomalies.size).toBe(0)
+  })
+
+  it('flags a timing outlier and records reasons', () => {
+    const results = [ok(200, 100, 40), ok(200, 100, 50), ok(200, 100, 45), ok(200, 100, 900)]
+    const s = summarizeResults(results)
+    expect(s.medianMs).toBe(50)
+    expect(s.anomalies.has(results[3].id)).toBe(true)
+    expect(s.reasons.get(results[3].id)).toContain('slow')
+  })
+
+  it('names the reason for a status outlier', () => {
+    const results = [ok(200, 100), ok(200, 100), ok(200, 100), ok(500, 100)]
+    expect(summarizeResults(results).reasons.get(results[3].id)).toEqual(['status 500'])
   })
 })

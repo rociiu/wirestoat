@@ -78,8 +78,12 @@ export interface ResultSummary {
   baselineStatus: number | null
   /** Modal response length (bytes). */
   baselineLength: number | null
-  /** Ids of results that stand out: a different status, or a length that no other result shares. */
+  /** Median response time (ms) of completed results. */
+  medianMs: number | null
+  /** Ids of results that stand out on any signal. */
   anomalies: Set<string>
+  /** Per-result short reasons it stands out (e.g. "status 200", "length", "slow"). */
+  reasons: Map<string, string[]>
 }
 
 function modal(counts: Map<number, number>): number | null {
@@ -97,23 +101,37 @@ export function summarizeResults(results: IntruderResult[]): ResultSummary {
   const done = results.filter((r) => r.response)
   const statusCounts = new Map<number, number>()
   const lengthCounts = new Map<number, number>()
+  const times: number[] = []
   for (const r of done) {
     statusCounts.set(r.response!.status, (statusCounts.get(r.response!.status) ?? 0) + 1)
     lengthCounts.set(r.response!.size, (lengthCounts.get(r.response!.size) ?? 0) + 1)
+    times.push(r.durationMs)
   }
   const baselineStatus = modal(statusCounts)
   const baselineLength = modal(lengthCounts)
+  times.sort((a, b) => a - b)
+  const medianMs = times.length ? times[Math.floor(times.length / 2)] : null
   const anomalies = new Set<string>()
+  const reasons = new Map<string, string[]>()
+  const add = (id: string, reason: string) => {
+    anomalies.add(id)
+    const list = reasons.get(id) ?? []
+    list.push(reason)
+    reasons.set(id, list)
+  }
   // Only call things out once there is enough of a baseline to deviate from.
   if (done.length >= 3) {
     for (const r of results) {
       if (r.error) {
-        anomalies.add(r.id)
-      } else if (r.response) {
-        const uniqueLength = (lengthCounts.get(r.response.size) ?? 0) === 1 && baselineLength !== r.response.size
-        if (r.response.status !== baselineStatus || uniqueLength) anomalies.add(r.id)
+        add(r.id, 'error')
+        continue
       }
+      if (!r.response) continue
+      if (r.response.status !== baselineStatus) add(r.id, `status ${r.response.status}`)
+      if ((lengthCounts.get(r.response.size) ?? 0) === 1 && baselineLength !== r.response.size) add(r.id, 'length')
+      // Timing outlier: markedly slower than the median (and slow in absolute terms).
+      if (medianMs !== null && medianMs > 0 && r.durationMs > medianMs * 3 && r.durationMs - medianMs > 250) add(r.id, 'slow')
     }
   }
-  return { baselineStatus, baselineLength, anomalies }
+  return { baselineStatus, baselineLength, medianMs, anomalies, reasons }
 }

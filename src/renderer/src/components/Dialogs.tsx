@@ -4,7 +4,6 @@ import { useOverlay } from './Menu'
 import { changeProject } from '@/lib/snapshot'
 import { Settings } from './Settings'
 import { ReplayAsDialog } from '../views/replay/ReplayAsDialog'
-import { IntruderDialog } from '../views/replay/IntruderDialog'
 import { SaveEvidenceDialog } from '../views/notebook/SaveEvidenceDialog'
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
@@ -132,8 +131,6 @@ export function Dialogs() {
       return <Settings section={dialog.section} />
     case 'replayAs':
       return <ReplayAsDialog replayId={dialog.replayId} />
-    case 'intruder':
-      return <IntruderDialog replayId={dialog.replayId} />
     case 'saveEvidence':
       return <SaveEvidenceDialog evidence={dialog.evidence} suggestedTitle={dialog.suggestedTitle} />
   }

@@ -5,13 +5,14 @@ import type { AppSnapshot, BrowserSession, BrowserTab, EvidenceInput, Project, P
  * Top-level workspaces, reached from the sidebar. 'browser' is the browser on its own (no tool);
  * every other workspace is a tool that the browser can be docked next to.
  */
-export type WorkspaceTab = 'browser' | 'traffic' | 'replay' | 'page' | 'notebook' | 'decoder' | 'sites'
+export type WorkspaceTab = 'browser' | 'traffic' | 'replay' | 'intruder' | 'page' | 'notebook' | 'decoder' | 'sites'
 
 /** The sub-view shown inside each workspace. */
 export interface SubViews {
   browser: 'browser'
   traffic: 'requests' | 'actions' | 'endpoints' | 'websockets'
   replay: 'requests' | 'compare'
+  intruder: 'intruder'
   /** Storage kinds are sub-views of the Storage section. */
   page: 'overview' | 'observations' | 'cookies' | 'local' | 'session'
   notebook: 'findings'
@@ -29,7 +30,6 @@ export type DialogState =
   | { kind: 'newIdentity' }
   | { kind: 'settings'; section: SettingsSection }
   | { kind: 'replayAs'; replayId: string }
-  | { kind: 'intruder'; replayId: string }
   | { kind: 'saveEvidence'; evidence: EvidenceInput; suggestedTitle: string }
   | null
 
@@ -124,7 +124,7 @@ export const useUi = create<UiState>((set, get) => ({
   projectStats: {},
   workspaceTab: 'traffic',
   lastTool: 'traffic',
-  subViews: { browser: 'browser', traffic: 'requests', replay: 'requests', page: 'overview', notebook: 'findings', decoder: 'decoder', sites: 'sites' },
+  subViews: { browser: 'browser', traffic: 'requests', replay: 'requests', intruder: 'intruder', page: 'overview', notebook: 'findings', decoder: 'decoder', sites: 'sites' },
   siteFilter: null,
   paletteOpen: false,
   overlays: 0,

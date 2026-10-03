@@ -536,3 +536,54 @@
   white-space: nowrap;
   min-width: 0;
 }
+
+/* ---- Intruder as a full workspace page --------------------------------- */
+.intruder-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.intruder-view .empty {
+  padding: 40px;
+  color: var(--text-muted);
+  line-height: 1.5;
+  max-width: 640px;
+}
+.in-page {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(340px, 40%) 1fr;
+  min-height: 0;
+}
+.in-page .in-config {
+  border-right: 1px solid var(--border);
+}
+.in-page .in-template {
+  min-height: 150px;
+  resize: vertical;
+}
+.in-page .in-payloads {
+  min-height: 120px;
+  resize: vertical;
+}
+.in-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+.in-diff {
+  color: var(--warn);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.in-table th:last-child,
+.in-table td.in-diff {
+  padding-left: 10px;
+}
+.in-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { useUi, type SubViews, type WorkspaceTab } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useReplay } from '@/replayStore'
+import { useIntruder, openIntruder } from '@/intruderStore'
 import { useNotebook } from '@/notebookStore'
 import { changeProject } from '@/lib/snapshot'
 import { siteOf } from '@shared/sites'
@@ -100,12 +101,15 @@ function isActive(item: NavItem, tab: WorkspaceTab, subViews: SubViews): boolean
   return sub === item.to.sub
 }
 
-function openIntruder(): void {
+function goIntruder(): void {
   const ui = useUi.getState()
-  const { activeId } = useReplay.getState()
-  ui.showWorkspace('replay', 'requests')
-  if (activeId) ui.openDialog({ kind: 'intruder', replayId: activeId })
-  else ui.notify('Send a request to Repeater first, then run Intruder on it')
+  const intruder = useIntruder.getState()
+  const replayId = intruder.replayId ?? useReplay.getState().activeId
+  if (replayId) openIntruder(replayId)
+  else {
+    ui.showWorkspace('intruder')
+    ui.notify('Send a request to Repeater first, then open Intruder on it')
+  }
 }
 
 export function Sidebar() {
@@ -130,7 +134,7 @@ export function Sidebar() {
       title: 'Testing',
       items: [
         { label: 'Repeater', icon: 'repeat', to: { tab: 'replay', sub: 'requests' }, count: replays },
-        { label: 'Intruder', icon: 'target', run: openIntruder, hint: 'Send the active Repeater request once per payload' }
+        { label: 'Intruder', icon: 'target', to: { tab: 'intruder' }, run: goIntruder, hint: 'Send a request once per payload' }
       ]
     },
     {

@@ -66,7 +66,11 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   }
 }))
 
+/** Open the Intruder workspace for a Repeater tab, starting a fresh configuration. */
 export function openIntruder(replayId: string): void {
-  useIntruder.getState().reset()
-  useUi.getState().openDialog({ kind: 'intruder', replayId })
+  const s = useIntruder.getState()
+  // Switching to a different request clears the previous run; re-opening the same one keeps it.
+  if (s.replayId !== replayId) s.reset()
+  useIntruder.setState({ replayId })
+  useUi.getState().showWorkspace('intruder')
 }
