@@ -22,7 +22,7 @@ export interface TabHooks {
   attached(tab: ManagedTab): Promise<void> | void
   /** The tab's WebContents is about to be destroyed. */
   detached(tab: ManagedTab): void
-  changed(state: { tabs: BrowserTab[]; activeTabId: string | null }): void
+  changed(state: { tabs: BrowserTab[]; activeTabId: string | null; detached: boolean }): void
   sendToDecoder(text: string): void
 }
 
@@ -43,6 +43,8 @@ export class TabManager {
   private bounds: Bounds = { x: 0, y: 0, width: 0, height: 0 }
   private visible = true
   private notifyTimer: NodeJS.Timeout | null = null
+  /** When set, the active page lives in this separate window instead of the main one. */
+  private detachWin: BrowserWindow | null = null
 
   constructor(
     private win: BaseWindow,
@@ -150,17 +152,58 @@ export class TabManager {
   }
 
   closeAll(): void {
+    this.setDetached(false)
     for (const id of [...this.order]) this.close(id)
+  }
+
+  private removeFrom(win: BaseWindow, view: WebContentsView): void {
+    try {
+      win.contentView.removeChildView(view)
+    } catch {
+      /* not attached */
+    }
   }
 
   private destroyView(tab: ManagedTab): void {
     this.hooks.detached(tab)
-    try {
-      this.win.contentView.removeChildView(tab.view)
-    } catch {
-      /* not attached */
-    }
+    this.removeFrom(this.win, tab.view)
+    if (this.detachWin) this.removeFrom(this.detachWin, tab.view)
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+  }
+
+  // ---- detached window ----------------------------------------------------
+
+  isDetached(): boolean {
+    return !!this.detachWin
+  }
+
+  /** Pop the persistent browser into its own OS window (or re-dock it). Page state is never lost. */
+  setDetached(on: boolean): void {
+    if (on === !!this.detachWin) return
+    if (on) this.openDetached()
+    else this.detachWin?.close()
+  }
+
+  private openDetached(): void {
+    const win = new BrowserWindow({
+      width: 1024,
+      height: 720,
+      title: 'Tracebit Browser',
+      backgroundColor: '#15171c',
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
+    })
+    this.detachWin = win
+    win.on('resize', () => this.layout())
+    win.on('close', () => {
+      // Detach the shared view before this window is destroyed, so re-docking keeps the live page.
+      const active = this.active()
+      if (active) this.removeFrom(win, active.view)
+      if (this.detachWin === win) this.detachWin = null
+      this.layout()
+      this.notify()
+    })
+    this.layout()
+    this.notify()
   }
 
   /** Move a tab into another session: same tab id and URL, fresh cookie jar / storage. */
@@ -238,27 +281,34 @@ export class TabManager {
 
   private layout(): void {
     const active = this.active()
+    const target = this.detachWin ?? this.win
+    const other = this.detachWin ? this.win : null
+    // Only the active view is ever attached; make sure every other view is detached from both windows.
     for (const tab of this.tabs.values()) {
-      if (tab !== active) {
-        try {
-          this.win.contentView.removeChildView(tab.view)
-        } catch {
-          /* ignore */
-        }
-      }
+      if (tab === active) continue
+      this.removeFrom(this.win, tab.view)
+      if (this.detachWin) this.removeFrom(this.detachWin, tab.view)
     }
     if (!active) return
-    // A blank tab shows Tracebit's own start screen instead of an empty white view.
-    const show = this.visible && active.state.url !== 'about:blank' && this.bounds.width > 0
-    if (show) {
-      this.win.contentView.addChildView(active.view) // re-adding moves it to the front
-      active.view.setBounds(this.bounds)
+    if (other) this.removeFrom(other, active.view)
+
+    let show: boolean
+    let bounds: Bounds
+    if (this.detachWin) {
+      const [w, h] = this.detachWin.getContentSize()
+      bounds = { x: 0, y: 0, width: w, height: h }
+      // The detached window is always visible; only a blank tab shows the start screen instead.
+      show = active.state.url !== 'about:blank' && w > 0
     } else {
-      try {
-        this.win.contentView.removeChildView(active.view)
-      } catch {
-        /* ignore */
-      }
+      bounds = this.bounds
+      // A blank tab shows Tracebit's own start screen instead of an empty white view.
+      show = this.visible && active.state.url !== 'about:blank' && this.bounds.width > 0
+    }
+    if (show) {
+      target.contentView.addChildView(active.view) // re-adding moves it to the front
+      active.view.setBounds(bounds)
+    } else {
+      this.removeFrom(target, active.view)
     }
   }
 
@@ -374,7 +424,7 @@ export class TabManager {
     if (this.notifyTimer) return
     this.notifyTimer = setTimeout(() => {
       this.notifyTimer = null
-      this.hooks.changed({ tabs: this.list().map((t) => ({ ...t })), activeTabId: this.activeId })
+      this.hooks.changed({ tabs: this.list().map((t) => ({ ...t })), activeTabId: this.activeId, detached: !!this.detachWin })
     }, 16)
   }
 }

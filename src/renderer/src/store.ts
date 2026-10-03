@@ -101,6 +101,10 @@ interface UiState extends WorkspaceLayout {
   toggleBrowserOnly(): void
   /** ⇧⌘\\: focus mode: the tool alone. */
   toggleFocus(): void
+  /** Browser is popped out into its own window (main-process truth; not persisted). */
+  browserDetached: boolean
+  setBrowserDetached(on: boolean): void
+  toggleBrowserDetached(): void
   showWorkspace<T extends WorkspaceTab>(tab: T, sub?: SubViews[T]): void
   setSubView<T extends WorkspaceTab>(tab: T, sub: SubViews[T]): void
   setSiteFilter(site: string | null): void
@@ -126,6 +130,7 @@ export const useUi = create<UiState>((set, get) => ({
   ...initialLayout,
   projectStats: {},
   workspaceTab: 'traffic',
+  browserDetached: false,
   lastTool: 'traffic',
   subViews: { browser: 'browser', traffic: 'requests', sitemap: 'sitemap', replay: 'requests', intruder: 'intruder', page: 'overview', notebook: 'findings', notes: 'notes', decoder: 'decoder', sites: 'sites' },
   siteFilter: null,
@@ -177,6 +182,8 @@ export const useUi = create<UiState>((set, get) => ({
     if (workspaceTab === 'browser') set({ workspaceTab: lastTool })
     setLayout({ browserShown: workspaceTab === 'browser' ? false : !browserShown })
   },
+  setBrowserDetached: (browserDetached) => set({ browserDetached }),
+  toggleBrowserDetached: () => void window.tracebit.browser.setDetached(!get().browserDetached),
   showWorkspace: (tab, sub) =>
     set((s) => ({
       workspaceTab: tab,

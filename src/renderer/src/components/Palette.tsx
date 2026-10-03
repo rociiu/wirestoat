@@ -113,6 +113,7 @@ function commands(): Command[] {
     { group: 'Layout', label: 'Browser on top', run: () => ui.setLayout({ browserDock: 'top', browserShown: true }) },
     { group: 'Layout', label: 'Browser on the left', run: () => ui.setLayout({ browserDock: 'left', browserShown: true }) },
     { group: 'Layout', label: 'Browser on the right', run: () => ui.setLayout({ browserDock: 'right', browserShown: true }) },
+    { group: 'Layout', label: ui.browserDetached ? 'Re-dock browser window' : 'Detach browser into its own window', run: ui.toggleBrowserDetached },
 
     ...ui.projects
       .filter((p) => p.id !== ui.project?.id)

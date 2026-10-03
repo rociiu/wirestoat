@@ -119,6 +119,10 @@ export interface TracebitApi {
     /** Triage a site. `new` clears any stored status; `inScope` also adds a scope include. */
     set(host: string, status: SiteStatus, inScope?: boolean): Promise<{ statuses: SiteStatusMap; scope: ScopeRule[] }>
   }
+  browser: {
+    /** Pop the persistent browser into its own window, or re-dock it. Page state is preserved. */
+    setDetached(on: boolean): Promise<void>
+  }
   intercept: {
     state(): Promise<InterceptState>
     set(patch: { enabled?: boolean; onlyInScope?: boolean }): Promise<InterceptState>
@@ -157,7 +161,7 @@ export interface TracebitApi {
     removeItem(tabId: string, kind: 'local' | 'session', key: string): Promise<void>
   }
   on: {
-    tabs(cb: (state: { tabs: BrowserTab[]; activeTabId: string | null }) => void): () => void
+    tabs(cb: (state: { tabs: BrowserTab[]; activeTabId: string | null; detached: boolean }) => void): () => void
     traffic(cb: (batch: NetworkRequest[]) => void): () => void
     shortcut(cb: (name: ShortcutName) => void): () => void
     decoder(cb: (text: string) => void): () => void
@@ -205,6 +209,7 @@ export const INVOKE_METHODS = [
   'env.get', 'env.set',
   'rules.get', 'rules.set',
   'sites.get', 'sites.set',
+  'browser.setDetached',
   'intercept.state', 'intercept.set', 'intercept.forward', 'intercept.drop', 'intercept.forwardAll',
   'identity.preview',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',

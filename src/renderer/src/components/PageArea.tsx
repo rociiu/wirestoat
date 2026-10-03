@@ -12,9 +12,11 @@ export function PageArea({ hidden }: { hidden: boolean }) {
   const tab = useUi(activeTab)
   const overlays = useUi((s) => s.overlays)
   // Position can change without a size change (dock side, sidebar), so re-report on layout changes too.
-  const { browserDock, browserFraction, workspaceTab, sidebarCollapsed } = useUi()
+  const { browserDock, browserFraction, workspaceTab, sidebarCollapsed, browserDetached, toggleBrowserDetached } = useUi()
 
   useEffect(() => {
+    // While detached, the page lives in its own window; don't claim a rectangle in this one.
+    if (browserDetached) return
     const el = ref.current
     if (!el) return
     let raf = 0
@@ -34,7 +36,7 @@ export function PageArea({ hidden }: { hidden: boolean }) {
       window.removeEventListener('resize', report)
       cancelAnimationFrame(raf)
     }
-  }, [browserDock, browserFraction, workspaceTab, sidebarCollapsed, hidden])
+  }, [browserDock, browserFraction, workspaceTab, sidebarCollapsed, hidden, browserDetached])
 
   useEffect(() => {
     window.tracebit.layout.setPageVisible(overlays === 0 && !hidden)
@@ -43,7 +45,14 @@ export function PageArea({ hidden }: { hidden: boolean }) {
   const blank = !tab || tab.url === 'about:blank'
   return (
     <div className="page-area" ref={ref}>
-      {blank && <StartScreen />}
+      {browserDetached ? (
+        <div className="page-detached">
+          <div>The browser is in a separate window.</div>
+          <button className="btn sm" onClick={toggleBrowserDetached}>Re-dock browser</button>
+        </div>
+      ) : (
+        blank && <StartScreen />
+      )}
     </div>
   )
 }

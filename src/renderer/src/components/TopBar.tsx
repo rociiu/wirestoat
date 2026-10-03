@@ -112,7 +112,7 @@ function InterceptToggle() {
 
 /** Persistent testing state and layout. Capture is state, not a destination. */
 export function TopBar() {
-  const { workspaceTab, browserShown, browserDock, toggleBrowser, setLayout, showWorkspace, setPaletteOpen } = useUi()
+  const { workspaceTab, browserShown, browserDock, toggleBrowser, setLayout, showWorkspace, setPaletteOpen, browserDetached, toggleBrowserDetached } = useUi()
   const total = useTraffic((s) => s.version && s.map.size)
   const visible = useAllRequests().length
   const browserOnly = workspaceTab === 'browser'
@@ -134,7 +134,7 @@ export function TopBar() {
         <Icon name="search" size={12} />
         Search <span className="kbd">⌘K</span>
       </button>
-      {!browserOnly && (
+      {!browserOnly && !browserDetached && (
         <div className="seg no-drag" role="group" aria-label="Browser position">
           {DOCKS.map((d) => (
             <button
@@ -149,6 +149,14 @@ export function TopBar() {
           ))}
         </div>
       )}
+      <button
+        className={`icon-btn sm no-drag${browserDetached ? ' on' : ''}`}
+        title={browserDetached ? 'Re-dock the browser into this window' : 'Pop the browser out into its own window'}
+        aria-label={browserDetached ? 'Re-dock browser' : 'Detach browser'}
+        onClick={toggleBrowserDetached}
+      >
+        <Icon name={browserDetached ? 'restore' : 'maximize'} size={13} />
+      </button>
       <button className={`tb-toggle no-drag${browserOn ? ' on' : ''}`} onClick={toggleBrowser} title="Show / hide the browser (⌘B). Hiding keeps every tab and its state.">
         <Icon name="browser" size={13} />
         Browser

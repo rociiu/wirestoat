@@ -787,6 +787,7 @@ export class Controller {
         this.replayAs(str(id, 'id'), request, Array.isArray(targets) ? targets.map((t) => (typeof t === 'string' ? t : null)) : []),
       'identity.preview': (url) => this.identityPreview(str(url, 'url')),
 
+      'browser.setDetached': (on) => this.tabs.setDetached(!!on),
       'intruder.start': (id, config) => this.startIntruder(str(id, 'id'), config as IntruderConfig),
       'intruder.stop': (runId) => this.stopIntruder(str(runId, 'runId')),
       'intruder.runs': () => this.db.listIntruderRuns(this.workspace.project.id),

@@ -44,8 +44,9 @@ export function App() {
     void api.app.snapshot().then(applyAppSnapshot)
     void api.intercept.state().then((s) => useIntercept.getState()._apply(s))
     const offs = [
-      api.on.tabs(({ tabs, activeTabId }) => {
+      api.on.tabs(({ tabs, activeTabId, detached }) => {
         setTabs(tabs, activeTabId)
+        useUi.getState().setBrowserDetached(detached)
         // A session created elsewhere (or restored) may not be known yet.
         const known = useUi.getState().sessions
         if (tabs.some((t) => !known.some((s) => s.id === t.sessionId))) void api.app.snapshot().then((s) => useUi.getState().setSessions(s.sessions))
