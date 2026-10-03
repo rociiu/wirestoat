@@ -32,7 +32,7 @@ This plan is based on what already exists (see IMPLEMENTED.md and ARCHITECTURE.m
    - `RequestFields` is the single request editor (Params / Headers / Cookies / Body / Auth / Raw), used by both Repeater and the Intercept queue.
    - Not done yet: a Render tab for HTML responses, which needs a CSP-safe sandboxed preview.
 5. **Intruder**: a full page with Request / Positions / Payloads (numbers generator) / Options / Results, multiple positions, outlier signals (status, length, hash, timing), persisted runs (new `intruder_runs` table, additive).
-6. **Investigation**: a `sites` table (additive) for known/ignored sites and discovery prompts ("Add / Add + In scope / Ignore"). Sitemap tree is Site → path → endpoint. Findings link to site, endpoint and session. Notes become their own linked objects.
+6. **Investigation (Sitemap done).** Sitemap is now its own workspace: Site → collapsing path tree → endpoint leaves (`shared/sitemap.ts`), with scope state per site and the shared endpoint detail + request actions (Send to Repeater / Intruder, Replay As, Add to Finding). The flat Endpoints list stays under Traffic. Findings already link requests, attempts, endpoints, WS messages and screenshots as evidence. Still future: a `sites` table for known/ignored sites and discovery prompts, explicit Finding↔session links, and a standalone Notes object distinct from Findings.
 7. **Utilities**: contextual decode popover on selected text; ⌘K project-wide search across endpoints, requests, findings and notes.
 8. **Advanced**: rules engine, Automate, import/export.
 

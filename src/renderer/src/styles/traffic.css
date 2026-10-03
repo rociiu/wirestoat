@@ -336,3 +336,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- sitemap tree ------------------------------------------------------ */
+.mlist.sitemap .sm-branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding-right: 10px;
+  cursor: default;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.mlist.sitemap .sm-branch:hover {
+  background: var(--bg-hover);
+}
+.mlist.sitemap .chev-spacer {
+  width: 11px;
+  flex: none;
+}
+.mlist.sitemap .sm-leaf {
+  padding-right: 10px;
+}

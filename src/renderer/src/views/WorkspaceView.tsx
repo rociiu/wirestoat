@@ -4,6 +4,7 @@ import { NetworkView } from './network/NetworkView'
 import { ReplayView } from './replay/ReplayView'
 import { CompareView } from './compare/CompareView'
 import { IntruderView } from './replay/IntruderView'
+import { SitemapView } from './traffic/SitemapView'
 import { DecoderView } from './DecoderView'
 import { StorageView } from './StorageView'
 import { NotebookView } from './notebook/NotebookView'
@@ -93,6 +94,8 @@ export function WorkspaceView() {
       )
     case 'replay':
       return replayMode === 'compare' ? <CompareView lead={<ReplayModes />} /> : <ReplayView lead={<ReplayModes />} />
+    case 'sitemap':
+      return <SitemapView />
     case 'intruder':
       return <IntruderView />
     case 'page':

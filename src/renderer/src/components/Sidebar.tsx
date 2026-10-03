@@ -125,7 +125,7 @@ export function Sidebar() {
       items: [
         { label: 'Browser', icon: 'browser', to: { tab: 'browser' }, hint: 'Browser only (⌘\\)' },
         { label: 'Traffic', icon: 'list', to: { tab: 'traffic', sub: 'requests' }, count: requests },
-        { label: 'Sitemap', icon: 'tree', to: { tab: 'traffic', sub: 'endpoints' }, hint: 'Sites → endpoints inferred from traffic' },
+        { label: 'Sitemap', icon: 'tree', to: { tab: 'sitemap' }, hint: 'Site → path → endpoint, inferred from traffic' },
         { label: 'Findings', icon: 'flag', to: { tab: 'notebook' }, count: findings },
         { label: 'Page', icon: 'page', to: { tab: 'page' }, hint: 'Overview, observations and storage of the current page' }
       ]

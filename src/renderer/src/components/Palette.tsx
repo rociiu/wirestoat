@@ -32,7 +32,8 @@ function commands(): Command[] {
   const out: Command[] = [
     { group: 'Go to', label: 'Requests', detail: 'Traffic', run: () => ui.showWorkspace('traffic', 'requests') },
     { group: 'Go to', label: 'Actions', detail: 'Traffic grouped by what you did', run: () => ui.showWorkspace('traffic', 'actions') },
-    { group: 'Go to', label: 'Endpoints', detail: 'API map', run: () => ui.showWorkspace('traffic', 'endpoints') },
+    { group: 'Go to', label: 'Sitemap', detail: 'Site → path → endpoint', run: () => ui.showWorkspace('sitemap') },
+    { group: 'Go to', label: 'Endpoints', detail: 'API map (flat)', run: () => ui.showWorkspace('traffic', 'endpoints') },
     { group: 'Go to', label: 'WebSockets', detail: 'Connections and messages', run: () => ui.showWorkspace('traffic', 'websockets') },
     { group: 'Go to', label: 'Repeater', detail: 'Edit and resend requests', run: () => ui.showWorkspace('replay', 'requests') },
     { group: 'Go to', label: 'Compare', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
