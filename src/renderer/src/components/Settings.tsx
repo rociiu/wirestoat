@@ -1,3 +1,5 @@
+import { useEnv } from '@/envStore'
+import { VAR_NAME_RE, type EnvVar } from '@shared/env'
 import { useEffect, useState } from 'react'
 import { useUi, type SettingsSection } from '@/store'
 import { isInScope } from '@shared/scope'
@@ -8,6 +10,7 @@ import { Icon } from './Icon'
 const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
   { id: 'scope', label: 'Scope', hint: 'Hosts you are authorized to test' },
   { id: 'identities', label: 'Identities', hint: 'Isolated browser profiles' },
+  { id: 'environment', label: 'Environment', hint: '{{variables}} for requests' },
   { id: 'project', label: 'Project', hint: 'Name and local data' }
 ]
 
@@ -152,6 +155,45 @@ function ProjectSettings() {
   )
 }
 
+function EnvironmentSettings() {
+  const { vars, save } = useEnv()
+  const [rows, setRows] = useState(vars)
+  useEffect(() => setRows(vars), [vars])
+  const bad = rows.filter((r) => r.name && !VAR_NAME_RE.test(r.name.trim()))
+  const dirty = JSON.stringify(rows) !== JSON.stringify(vars)
+  const set = (i: number, patch: Partial<EnvVar>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  return (
+    <>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Use <code>{'{{name}}'}</code> anywhere in a Repeater or Intruder request (URL, headers, body). Values are substituted when the request is sent; the
+        sent request is what History records. A request using an undefined variable is not sent.
+      </p>
+      <div className="env-rows">
+        {rows.map((r, i) => (
+          <div className="env-row" key={i}>
+            <input type="checkbox" checked={r.enabled} onChange={(e) => set(i, { enabled: e.target.checked })} aria-label="Enabled" />
+            <input className={`input mono${bad.includes(r) ? ' invalid' : ''}`} value={r.name} placeholder="base_url" spellCheck={false} onChange={(e) => set(i, { name: e.target.value })} />
+            <input className="input mono" value={r.value} placeholder="https://api.example.com" spellCheck={false} onChange={(e) => set(i, { value: e.target.value })} />
+            <button className="icon-btn sm" aria-label="Remove variable" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+              <Icon name="close" size={11} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="env-actions">
+        <button className="btn sm ghost" onClick={() => setRows([...rows, { name: '', value: '', enabled: true }])}>
+          <Icon name="plus" size={11} /> Add variable
+        </button>
+        <span className="grow" />
+        {bad.length > 0 && <span className="small" style={{ color: 'var(--warn)' }}>Names: letters, digits, _ . - only</span>}
+        <button className="btn sm primary" disabled={!dirty || bad.length > 0} onClick={() => void save(rows.filter((r) => r.name.trim()))}>
+          Save
+        </button>
+      </div>
+    </>
+  )
+}
+
 /** One sheet for everything that is configured rarely, so it never needs a toolbar. */
 export function Settings({ section }: { section: SettingsSection }) {
   const openDialog = useUi((s) => s.openDialog)
@@ -184,6 +226,7 @@ export function Settings({ section }: { section: SettingsSection }) {
           </div>
           {section === 'scope' && <ScopeSettings />}
           {section === 'identities' && <IdentitySettings />}
+          {section === 'environment' && <EnvironmentSettings />}
           {section === 'project' && <ProjectSettings />}
         </section>
       </div>

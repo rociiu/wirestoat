@@ -1,3 +1,5 @@
+import { useEnv } from '@/envStore'
+import { substitute } from '@shared/env'
 import { useMemo, useRef, useState } from 'react'
 import type { IntruderResult } from '@shared/types'
 import { formatRawRequest } from '@shared/http'
@@ -66,14 +68,17 @@ export function IntruderDialog({ replayId }: { replayId: string }) {
   const summary = useMemo(() => summarizeResults(results), [results])
   const selected = results.find((r) => r.id === selectedId)
 
+  // `{{vars}}` are resolved in the main process; resolve here too, only for the host / scope check.
+  const env = useEnv((s) => s.vars)
+  const checkUrl = useMemo(() => substitute(baseUrl, new Map(env.filter((v) => v.enabled).map((v) => [v.name, v.value])), new Set()), [baseUrl, env])
   const host = useMemo(() => {
     try {
-      return new URL(baseUrl).host
+      return new URL(checkUrl).host
     } catch {
       return null
     }
-  }, [baseUrl])
-  const blocked = !host ? 'url' : !hasScope(scope) ? 'noscope' : !isInScope(scope, baseUrl) ? 'outscope' : null
+  }, [checkUrl])
+  const blocked = !host ? 'url' : !hasScope(scope) ? 'noscope' : !isInScope(scope, checkUrl) ? 'outscope' : null
 
   const mark = () => {
     const [a, b] = sel

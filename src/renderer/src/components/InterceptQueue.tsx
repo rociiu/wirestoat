@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { formatRawRequest, parseRawRequest } from '@shared/http'
+import type { ReplayRequestSnapshot } from '@shared/types'
+import { RequestFields } from './request/RequestFields'
 import { hasScope } from '@shared/scope'
 import { siteOf } from '@shared/sites'
 import { useUi } from '@/store'
@@ -16,12 +17,12 @@ export function InterceptQueue() {
   const scoped = useUi((s) => hasScope(s.scope))
   const sessions = useUi((s) => s.sessions)
   const selected = queue.find((q) => q.id === selectedId) ?? null
-  const [text, setText] = useState('')
+  const [draft, setDraft] = useState<ReplayRequestSnapshot | null>(null)
   const [dirty, setDirty] = useState(false)
   useOverlay(open)
 
   useEffect(() => {
-    setText(selected ? formatRawRequest(selected.request) : '')
+    setDraft(selected ? selected.request : null)
     setDirty(false)
   }, [selected?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -35,7 +36,7 @@ export function InterceptQueue() {
   if (!open) return null
   const forward = () => {
     if (!selected) return
-    void interceptActions.forward(selected.id, dirty ? parseRawRequest(text, selected.request.url) : undefined)
+    void interceptActions.forward(selected.id, dirty && draft ? draft : undefined)
   }
 
   return (
@@ -88,17 +89,20 @@ export function InterceptQueue() {
                 </li>
               ))}
             </ul>
-            {selected && (
-              <div className="ic-editor">
-                <textarea
-                  className="textarea mono"
-                  value={text}
-                  spellCheck={false}
-                  onChange={(e) => (setText(e.target.value), setDirty(true))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (e.preventDefault(), forward())
-                  }}
-                />
+            {selected && draft && (
+              <div
+                className="ic-editor"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (e.preventDefault(), forward())
+                }}
+              >
+                <div className="rp-line">
+                  <input className="select mono method" value={draft.method} spellCheck={false} aria-label="HTTP method" onChange={(e) => (setDraft({ ...draft, method: e.target.value.toUpperCase() }), setDirty(true))} />
+                  <input className="input mono grow" value={draft.url} spellCheck={false} aria-label="URL" onChange={(e) => (setDraft({ ...draft, url: e.target.value }), setDirty(true))} />
+                </div>
+                <div className="ic-fields">
+                  <RequestFields value={draft} onChange={(r) => (setDraft(r), setDirty(true))} resetKey={selected.id} initialTab="raw" />
+                </div>
                 <div className="ic-actions">
                   {dirty && <span className="badge mod">Modified</span>}
                   <span className="grow" />

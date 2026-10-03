@@ -1,5 +1,6 @@
 import type { Observation } from './observations'
 import type { InterceptState } from './intercept'
+import type { EnvVar } from './env'
 import type {
   AppSnapshot,
   BodyMatch,
@@ -90,6 +91,10 @@ export interface TracebitApi {
     start(replayId: string, config: IntruderConfig): Promise<string>
     stop(runId: string): Promise<void>
   }
+  env: {
+    get(): Promise<EnvVar[]>
+    set(vars: EnvVar[]): Promise<EnvVar[]>
+  }
   intercept: {
     state(): Promise<InterceptState>
     set(patch: { enabled?: boolean; onlyInScope?: boolean }): Promise<InterceptState>
@@ -165,6 +170,7 @@ export const INVOKE_METHODS = [
   'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.searchBodies',
   'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts', 'replay.sendAs',
   'intruder.start', 'intruder.stop',
+  'env.get', 'env.set',
   'intercept.state', 'intercept.set', 'intercept.forward', 'intercept.drop', 'intercept.forwardAll',
   'identity.preview',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',

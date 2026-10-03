@@ -24,6 +24,7 @@ import { observe, type Observation } from '@shared/observations'
 import { replayFromCaptured, replayName } from '@shared/replay'
 import { parseRawRequest } from '@shared/http'
 import { continueOverrides, headersFromCdp, shouldPause, type InterceptedRequest, type InterceptState } from '@shared/intercept'
+import { resolveRequest, substitute, type EnvVar } from '@shared/env'
 import { applyPayload, countPositions, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
@@ -137,6 +138,12 @@ export class Controller {
     let changed = false
     for (const [id, p] of this.paused) if (p.item.tabId === tab.id) changed = this.paused.delete(id) || changed
     if (changed) this.broadcastIntercept()
+  }
+
+  // ---- environment -------------------------------------------------------------
+
+  env(): EnvVar[] {
+    return this.db.getEnv(this.workspace.project.id)
   }
 
   // ---- intercept -------------------------------------------------------------
@@ -402,9 +409,11 @@ export class Controller {
 
   async sendReplay(id: string, request: ReplayRequestSnapshot): Promise<ReplayAttempt> {
     this.db.updateReplay(id, { request })
+    // The tab keeps `{{vars}}`; the attempt records what actually went out.
+    const resolved = resolveRequest(request, this.env())
     const sentAt = Date.now()
-    const result = await this.engine.send(request)
-    return this.db.addAttempt(id, { request, response: result.response, error: result.error, sentAt, durationMs: result.durationMs })
+    const result = await this.engine.send(resolved)
+    return this.db.addAttempt(id, { request: resolved, response: result.response, error: result.error, sentAt, durationMs: result.durationMs })
   }
 
   // ---- replay as ---------------------------------------------------------------
@@ -437,7 +446,8 @@ export class Controller {
    * replacing its cookies and auth headers. Only in-scope hosts: this spreads
    * several identities' credentials, so it is an active tool.
    */
-  async replayAs(id: string, request: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]> {
+  async replayAs(id: string, template: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]> {
+    const request = resolveRequest(template, this.env())
     let url: URL
     try {
       url = new URL(request.url)
@@ -451,7 +461,7 @@ export class Controller {
     const plan = targets.filter((t) => !seen.has(t) && (seen.add(t), t === null || !!this.workspace.session(t)))
     if (!plan.length) throw new Error('Choose at least one identity.')
 
-    this.db.updateReplay(id, { request })
+    this.db.updateReplay(id, { request: template })
     const runId = randomUUID()
     const attempts: ReplayAttempt[] = []
     // Sequential on purpose: predictable order and no burst against the target.
@@ -496,6 +506,10 @@ export class Controller {
     if (typeof config.rawTemplate !== 'string' || countPositions(config.rawTemplate) !== 1) {
       throw new Error(`Mark exactly one insertion point (${MARKER}…${MARKER}) in the request.`)
     }
+    const env = this.env()
+    const missing = new Set<string>()
+    config = { ...config, baseUrl: substitute(String(config.baseUrl), new Map(env.filter((v) => v.enabled).map((v) => [v.name, v.value])), missing) }
+    if (missing.size) throw new Error(`Undefined variable: ${[...missing].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
     let url: URL
     try {
       url = new URL(config.baseUrl)
@@ -532,7 +546,7 @@ export class Controller {
         const sentAt = Date.now()
         let result: IntruderResult
         try {
-          const request = parseRawRequest(applyPayload(config.rawTemplate, payload, config.encode), config.baseUrl)
+          const request = resolveRequest(parseRawRequest(applyPayload(config.rawTemplate, payload, config.encode), config.baseUrl), this.env())
           if (!isInScope(scope, request.url)) {
             result = { id: randomUUID(), index: i, payload, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
           } else {
@@ -644,6 +658,8 @@ export class Controller {
       'replay.create': (opts) => this.createReplay(opts ?? {}),
       'replay.update': (id, patch) => this.db.updateReplay(str(id, 'id'), patch ?? {}),
       'replay.remove': (id) => this.db.removeReplay(str(id, 'id')),
+      'env.get': () => this.env(),
+      'env.set': (vars) => this.db.setEnv(this.workspace.project.id, vars as EnvVar[]),
       'intercept.state': () => this.interceptState(),
       'intercept.set': (patch) => this.setIntercept(patch ?? {}),
       'intercept.forward': (id, edited) => this.forwardIntercepted(str(id, 'id'), edited ?? undefined),

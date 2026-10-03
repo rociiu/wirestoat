@@ -3,7 +3,9 @@ import type { Header, ReplayAttempt, ReplayRequestSnapshot } from '@shared/types
 import { attemptSummary } from '@shared/replay'
 import { describeAuth, identityMatrix, type Verdict } from '@shared/identity'
 import { saveAttempt, saveIdentityRun } from '@/lib/evidence'
-import { buildCookieHeader, formatRawRequest, getHeader, getHeaders, paramsOf, parseCookieHeader, parseRawRequest, setHeader, withParams } from '@shared/http'
+import { formatRawRequest } from '@shared/http'
+import { RequestFields } from '@/components/request/RequestFields'
+import { useEnv } from '@/envStore'
 import { formatBytes, formatDuration } from '@shared/format'
 import { newBlankReplay, openReplayAs, useReplay, type ReplayItem } from '@/replayStore'
 import { openIntruder } from '@/intruderStore'
@@ -12,40 +14,18 @@ import { hasScope, isInScope } from '@shared/scope'
 import { Icon } from '@/components/Icon'
 import { copyText } from '@/lib/clipboard'
 import { BodyView, HeadBlock, KeyValueTable } from '../network/parts'
-import { PairTable } from './PairTable'
 import { usePicker } from '../compare/pickerStore'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
-type ReqTab = 'params' | 'headers' | 'cookies' | 'body' | 'raw'
 type RespTab = 'body' | 'headers' | 'raw' | 'sent'
 
 function RequestEditor({ item }: { item: ReplayItem }) {
   const { setDraft, send } = useReplay()
   const d = item.draft
   const id = item.replay.id
-  const [tab, setTab] = useState<ReqTab>('headers')
-  const [raw, setRaw] = useState('')
-  const update = (patch: Partial<ReplayRequestSnapshot>) => setDraft(id, { ...d, ...patch })
-
-  // Refresh the raw view whenever it is (re)opened or the attempt/replay changes.
-  useEffect(() => {
-    if (tab === 'raw') setRaw(formatRawRequest(d))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, item.selectedAttemptId, id])
-
-  const params = useMemo(() => paramsOf(d.url), [d.url])
-  const cookies = useMemo(() => getHeaders(d.headers, 'cookie').flatMap(parseCookieHeader), [d.headers])
-  const contentType = getHeader(d.headers, 'content-type')
   const scope = useUi((s) => s.scope)
-  const outOfScope = hasScope(scope) && !isInScope(scope, d.url)
-
-  const TABS: Array<[ReqTab, string, number | undefined]> = [
-    ['params', 'Params', params.length || undefined],
-    ['headers', 'Headers', d.headers.length || undefined],
-    ['cookies', 'Cookies', cookies.length || undefined],
-    ['body', 'Body', d.body ? 1 : undefined],
-    ['raw', 'Raw', undefined]
-  ]
+  const outOfScope = hasScope(scope) && !d.url.includes('{{') && !isInScope(scope, d.url)
+  const update = (patch: Partial<ReplayRequestSnapshot>) => setDraft(id, { ...d, ...patch })
 
   return (
     <div className="rp-pane">
@@ -76,42 +56,7 @@ function RequestEditor({ item }: { item: ReplayItem }) {
           <span className="badge out">OUT OF SCOPE</span> This host is not in the project's scope. Only send requests to systems you are authorized to test.
         </div>
       )}
-      <div className="insp-tabs">
-        {TABS.map(([t, label, n]) => (
-          <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-            {label}
-            {n !== undefined && <span className="tab-n">{n}</span>}
-          </button>
-        ))}
-      </div>
-      <div className="rp-editor">
-        {tab === 'params' && <PairTable rows={params} onChange={(rows) => update({ url: withParams(d.url, rows) })} namePlaceholder="Parameter" />}
-        {tab === 'headers' && <PairTable rows={d.headers} onChange={(rows) => update({ headers: rows as Header[] })} namePlaceholder="Header" />}
-        {tab === 'cookies' && (
-          <PairTable
-            rows={cookies}
-            namePlaceholder="Cookie"
-            onChange={(rows) => update({ headers: setHeader(d.headers, 'Cookie', rows.filter(([k]) => k).length ? buildCookieHeader(rows.filter(([k]) => k)) : null) })}
-          />
-        )}
-        {tab === 'body' && (
-          <>
-            <textarea className="textarea full-area" value={d.body} spellCheck={false} onChange={(e) => update({ body: e.target.value })} placeholder="Request body" />
-            <div className="muted small pad-x">{contentType ?? 'No Content-Type header'} · {d.body.length} chars · Content-Length is recalculated on send</div>
-          </>
-        )}
-        {tab === 'raw' && (
-          <textarea
-            className="textarea full-area"
-            value={raw}
-            spellCheck={false}
-            onChange={(e) => {
-              setRaw(e.target.value)
-              setDraft(id, parseRawRequest(e.target.value, d.url))
-            }}
-          />
-        )}
-      </div>
+      <RequestFields value={d} onChange={(r) => setDraft(id, r)} resetKey={`${id}:${item.selectedAttemptId}`} />
     </div>
   )
 }
@@ -299,6 +244,18 @@ function Attempts({ item }: { item: ReplayItem }) {
   )
 }
 
+/** Repeater's environment: the project's `{{variables}}`. */
+function EnvChip() {
+  const vars = useEnv((s) => s.vars)
+  const openSettings = useUi((s) => s.openSettings)
+  const n = vars.filter((v) => v.enabled && v.name).length
+  return (
+    <button className="btn sm ghost" onClick={() => openSettings('environment')} title="Variables you can use as {{name}} in requests">
+      Environment: {n ? `${n} variable${n === 1 ? '' : 's'}` : 'none'}
+    </button>
+  )
+}
+
 export function ReplayView({ lead }: { lead?: ReactNode }) {
   const { items, activeId, setActive, remove, rename, send } = useReplay()
   const workspaceTab = useUi((s) => s.workspaceTab)
@@ -353,6 +310,7 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
         ))}
         <button className="icon-btn sm" onClick={() => void newBlankReplay()} aria-label="New replay tab"><Icon name="plus" size={12} /></button>
         <span className="grow" />
+        <EnvChip />
         {item && (
           <button className="btn sm ghost" onClick={() => copyText(formatRawRequest(item.draft), 'Request copied')}>
             <Icon name="copy" size={11} /> Copy request

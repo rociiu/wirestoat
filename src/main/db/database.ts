@@ -18,6 +18,7 @@ import type {
   ReplayResponseSnapshot,
   ScopeRule
 } from '@shared/types'
+import { sanitizeEnv, type EnvVar } from '@shared/env'
 import { FINDING_STATUSES, MAX_STORED_BODY_BYTES } from '@shared/types'
 
 const SCHEMA = `
@@ -169,6 +170,23 @@ export class TracebitDb {
 
   removeProject(id: string): void {
     this.run('DELETE FROM projects WHERE id = ?', id)
+    this.run('DELETE FROM meta WHERE key = ?', `env:${id}`)
+  }
+
+  // ---- environment variables (stored in meta; no schema change) -------------
+
+  getEnv(projectId: string): EnvVar[] {
+    try {
+      return sanitizeEnv(JSON.parse(this.getMeta(`env:${projectId}`) ?? '[]'))
+    } catch {
+      return []
+    }
+  }
+
+  setEnv(projectId: string, vars: EnvVar[]): EnvVar[] {
+    const clean = sanitizeEnv(vars)
+    this.setMeta(`env:${projectId}`, JSON.stringify(clean))
+    return clean
   }
 
   // ---- sessions -----------------------------------------------------------

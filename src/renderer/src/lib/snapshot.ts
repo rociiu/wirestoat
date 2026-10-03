@@ -1,3 +1,4 @@
+import { useEnv } from '@/envStore'
 import type { AppSnapshot } from '@shared/types'
 import { useNet } from '@/netStore'
 import { useReplay } from '@/replayStore'
@@ -11,6 +12,7 @@ import { usePicker } from '@/views/compare/pickerStore'
 export function applyAppSnapshot(s: AppSnapshot): void {
   useUi.getState().applySnapshot(s)
   useUi.getState().refreshProjectStats()
+  void useEnv.getState().load()
   useTraffic.getState().reset(s.requests)
   useReplay.getState().init(s.replays)
   // Selections point at the previous project's records.
