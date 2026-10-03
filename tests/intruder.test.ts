@@ -1,20 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addMark,
   applyPayload,
+  applyPayloads,
   clearMarkers,
   countPositions,
+  jobCount,
+  jobLabel,
   markedSpan,
+  markedSpans,
   markSelection,
   parsePayloads,
+  planJobs,
   PAYLOAD_PRESETS,
   summarizeResults
 } from '../src/shared/intruder'
-import type { IntruderResult } from '../src/shared/types'
+import type { IntruderConfig, IntruderResult } from '../src/shared/types'
+import { TracebitDb } from '../src/main/db/database'
 
 const result = (over: Partial<IntruderResult>): IntruderResult => ({
   id: Math.random().toString(36),
   index: 0,
   payload: 'x',
+  payloads: ['x'],
   request: { method: 'GET', url: 'https://h/', headers: [], body: '' },
   sentAt: 0,
   durationMs: 1,
@@ -55,6 +63,59 @@ describe('applyPayload', () => {
 
   it('only the first position is substituted', () => {
     expect(applyPayload('§a§-§b§', 'X', false)).toBe('X-§b§')
+  })
+})
+
+describe('multiple positions', () => {
+  it('addMark keeps existing positions and rejects crossing a marker', () => {
+    const one = 'a=§1§&b=2'
+    const two = addMark(one, one.indexOf('2'), one.indexOf('2') + 1)
+    expect(two).toBe('a=§1§&b=§2§')
+    expect(countPositions(two)).toBe(2)
+    expect(markedSpans(two)).toEqual(['1', '2'])
+    // A selection spanning an existing marker is refused.
+    expect(addMark(two, 0, two.length)).toBe(two)
+  })
+
+  it('applyPayloads fills each position in order', () => {
+    expect(applyPayloads('x=§a§&y=§b§', ['1', '2'], false)).toBe('x=1&y=2')
+    expect(applyPayloads('q=§a§', ['a b'], true)).toBe('q=a%20b')
+  })
+
+  it('sniper varies one position at a time, leaving others at their marked text', () => {
+    const jobs = planJobs('sniper', ['A', 'B'], [['1', '2']])
+    expect(jobs).toEqual([
+      { values: ['1', 'B'], position: 0 },
+      { values: ['2', 'B'], position: 0 },
+      { values: ['A', '1'], position: 1 },
+      { values: ['A', '2'], position: 1 }
+    ])
+    expect(jobCount('sniper', 2, [['1', '2']])).toBe(4)
+    expect(jobLabel(['1', 'B'], 0)).toBe('1')
+  })
+
+  it('pitchfork advances lists in lockstep, stopping at the shortest', () => {
+    expect(planJobs('pitchfork', ['A', 'B'], [['1', '2', '3'], ['x', 'y']]).map((j) => j.values)).toEqual([
+      ['1', 'x'],
+      ['2', 'y']
+    ])
+    expect(jobCount('pitchfork', 2, [['1', '2', '3'], ['x', 'y']])).toBe(2)
+  })
+
+  it('cluster bomb is the cartesian product, first position fastest', () => {
+    expect(planJobs('clusterbomb', ['A', 'B'], [['1', '2'], ['x', 'y']]).map((j) => j.values)).toEqual([
+      ['1', 'x'],
+      ['2', 'x'],
+      ['1', 'y'],
+      ['2', 'y']
+    ])
+    expect(jobCount('clusterbomb', 2, [['1', '2'], ['x', 'y']])).toBe(4)
+    expect(jobLabel(['1', 'x'])).toBe('1 / x')
+  })
+
+  it('a position with no payloads yields no jobs for pitchfork / cluster', () => {
+    expect(planJobs('clusterbomb', ['A', 'B'], [['1'], []])).toEqual([])
+    expect(jobCount('pitchfork', 2, [['1'], []])).toBe(0)
   })
 })
 
@@ -107,5 +168,36 @@ describe('summarizeResults', () => {
   it('names the reason for a status outlier', () => {
     const results = [ok(200, 100), ok(200, 100), ok(200, 100), ok(500, 100)]
     expect(summarizeResults(results).reasons.get(results[3].id)).toEqual(['status 500'])
+  })
+})
+
+describe('intruder run persistence', () => {
+  const config: IntruderConfig = { rawTemplate: 'GET /?id=§1§ HTTP/1.1', baseUrl: 'https://h/', mode: 'sniper', lists: [['1', '2']], encode: true, delayMs: 0 }
+
+  it('saves, lists, reloads and prunes runs per project', () => {
+    const db = new TracebitDb(':memory:')
+    const p = db.createProject('x')
+    const run = db.saveIntruderRun({
+      id: 'run1', projectId: p.id, replayId: null, name: 'orders', status: 'complete', config,
+      results: [result({ id: 'a', index: 0 }), result({ id: 'b', index: 1 })]
+    })
+    expect(run.createdAt).toBeGreaterThan(0)
+    const list = db.listIntruderRuns(p.id)
+    expect(list).toHaveLength(1)
+    expect(list[0]).toMatchObject({ id: 'run1', name: 'orders', mode: 'sniper', count: 2, status: 'complete' })
+    const full = db.getIntruderRun('run1')!
+    expect(full.results.map((r) => r.id)).toEqual(['a', 'b'])
+    expect(full.config.mode).toBe('sniper')
+    db.removeIntruderRun('run1')
+    expect(db.listIntruderRuns(p.id)).toHaveLength(0)
+    db.removeProject(p.id)
+  })
+
+  it('cascades runs when the project is deleted', () => {
+    const db = new TracebitDb(':memory:')
+    const p = db.createProject('y')
+    db.saveIntruderRun({ id: 'r', projectId: p.id, replayId: null, name: 'n', status: 'stopped', config, results: [result({ id: 'z' })] })
+    db.removeProject(p.id)
+    expect(db.getIntruderRun('r')).toBeUndefined()
   })
 })

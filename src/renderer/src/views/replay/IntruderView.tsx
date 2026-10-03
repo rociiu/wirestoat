@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { IntruderResult } from '@shared/types'
 import { formatRawRequest } from '@shared/http'
-import { formatBytes, formatDuration } from '@shared/format'
+import { formatBytes, formatDuration, formatAge } from '@shared/format'
 import { hasScope, isInScope } from '@shared/scope'
 import { substitute } from '@shared/env'
-import { clearMarkers, countPositions, markedSpan, markSelection, MAX_PAYLOADS, parsePayloads, PAYLOAD_PRESETS, summarizeResults } from '@shared/intruder'
+import {
+  addMark,
+  ATTACK_MODES,
+  clearMarkers,
+  countPositions,
+  jobCount,
+  MAX_PAYLOADS,
+  parsePayloads,
+  PAYLOAD_PRESETS,
+  summarizeResults,
+  type AttackMode
+} from '@shared/intruder'
 import { useUi } from '@/store'
 import { useReplay } from '@/replayStore'
 import { useIntruder } from '@/intruderStore'
@@ -35,31 +46,64 @@ function statusClass(r: IntruderResult): string {
   return s >= 500 ? 's-5xx' : s >= 400 ? 's-4xx' : s >= 300 ? 's-3xx' : 's-2xx'
 }
 
-/** Full-page Intruder: Request + Positions, Payloads, Options, then streamed Results. */
+/** Full-page Intruder: Request + Positions, mode, per-position Payloads, Options, then streamed Results. */
 export function IntruderView() {
   const scope = useUi((s) => s.scope)
   const showWorkspace = useUi((s) => s.showWorkspace)
   const env = useEnv((s) => s.vars)
-  const { replayId, running, results, total, selectedId, error, start, stop, select } = useIntruder()
+  const { replayId, running, results, total, selectedId, error, start, stop, select, loadedRunId, seed, clearSeed, runs, openRun, deleteRun } =
+    useIntruder()
   const item = useReplay((s) => s.items.find((i) => i.replay.id === replayId))
 
   const [template, setTemplate] = useState('')
-  const [payloadText, setPayloadText] = useState('')
+  const [mode, setMode] = useState<AttackMode>('sniper')
+  /** One payload block per position; sniper uses only block 0. */
+  const [payloadTexts, setPayloadTexts] = useState<string[]>([''])
   const [encode, setEncode] = useState(true)
   const [delayMs, setDelayMs] = useState(0)
   const [pretty, setPretty] = useState(true)
+  const [showHistory, setShowHistory] = useState(false)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const [sel, setSel] = useState<[number, number]>([0, 0])
 
+  // Keep the run history current whenever the Intruder view is shown.
+  useEffect(() => {
+    void useIntruder.getState().loadRuns()
+  }, [])
+
   // Load the request's raw text (with a suggested position) whenever the target changes.
   useEffect(() => {
-    if (item) setTemplate(suggestMarker(formatRawRequest(item.draft)))
+    if (item && !useIntruder.getState().seed) setTemplate(suggestMarker(formatRawRequest(item.draft)))
   }, [replayId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reloading a saved run seeds the whole editor from its stored config.
+  useEffect(() => {
+    if (!seed) return
+    setTemplate(seed.rawTemplate)
+    setMode(seed.mode)
+    setPayloadTexts(seed.lists.length ? seed.lists.map((l) => l.join('\n')) : [''])
+    setEncode(seed.encode)
+    setDelayMs(seed.delayMs)
+    clearSeed()
+  }, [seed, clearSeed])
 
   const baseUrl = item?.draft.url ?? ''
   const positions = countPositions(template)
-  const span = markedSpan(template)
-  const payloads = useMemo(() => parsePayloads(payloadText), [payloadText])
+
+  // Keep one payload block per position for pitchfork / cluster bomb.
+  useEffect(() => {
+    if (mode === 'sniper') return
+    setPayloadTexts((prev) => {
+      if (prev.length === positions) return prev
+      const next = prev.slice(0, Math.max(1, positions))
+      while (next.length < positions) next.push('')
+      return next
+    })
+  }, [positions, mode])
+
+  const perPosition = mode !== 'sniper' && positions > 1
+  const lists = useMemo(() => payloadTexts.map((t) => parsePayloads(t)), [payloadTexts])
+  const planned = jobCount(mode, positions, lists)
   const summary = useMemo(() => summarizeResults(results), [results])
   const selected = results.find((r) => r.id === selectedId)
 
@@ -75,15 +119,21 @@ export function IntruderView() {
 
   const mark = () => {
     const [a, b] = sel
-    if (a !== b) setTemplate(markSelection(template, a, b))
+    if (a !== b) setTemplate(addMark(template, a, b))
   }
-  const applyPreset = (id: string) => {
+  const setPayloadText = (i: number, text: string) => setPayloadTexts((prev) => prev.map((t, j) => (j === i ? text : t)))
+  const applyPreset = (i: number, id: string) => {
     const preset = PAYLOAD_PRESETS.find((p) => p.id === id)
     if (!preset) return
-    setPayloadText((prev) => (prev.trim() ? `${prev.replace(/\n*$/, '')}\n${preset.payloads.join('\n')}` : preset.payloads.join('\n')))
+    setPayloadText(i, (payloadTexts[i]?.trim() ? `${payloadTexts[i].replace(/\n*$/, '')}\n` : '') + preset.payloads.join('\n'))
   }
-  const canStart = !blocked && positions === 1 && payloads.length > 0 && !running
-  const run = () => replayId && void start(replayId, { rawTemplate: template, baseUrl, payloads, encode, delayMs })
+  const canStart = !blocked && positions >= 1 && planned > 0 && !running
+  const run = () => replayId && void start(replayId, { rawTemplate: template, baseUrl, mode, lists, encode, delayMs })
+  const newAttack = () => {
+    useIntruder.getState().reset()
+    if (item) setTemplate(suggestMarker(formatRawRequest(item.draft)))
+    setPayloadTexts([''])
+  }
   const done = results.length
   const pct = total ? Math.round((done / total) * 100) : 0
 
@@ -103,18 +153,29 @@ export function IntruderView() {
     )
   }
 
+  const whyDisabled = blocked
+    ? 'Fix scope / URL and mark a position'
+    : positions < 1
+      ? 'Mark at least one position'
+      : planned < 1
+        ? 'Add payloads'
+        : 'Start attack'
+
   return (
     <div className="intruder-view">
       <div className="view-head">
         <h2>Intruder</h2>
         <span className="muted">{item.replay.name}</span>
         <span className="grow" />
+        <button className={`btn sm ghost${showHistory ? ' active' : ''}`} onClick={() => setShowHistory((v) => !v)} title="Past runs">
+          <Icon name="list" size={12} /> History{runs.length ? ` (${runs.length})` : ''}
+        </button>
         {running ? (
           <button className="btn danger sm" onClick={stop}>
             <Icon name="stop" size={12} /> Stop
           </button>
         ) : (
-          <button className="btn primary sm" disabled={!canStart} onClick={run} title={blocked ? 'Fix scope / URL and mark one position' : positions !== 1 ? 'Mark exactly one position' : !payloads.length ? 'Add payloads' : 'Start attack'}>
+          <button className="btn primary sm" disabled={!canStart} onClick={run} title={whyDisabled}>
             <Icon name="send" size={12} /> Start attack
           </button>
         )}
@@ -126,13 +187,42 @@ export function IntruderView() {
         )}
       </div>
 
+      {showHistory && (
+        <div className="in-history">
+          {runs.length === 0 ? (
+            <span className="muted small pad">No saved runs yet. Completed and stopped runs are kept here.</span>
+          ) : (
+            runs.map((r) => (
+              <div key={r.id} className={`in-history-row${r.id === loadedRunId ? ' selected' : ''}`}>
+                <button className="in-history-open" onClick={() => void openRun(r.id)} title="Open this run">
+                  <span className="mono grow">{r.name}</span>
+                  <span className="tag">{r.mode}</span>
+                  <span className="muted small">{r.count} req{r.status === 'stopped' ? ' · stopped' : ''}</span>
+                  <span className="muted small">{formatAge(r.createdAt)}</span>
+                </button>
+                <button className="icon-btn sm" title="Delete run" onClick={() => void deleteRun(r.id)}>
+                  <Icon name="trash" size={12} />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {loadedRunId && (
+        <div className="in-loaded">
+          <span className="grow">Viewing a saved run. Editing the request or payloads and starting will run a new attack.</span>
+          <button className="btn sm" onClick={newAttack}>New attack from this request</button>
+        </div>
+      )}
+
       <div className="in-page">
         <div className="in-config">
           <section className="in-step">
             <div className="in-label">
               <span>Request &amp; positions</span>
-              <span className={`in-pos ${positions === 1 ? 'ok' : 'warn'}`}>
-                {positions === 1 ? `payload → §${span}§` : positions === 0 ? 'select text, then Mark' : 'mark only one spot'}
+              <span className={`in-pos ${positions >= 1 ? 'ok' : 'warn'}`}>
+                {positions === 0 ? 'select text, then Mark' : `${positions} position${positions === 1 ? '' : 's'}`}
               </span>
             </div>
             <textarea
@@ -145,25 +235,55 @@ export function IntruderView() {
               aria-label="Request template"
             />
             <div className="in-tools">
-              <button className="btn sm" disabled={sel[0] === sel[1]} onClick={mark} title="Wrap the selected text as the insertion point">Mark selection §</button>
-              <button className="btn sm ghost" disabled={positions === 0} onClick={() => setTemplate(clearMarkers(template))}>Clear position</button>
+              <button className="btn sm" disabled={sel[0] === sel[1]} onClick={mark} title="Wrap the selected text as an insertion point">Mark selection §</button>
+              <button className="btn sm ghost" disabled={positions === 0} onClick={() => setTemplate(clearMarkers(template))}>Clear positions</button>
+              <span className="grow" />
+              <label className="check-sm" title="How payloads map onto the marked positions">
+                Attack
+                <select className="select sm" value={mode} onChange={(e) => setMode(e.target.value as AttackMode)} aria-label="Attack mode">
+                  {ATTACK_MODES.map((m) => <option key={m.id} value={m.id} title={m.hint}>{m.label}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="muted small in-mode-hint">
+              {ATTACK_MODES.find((m) => m.id === mode)?.hint}
+              {positions >= 1 && <> · {planned.toLocaleString()} request{planned === 1 ? '' : 's'}{planned > MAX_PAYLOADS ? ` (capped at ${MAX_PAYLOADS})` : ''}</>}
             </div>
           </section>
 
-          <section className="in-step">
-            <div className="in-label">
-              <span>Payloads</span>
-              <span className="muted">{payloads.length} payload{payloads.length === 1 ? '' : 's'}{payloads.length > MAX_PAYLOADS ? ` (first ${MAX_PAYLOADS} used)` : ''}</span>
-            </div>
-            <textarea className="textarea mono in-payloads" value={payloadText} spellCheck={false} onChange={(e) => setPayloadText(e.target.value)} placeholder="One payload per line" aria-label="Payloads" />
-            <div className="in-tools">
-              <select className="select sm" value="" onChange={(e) => (applyPreset(e.target.value), (e.target.value = ''))} aria-label="Add preset payloads">
-                <option value="">Add preset…</option>
-                {PAYLOAD_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-              </select>
-              <button className="btn sm ghost" disabled={!payloadText} onClick={() => setPayloadText('')}>Clear</button>
-            </div>
-          </section>
+          {perPosition ? (
+            Array.from({ length: positions }, (_, i) => (
+              <section className="in-step" key={i}>
+                <div className="in-label">
+                  <span>Payloads · position {i + 1}</span>
+                  <span className="muted">{lists[i]?.length ?? 0} payload{(lists[i]?.length ?? 0) === 1 ? '' : 's'}</span>
+                </div>
+                <textarea className="textarea mono in-payloads" value={payloadTexts[i] ?? ''} spellCheck={false} onChange={(e) => setPayloadText(i, e.target.value)} placeholder="One payload per line" aria-label={`Payloads for position ${i + 1}`} />
+                <div className="in-tools">
+                  <select className="select sm" value="" onChange={(e) => (applyPreset(i, e.target.value), (e.target.value = ''))} aria-label="Add preset payloads">
+                    <option value="">Add preset…</option>
+                    {PAYLOAD_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                  <button className="btn sm ghost" disabled={!payloadTexts[i]} onClick={() => setPayloadText(i, '')}>Clear</button>
+                </div>
+              </section>
+            ))
+          ) : (
+            <section className="in-step">
+              <div className="in-label">
+                <span>Payloads</span>
+                <span className="muted">{lists[0]?.length ?? 0} payload{(lists[0]?.length ?? 0) === 1 ? '' : 's'}</span>
+              </div>
+              <textarea className="textarea mono in-payloads" value={payloadTexts[0] ?? ''} spellCheck={false} onChange={(e) => setPayloadText(0, e.target.value)} placeholder="One payload per line" aria-label="Payloads" />
+              <div className="in-tools">
+                <select className="select sm" value="" onChange={(e) => (applyPreset(0, e.target.value), (e.target.value = ''))} aria-label="Add preset payloads">
+                  <option value="">Add preset…</option>
+                  {PAYLOAD_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                </select>
+                <button className="btn sm ghost" disabled={!payloadTexts[0]} onClick={() => setPayloadText(0, '')}>Clear</button>
+              </div>
+            </section>
+          )}
 
           <section className="in-step">
             <div className="in-label"><span>Options</span></div>

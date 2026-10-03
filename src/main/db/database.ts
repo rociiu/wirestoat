@@ -12,6 +12,10 @@ import type {
   NoteLinkInput,
   FindingStatus,
   Header,
+  IntruderConfig,
+  IntruderResult,
+  IntruderRun,
+  IntruderRunSummary,
   NetworkRequest,
   Project,
   ProjectStats,
@@ -67,6 +71,12 @@ CREATE TABLE IF NOT EXISTS notes (
   title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', links TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS intruder_runs (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  replay_id TEXT, name TEXT NOT NULL, status TEXT NOT NULL,
+  config TEXT NOT NULL, results TEXT NOT NULL, count INTEGER NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_intruder_runs_project ON intruder_runs(project_id, created_at);
 CREATE TABLE IF NOT EXISTS identity_auth (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   host TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -76,6 +86,8 @@ CREATE TABLE IF NOT EXISTS identity_auth (
 
 /** Keep at most this many captured requests per project; oldest are pruned. */
 export const MAX_REQUESTS_PER_PROJECT = 20_000
+/** Keep at most this many Intruder runs per project; oldest are pruned. */
+export const MAX_INTRUDER_RUNS = 50
 /** Inline request bodies are capped when persisted. */
 const MAX_PERSISTED_POST_DATA = 32 * 1024
 
@@ -183,6 +195,57 @@ export class TracebitDb {
     this.run('DELETE FROM meta WHERE key = ?', `env:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `rules:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `sites:${id}`)
+  }
+
+  // ---- intruder runs --------------------------------------------------------
+
+  /** Newest first; results are omitted to keep the list light. */
+  listIntruderRuns(projectId: string): IntruderRunSummary[] {
+    return this.all('SELECT id, name, status, config, count, created_at FROM intruder_runs WHERE project_id = ? ORDER BY created_at DESC', projectId).map(
+      (r) => ({
+        id: r.id as string,
+        name: r.name as string,
+        status: r.status as IntruderRunSummary['status'],
+        mode: (JSON.parse(r.config as string) as IntruderConfig).mode,
+        count: Number(r.count),
+        createdAt: Number(r.created_at)
+      })
+    )
+  }
+
+  getIntruderRun(id: string): IntruderRun | undefined {
+    const row = this.all('SELECT * FROM intruder_runs WHERE id = ?', id)[0]
+    if (!row) return undefined
+    return {
+      id: row.id as string,
+      projectId: row.project_id as string,
+      replayId: (row.replay_id as string) || null,
+      name: row.name as string,
+      status: row.status as IntruderRun['status'],
+      config: JSON.parse(row.config as string) as IntruderConfig,
+      results: JSON.parse(row.results as string) as IntruderResult[],
+      createdAt: Number(row.created_at)
+    }
+  }
+
+  /** Persist a finished run, then prune to the most recent {@link MAX_INTRUDER_RUNS} per project. */
+  saveIntruderRun(run: Omit<IntruderRun, 'createdAt'> & { createdAt?: number }): IntruderRun {
+    const createdAt = run.createdAt ?? Date.now()
+    this.run(
+      'INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      run.id, run.projectId, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(run.results), run.results.length, createdAt
+    )
+    this.run(
+      `DELETE FROM intruder_runs WHERE project_id = ? AND id NOT IN (
+         SELECT id FROM intruder_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?
+       )`,
+      run.projectId, run.projectId, MAX_INTRUDER_RUNS
+    )
+    return { ...run, createdAt }
+  }
+
+  removeIntruderRun(id: string): void {
+    this.run('DELETE FROM intruder_runs WHERE id = ?', id)
   }
 
   // ---- site triage (stored in meta; no schema change) -----------------------

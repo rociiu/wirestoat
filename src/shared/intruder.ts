@@ -15,10 +15,16 @@ export const MAX_PAYLOADS = 5000
 export const MAX_DELAY_MS = 5000
 
 const SPAN = /§[^§]*§/
+const SPAN_G = /§[^§]*§/g
 
-/** Number of complete `§…§` spans in the template. Intruder requires exactly one. */
+/** Number of complete `§…§` spans in the template. Intruder requires at least one. */
 export function countPositions(raw: string): number {
-  return raw.match(/§[^§]*§/g)?.length ?? 0
+  return raw.match(SPAN_G)?.length ?? 0
+}
+
+/** The inner text of every marked span, in order (the values payloads replace). */
+export function markedSpans(raw: string): string[] {
+  return (raw.match(SPAN_G) ?? []).map((s) => s.slice(1, -1))
 }
 
 /** Wrap the half-open range [start, end) of `raw` in markers, replacing any existing ones. */
@@ -36,15 +42,114 @@ export function clearMarkers(raw: string): string {
   return raw.split(MARKER).join('')
 }
 
+/**
+ * Add a marked span around the half-open range [start, end) of `raw`, keeping any existing
+ * markers (for multiple positions). Offsets are into `raw` as displayed (markers included).
+ * A selection that crosses an existing marker is rejected (returns `raw` unchanged).
+ */
+export function addMark(raw: string, start: number, end: number): string {
+  const a = Math.max(0, Math.min(start, end))
+  const b = Math.min(raw.length, Math.max(start, end))
+  if (a === b || raw.slice(a, b).includes(MARKER)) return raw
+  return `${raw.slice(0, a)}${MARKER}${raw.slice(a, b)}${MARKER}${raw.slice(b)}`
+}
+
 /** The text currently bracketed by the first marker pair (the value payloads replace), or null. */
 export function markedSpan(raw: string): string | null {
   const m = raw.match(SPAN)
   return m ? m[0].slice(1, -1) : null
 }
 
-/** Build one concrete raw request by replacing the marked span with `payload`. */
+/** Build one concrete raw request by replacing the first marked span with `payload`. */
 export function applyPayload(raw: string, payload: string, encode: boolean): string {
   return raw.replace(SPAN, encode ? encodeURIComponent(payload) : payload)
+}
+
+/** Replace every marked span, in order, with the matching value from `values`. */
+export function applyPayloads(raw: string, values: string[], encode: boolean): string {
+  let i = 0
+  return raw.replace(SPAN_G, () => {
+    const v = values[i++] ?? ''
+    return encode ? encodeURIComponent(v) : v
+  })
+}
+
+/**
+ * How payloads map onto positions:
+ * - `sniper`: one shared list; each request varies a single position, the rest keep their marked text.
+ * - `pitchfork`: one list per position, advanced in lockstep (stops at the shortest list).
+ * - `clusterbomb`: one list per position, every combination (cartesian product).
+ */
+export type AttackMode = 'sniper' | 'pitchfork' | 'clusterbomb'
+
+export const ATTACK_MODES: { id: AttackMode; label: string; hint: string }[] = [
+  { id: 'sniper', label: 'Sniper', hint: 'One list, one position at a time' },
+  { id: 'pitchfork', label: 'Pitchfork', hint: 'One list per position, in lockstep' },
+  { id: 'clusterbomb', label: 'Cluster bomb', hint: 'One list per position, every combination' }
+]
+
+/** One request to send: the value spliced into each position, and (sniper) which position varies. */
+export interface Job {
+  values: string[]
+  /** Sniper only: 0-based index of the position this job varies. */
+  position?: number
+}
+
+/**
+ * Expand an attack into the concrete jobs to run. `originals` is the marked text of each position
+ * (used for the positions a sniper job leaves untouched); `lists` holds the payloads (index 0 for
+ * sniper, one per position otherwise). Capped at `max` jobs.
+ */
+export function planJobs(mode: AttackMode, originals: string[], lists: string[][], max = MAX_PAYLOADS): Job[] {
+  const n = originals.length
+  if (n === 0) return []
+  const jobs: Job[] = []
+  if (mode === 'sniper') {
+    const list = lists[0] ?? []
+    for (let p = 0; p < n; p++)
+      for (const v of list) {
+        if (jobs.length >= max) return jobs
+        const values = originals.slice()
+        values[p] = v
+        jobs.push({ values, position: p })
+      }
+    return jobs
+  }
+  const cols = Array.from({ length: n }, (_, p) => lists[p] ?? [])
+  if (cols.some((c) => c.length === 0)) return []
+  if (mode === 'pitchfork') {
+    const len = Math.min(...cols.map((c) => c.length))
+    for (let i = 0; i < len && jobs.length < max; i++) jobs.push({ values: cols.map((c) => c[i]) })
+    return jobs
+  }
+  // cluster bomb: cartesian product, first position varies fastest.
+  const idx = new Array(n).fill(0)
+  for (;;) {
+    if (jobs.length >= max) break
+    jobs.push({ values: idx.map((j, p) => cols[p][j]) })
+    let p = 0
+    for (; p < n; p++) {
+      if (++idx[p] < cols[p].length) break
+      idx[p] = 0
+    }
+    if (p === n) break
+  }
+  return jobs
+}
+
+/** The number of jobs an attack would produce, without materializing them all. */
+export function jobCount(mode: AttackMode, positions: number, lists: string[][]): number {
+  if (positions === 0) return 0
+  if (mode === 'sniper') return positions * (lists[0]?.length ?? 0)
+  const cols = Array.from({ length: positions }, (_, p) => lists[p]?.length ?? 0)
+  if (cols.some((c) => c === 0)) return 0
+  return mode === 'pitchfork' ? Math.min(...cols) : cols.reduce((a, b) => a * b, 1)
+}
+
+/** A short label for a job's payload(s), for the result row. */
+export function jobLabel(values: string[], position?: number): string {
+  if (position !== undefined) return values[position] || '∅'
+  return values.map((v) => v || '∅').join(' / ')
 }
 
 /** One payload per line; blank lines are dropped but surrounding whitespace is kept. */

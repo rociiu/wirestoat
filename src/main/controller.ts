@@ -28,7 +28,7 @@ import { continueOverrides, headersFromCdp, shouldPause, type InterceptedRequest
 import { resolveRequest, substitute, type EnvVar } from '@shared/env'
 import { applyRules, hasLiveRules, liveRules, type Rule } from '@shared/rules'
 import type { Note, NoteLinkInput } from '@shared/types'
-import { applyPayload, countPositions, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
+import { applyPayloads, countPositions, jobCount, jobLabel, markedSpans, planJobs, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
@@ -545,31 +545,33 @@ export class Controller {
    * and one run at a time, so the tool cannot be turned into a flood. Results
    * stream back over CH.intruder; nothing is persisted.
    */
-  startIntruder(_replayId: string, config: IntruderConfig): string {
-    const payloads = (Array.isArray(config.payloads) ? config.payloads : []).filter((p) => typeof p === 'string').slice(0, MAX_PAYLOADS)
-    if (!payloads.length) throw new Error('Add at least one payload.')
-    if (typeof config.rawTemplate !== 'string' || countPositions(config.rawTemplate) !== 1) {
-      throw new Error(`Mark exactly one insertion point (${MARKER}…${MARKER}) in the request.`)
+  startIntruder(replayId: string, config: IntruderConfig): string {
+    const positions = typeof config.rawTemplate === 'string' ? countPositions(config.rawTemplate) : 0
+    if (positions < 1) throw new Error(`Mark at least one insertion point (${MARKER}…${MARKER}) in the request.`)
+    const mode = config.mode === 'pitchfork' || config.mode === 'clusterbomb' ? config.mode : 'sniper'
+    const lists = (Array.isArray(config.lists) ? config.lists : []).map((l) => (Array.isArray(l) ? l.filter((p) => typeof p === 'string') : []))
+    if (jobCount(mode, positions, lists) < 1) {
+      throw new Error(mode === 'sniper' ? 'Add at least one payload.' : 'Add payloads for every position.')
     }
     const env = this.env()
     const missing = new Set<string>()
-    config = { ...config, baseUrl: substitute(String(config.baseUrl), new Map(env.filter((v) => v.enabled).map((v) => [v.name, v.value])), missing) }
+    const baseUrl = substitute(String(config.baseUrl), new Map(env.filter((v) => v.enabled).map((v) => [v.name, v.value])), missing)
     if (missing.size) throw new Error(`Undefined variable: ${[...missing].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
     let url: URL
     try {
-      url = new URL(config.baseUrl)
+      url = new URL(baseUrl)
     } catch {
       throw new Error('Enter a valid URL first.')
     }
     const scope = this.workspace.scope
     if (!hasScope(scope)) throw new Error('Set a project scope before using Intruder.')
-    if (!isInScope(scope, config.baseUrl)) throw new Error(`${url.host} is outside the project scope.`)
+    if (!isInScope(scope, baseUrl)) throw new Error(`${url.host} is outside the project scope.`)
     if (this.intruderRun) throw new Error('An Intruder run is already in progress.')
 
     const delayMs = Math.max(0, Math.min(MAX_DELAY_MS, Math.round(Number(config.delayMs) || 0)))
     const runId = randomUUID()
     this.intruderRun = { id: runId, cancel: false }
-    void this.runIntruder(runId, { ...config, payloads, delayMs })
+    void this.runIntruder(runId, replayId, { rawTemplate: config.rawTemplate, baseUrl, mode, lists, encode: !!config.encode, delayMs })
     return runId
   }
 
@@ -577,38 +579,66 @@ export class Controller {
     if (this.intruderRun?.id === runId) this.intruderRun.cancel = true
   }
 
-  private async runIntruder(runId: string, config: IntruderConfig): Promise<void> {
-    const total = config.payloads.length
+  private async runIntruder(runId: string, replayId: string, config: IntruderConfig): Promise<void> {
+    const originals = markedSpans(config.rawTemplate)
+    const jobs = planJobs(config.mode, originals, config.lists)
+    const total = jobs.length
     const scope = this.workspace.scope
+    const collected: IntruderResult[] = []
+    let stopped = false
     const emit = (p: { results?: IntruderResult[]; done?: boolean; stopped?: boolean; error?: string }): void => this.send(CH.intruder, { runId, total, ...p })
     try {
       for (let i = 0; i < total; i++) {
         if (this.intruderRun?.id !== runId || this.intruderRun.cancel) {
-          emit({ done: true, stopped: true })
-          return
+          stopped = true
+          break
         }
-        const payload = config.payloads[i]
+        const job = jobs[i]
+        const payload = jobLabel(job.values, job.position)
         const sentAt = Date.now()
         let result: IntruderResult
         try {
-          const request = applyRules(resolveRequest(parseRawRequest(applyPayload(config.rawTemplate, payload, config.encode), config.baseUrl), this.env()), this.rules()).request
+          const request = applyRules(resolveRequest(parseRawRequest(applyPayloads(config.rawTemplate, job.values, config.encode), config.baseUrl), this.env()), this.rules()).request
           if (!isInScope(scope, request.url)) {
-            result = { id: randomUUID(), index: i, payload, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
+            result = { id: randomUUID(), index: i, payload, payloads: job.values, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
           } else {
             const sent = await this.engine.send(request)
-            result = { id: randomUUID(), index: i, payload, request, response: sent.response, error: sent.error, sentAt, durationMs: sent.durationMs }
+            result = { id: randomUUID(), index: i, payload, payloads: job.values, request, response: sent.response, error: sent.error, sentAt, durationMs: sent.durationMs }
           }
         } catch (e) {
-          result = { id: randomUUID(), index: i, payload, request: { method: '', url: config.baseUrl, headers: [], body: '' }, error: e instanceof Error ? e.message : 'Could not build request', sentAt, durationMs: 0 }
+          result = { id: randomUUID(), index: i, payload, payloads: job.values, request: { method: '', url: config.baseUrl, headers: [], body: '' }, error: e instanceof Error ? e.message : 'Could not build request', sentAt, durationMs: 0 }
         }
+        collected.push(result)
         emit({ results: [result] })
         if (config.delayMs > 0 && i < total - 1) await new Promise((r) => setTimeout(r, config.delayMs))
       }
-      emit({ done: true, stopped: false })
+      this.persistIntruderRun(runId, replayId, config, collected, stopped)
+      emit({ done: true, stopped })
     } catch (e) {
+      this.persistIntruderRun(runId, replayId, config, collected, true)
       emit({ done: true, stopped: true, error: e instanceof Error ? e.message : String(e) })
     } finally {
       if (this.intruderRun?.id === runId) this.intruderRun = null
+    }
+  }
+
+  /** Save a finished run so its results survive a restart. Never lets a save error break the stream. */
+  private persistIntruderRun(runId: string, replayId: string, config: IntruderConfig, results: IntruderResult[], stopped: boolean): void {
+    if (!results.length) return
+    try {
+      const replayName = this.db.listReplays(this.workspace.project.id).find((r) => r.id === replayId)?.name
+      const name = replayName ?? new URL(config.baseUrl).host
+      this.db.saveIntruderRun({
+        id: runId,
+        projectId: this.workspace.project.id,
+        replayId: replayId || null,
+        name,
+        config,
+        results,
+        status: stopped ? 'stopped' : 'complete'
+      })
+    } catch {
+      /* a failed history save must not interrupt the run */
     }
   }
 
@@ -726,6 +756,9 @@ export class Controller {
 
       'intruder.start': (id, config) => this.startIntruder(str(id, 'id'), config as IntruderConfig),
       'intruder.stop': (runId) => this.stopIntruder(str(runId, 'runId')),
+      'intruder.runs': () => this.db.listIntruderRuns(this.workspace.project.id),
+      'intruder.run': (id) => this.db.getIntruderRun(str(id, 'id')),
+      'intruder.deleteRun': (id) => this.db.removeIntruderRun(str(id, 'id')),
       'traffic.wsFrames': (id) => this.ws.get(str(id, 'id')),
       'traffic.observations': () => this.observations(),
       'traffic.searchBodies': (query) => this.searchBodies(str(query, 'query')),

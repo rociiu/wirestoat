@@ -18,6 +18,8 @@ import type {
   IdentityAuthPreview,
   IntruderConfig,
   IntruderProgress,
+  IntruderRun,
+  IntruderRunSummary,
   NetworkRequest,
   Project,
   ProjectStats,
@@ -94,6 +96,11 @@ export interface TracebitApi {
     /** Start a run; results stream back over `on.intruder`. Returns the run id. */
     start(replayId: string, config: IntruderConfig): Promise<string>
     stop(runId: string): Promise<void>
+    /** Past runs for this project, newest first (no results). */
+    runs(): Promise<IntruderRunSummary[]>
+    /** A past run with its full results, or undefined if gone. */
+    run(id: string): Promise<IntruderRun | undefined>
+    deleteRun(id: string): Promise<void>
   }
   env: {
     get(): Promise<EnvVar[]>
@@ -190,7 +197,7 @@ export const INVOKE_METHODS = [
   'tab.reload', 'tab.stop', 'tab.setSession',
   'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.searchBodies',
   'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts', 'replay.sendAs',
-  'intruder.start', 'intruder.stop',
+  'intruder.start', 'intruder.stop', 'intruder.runs', 'intruder.run', 'intruder.deleteRun',
   'env.get', 'env.set',
   'rules.get', 'rules.set',
   'sites.get', 'sites.set',

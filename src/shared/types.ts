@@ -232,28 +232,56 @@ export interface IdentityAuthPreview {
 
 /** What the UI hands the main process to launch a run. Markers live in `rawTemplate`. */
 export interface IntruderConfig {
-  /** Raw request with exactly one `§…§` marked span (see shared/intruder). */
+  /** Raw request with one or more `§…§` marked spans (see shared/intruder). */
   rawTemplate: string
   /** Origin used to resolve the request path and to scope-check the run. */
   baseUrl: string
-  payloads: string[]
+  /** How payloads map onto positions. */
+  mode: import('./intruder').AttackMode
+  /** Payload lists: index 0 for sniper, one per position for pitchfork / cluster bomb. */
+  lists: string[][]
   /** URL-encode each payload before splicing it in. */
   encode: boolean
   /** Pause between requests, in ms (politeness / rate limiting). */
   delayMs: number
 }
 
-/** One sent request in a run. Results are streamed to the UI and kept in memory only. */
+/** One sent request in a run. Results are streamed to the UI, then persisted with the run. */
 export interface IntruderResult {
   id: string
-  /** 0-based index into the payload list. */
+  /** 0-based index into the job sequence. */
   index: number
+  /** Display label of the payload(s) used. */
   payload: string
+  /** The value spliced into each marked position. */
+  payloads: string[]
   request: ReplayRequestSnapshot
   response?: ReplayResponseSnapshot
   error?: string
   sentAt: number
   durationMs: number
+}
+
+/** A completed (or stopped) run, persisted per project so results survive a restart. */
+export interface IntruderRun {
+  id: string
+  projectId: string
+  replayId: string | null
+  name: string
+  config: IntruderConfig
+  results: IntruderResult[]
+  status: 'complete' | 'stopped'
+  createdAt: number
+}
+
+/** Lightweight run metadata for the history list (no results payload). */
+export interface IntruderRunSummary {
+  id: string
+  name: string
+  mode: import('./intruder').AttackMode
+  status: 'complete' | 'stopped'
+  count: number
+  createdAt: number
 }
 
 /** A streamed update for a run: a batch of new results, and/or the terminal frame. */

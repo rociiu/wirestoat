@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { IntruderConfig, IntruderProgress, IntruderResult } from '@shared/types'
+import type { IntruderConfig, IntruderProgress, IntruderResult, IntruderRunSummary } from '@shared/types'
 import { useUi } from './store'
 import { ipcMessage } from './replayStore'
 
@@ -12,10 +12,20 @@ interface IntruderState {
   total: number
   selectedId: string | null
   error: string | null
+  /** Non-null while a persisted run is being viewed (rather than a fresh/live one). */
+  loadedRunId: string | null
+  /** Config to seed the editor from (a reloaded run); cleared once applied. */
+  seed: IntruderConfig | null
+  /** Past runs for this project, newest first. */
+  runs: IntruderRunSummary[]
   start(replayId: string, config: IntruderConfig): Promise<void>
   stop(): void
   select(id: string | null): void
   reset(): void
+  loadRuns(): Promise<void>
+  openRun(id: string): Promise<void>
+  deleteRun(id: string): Promise<void>
+  clearSeed(): void
   /** Internal: fold a streamed update into state. */
   _ingest(p: IntruderProgress): void
 }
@@ -28,10 +38,14 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   total: 0,
   selectedId: null,
   error: null,
+  loadedRunId: null,
+  seed: null,
+  runs: [],
 
   start: async (replayId, config) => {
     if (get().running) return
-    set({ running: true, replayId, results: [], total: config.payloads.length, selectedId: null, error: null, runId: null })
+    const total = config.lists.reduce((n, l) => Math.max(n, l.length), 0)
+    set({ running: true, replayId, results: [], total, selectedId: null, error: null, runId: null, loadedRunId: null })
     try {
       const runId = await window.tracebit.intruder.start(replayId, config)
       set({ runId })
@@ -48,7 +62,38 @@ export const useIntruder = create<IntruderState>((set, get) => ({
 
   select: (selectedId) => set({ selectedId }),
 
-  reset: () => set({ running: false, runId: null, results: [], total: 0, selectedId: null, error: null }),
+  reset: () => set({ running: false, runId: null, results: [], total: 0, selectedId: null, error: null, loadedRunId: null, seed: null }),
+
+  loadRuns: async () => set({ runs: await window.tracebit.intruder.runs() }),
+
+  openRun: async (id) => {
+    const run = await window.tracebit.intruder.run(id)
+    if (!run) {
+      useUi.getState().notify('That run is no longer available.')
+      void get().loadRuns()
+      return
+    }
+    set({
+      running: false,
+      runId: null,
+      replayId: run.replayId,
+      results: run.results,
+      total: run.results.length,
+      selectedId: run.results[0]?.id ?? null,
+      error: null,
+      loadedRunId: id,
+      seed: run.config
+    })
+    useUi.getState().showWorkspace('intruder')
+  },
+
+  deleteRun: async (id) => {
+    await window.tracebit.intruder.deleteRun(id)
+    set((s) => (s.loadedRunId === id ? { loadedRunId: null } : {}))
+    void get().loadRuns()
+  },
+
+  clearSeed: () => set({ seed: null }),
 
   _ingest: (p) => {
     // Ignore updates from a run the store is no longer tracking (e.g. after reset).
@@ -61,6 +106,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
     })
     if (p.done) {
       set({ running: false })
+      void get().loadRuns()
       if (p.error) useUi.getState().notify(`Intruder: ${p.error}`)
     }
   }
@@ -72,5 +118,6 @@ export function openIntruder(replayId: string): void {
   // Switching to a different request clears the previous run; re-opening the same one keeps it.
   if (s.replayId !== replayId) s.reset()
   useIntruder.setState({ replayId })
+  void s.loadRuns()
   useUi.getState().showWorkspace('intruder')
 }
