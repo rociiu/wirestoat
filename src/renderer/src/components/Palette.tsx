@@ -43,6 +43,8 @@ function commands(): Command[] {
     { group: 'Go to', label: 'Session Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'session') },
     { group: 'Go to', label: 'Notebook', detail: 'Findings', run: () => ui.showWorkspace('notebook') },
     { group: 'Go to', label: 'Decoder', detail: 'JWT, Base64, URL', run: () => ui.showWorkspace('decoder') },
+    { group: 'Go to', label: 'Sites', detail: 'Hosts seen in this project', run: () => ui.showWorkspace('sites') },
+    { group: 'Go to', label: 'Browser', detail: 'Browser only', run: () => ui.showWorkspace('browser') },
 
     { group: 'Traffic', label: 'Filter traffic', hint: '⌘F', run: actions.focusTrafficFilter },
     {
@@ -98,9 +100,12 @@ function commands(): Command[] {
     { group: 'Browser', label: 'New tab', hint: '⌘T', run: () => void api.tab.create() },
     { group: 'Browser', label: 'Reload page', hint: '⌘R', run: () => tab && void api.tab.reload(tab.id) },
 
-    { group: 'Panel', label: ui.panelCollapsed ? 'Show panel' : 'Hide panel', hint: '⌘\\', run: ui.togglePanel },
-    { group: 'Panel', label: ui.maximized ? 'Restore panel size' : 'Maximize panel', hint: '⇧⌘\\', run: ui.toggleMaximized },
-    { group: 'Panel', label: ui.dock === 'right' ? 'Dock panel at the bottom' : 'Dock panel on the right', run: () => ui.setDock(ui.dock === 'right' ? 'bottom' : 'right') },
+    { group: 'Layout', label: ui.browserShown ? 'Hide browser' : 'Show browser', hint: '⌘B', run: ui.toggleBrowser },
+    { group: 'Layout', label: ui.workspaceTab === 'browser' ? 'Back to tool' : 'Browser only', hint: '⌘\\', run: ui.toggleBrowserOnly },
+    { group: 'Layout', label: 'Focus mode (tool only)', hint: '⇧⌘\\', run: ui.toggleFocus },
+    { group: 'Layout', label: 'Browser on top', run: () => ui.setLayout({ browserDock: 'top', browserShown: true }) },
+    { group: 'Layout', label: 'Browser on the left', run: () => ui.setLayout({ browserDock: 'left', browserShown: true }) },
+    { group: 'Layout', label: 'Browser on the right', run: () => ui.setLayout({ browserDock: 'right', browserShown: true }) },
 
     ...ui.projects
       .filter((p) => p.id !== ui.project?.id)

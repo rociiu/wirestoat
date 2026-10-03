@@ -13,7 +13,6 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
   const tab = useUi(activeTab)
   const scope = useUi((s) => s.scope)
   const sessions = useUi((s) => s.sessions)
-  const openSettings = useUi((s) => s.openSettings)
   const names = useMemo(() => Object.fromEntries(sessions.map((s) => [s.id, s.name])), [sessions])
   const search = useRef<HTMLInputElement>(null)
   const scoped = hasScope(scope)
@@ -56,16 +55,6 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
           ))}
         </div>
         <span className="grow" />
-        {scoped ? (
-          <label className="check-sm" title="Hide requests to hosts outside the project scope">
-            <input type="checkbox" checked={net.onlyInScope} onChange={(e) => net.setOnlyInScope(e.target.checked)} />
-            In scope only
-          </label>
-        ) : (
-          <button className="link check-sm" onClick={() => openSettings('scope')} title="Define which hosts you are authorized to test">
-            Set scope…
-          </button>
-        )}
         <label className="check-sm" title="Show requests from every tab, not just the active one">
           <input type="checkbox" checked={net.allTabs} onChange={(e) => net.setAllTabs(e.target.checked)} />
           All tabs

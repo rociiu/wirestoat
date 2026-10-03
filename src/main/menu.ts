@@ -39,8 +39,9 @@ export function installMenu(a: MenuActions): void {
         { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: a.reload },
         { label: 'Hard Reload', accelerator: 'CmdOrCtrl+Alt+R', click: a.hardReload },
         { type: 'separator' },
-        { label: 'Toggle Security Panel', accelerator: 'CmdOrCtrl+\\', click: () => a.shortcut('toggleTraffic') },
-        { label: 'Maximize Security Panel', accelerator: 'CmdOrCtrl+Shift+\\', click: () => a.shortcut('maximizePanel') },
+        { label: 'Show / Hide Browser', accelerator: 'CmdOrCtrl+B', click: () => a.shortcut('toggleBrowser') },
+        { label: 'Browser Only', accelerator: 'CmdOrCtrl+\\', click: () => a.shortcut('toggleTraffic') },
+        { label: 'Tool Only (Focus)', accelerator: 'CmdOrCtrl+Shift+\\', click: () => a.shortcut('maximizePanel') },
         { type: 'separator' },
         { role: 'togglefullscreen' },
         ...(app.isPackaged ? [] : ([{ type: 'separator' }, { role: 'toggleDevTools' }] as MenuItemConstructorOptions[]))

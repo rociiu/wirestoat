@@ -11,6 +11,7 @@ import type {
   Header,
   NetworkRequest,
   Project,
+  ProjectStats,
   ReplayAttempt,
   ReplayRequest,
   ReplayRequestSnapshot,
@@ -125,6 +126,21 @@ export class TracebitDb {
 
   listProjects(): Project[] {
     return this.all('SELECT * FROM projects ORDER BY updated_at DESC').map(toProject)
+  }
+
+  /** Request, site (distinct host) and finding counts for every project, for the project switcher. */
+  projectStats(): Record<string, ProjectStats> {
+    const out: Record<string, ProjectStats> = {}
+    for (const p of this.listProjects()) out[p.id] = { requests: 0, sites: 0, findings: 0 }
+    for (const r of this.all('SELECT project_id, COUNT(*) AS n, COUNT(DISTINCT host) AS h FROM requests GROUP BY project_id')) {
+      const s = out[r.project_id as string]
+      if (s) Object.assign(s, { requests: Number(r.n), sites: Number(r.h) })
+    }
+    for (const r of this.all('SELECT project_id, COUNT(*) AS n FROM findings GROUP BY project_id')) {
+      const s = out[r.project_id as string]
+      if (s) s.findings = Number(r.n)
+    }
+    return out
   }
 
   getProject(id: string): Project | undefined {

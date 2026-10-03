@@ -29,6 +29,7 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
       c.workspace.project = c.db.getProject(c.workspace.project.id)!
       return c.workspace.listProjects()
     },
+    'project.stats': () => c.db.projectStats(),
     'project.remove': (id) => c.switchProject(() => c.workspace.remove(assertString(id, 'id'))),
 
     'session.create': (name, ephemeral) => c.createSession(assertString(name, 'name'), !!ephemeral),

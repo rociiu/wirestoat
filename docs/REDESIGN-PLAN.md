@@ -1,0 +1,35 @@
+# Redesign plan: Project → Sites → Endpoints → Requests → Evidence
+
+This plan is based on what already exists (see IMPLEMENTED.md and ARCHITECTURE.md). It lists what each phase reuses and what it adds.
+
+## What exists and is kept
+
+| Area | Existing implementation | Reuse |
+|---|---|---|
+| Browser | One `WebContentsView` per tab, owned by main; the renderer only reports a rectangle (`PageArea`) | Show/hide only toggles the view. It is never destroyed, so URL, history and cookies survive |
+| Sessions | Electron partitions `persist:tracebit-<id>` (real isolation), called "identities" | These are the project's Browser Sessions. Rename in the UI later; no data change |
+| Capture | CDP recorder → TrafficStore → SQLite | Unchanged |
+| Scope | Per-project host include/exclude rules | Unchanged. Sites are derived separately |
+| Repeater | `ReplayView` + replay tables + Replay As | Shown as "Repeater" |
+| Intruder | `IntruderDialog`, single position, in-memory runs | Opened from the sidebar for now |
+| Endpoints | `shared/endpoints.ts`, derived from traffic | Feeds Sitemap |
+| Findings | Notebook with evidence | Shown as "Findings" |
+| Compare / Decoder | Existing views | Comparer / Decoder |
+
+## Phase 1: foundation (done in this change)
+- Shell: a left sidebar with the project switcher (sites · requests per project, via the new `project.stats` IPC) and navigation groups Workspace / Testing / Utilities / Project.
+- The browser is persistent infrastructure. It docks top/left/right next to any tool, and has a browser-only mode and a tool-only mode (⌘B, ⌘\, ⇧⌘\). The splitter is draggable and the layout is saved in `localStorage`.
+- A top bar shows Capture state, the Scope filter, the Site filter (project-wide, applied in `useAllRequests`), the browser layout and ⌘K.
+- Sites (`shared/sites.ts`) are derived from captured hosts. Each site has a scope state of in / partial / out. The Sites page lets you filter to a site, open its traffic or endpoints, and add it to scope.
+- **No schema change.** Sites are derived, so existing projects work as they are.
+
+## Next phases
+2. **Workspace**: detached browser window; per-tool layout memory. **Intercept** needs real backend work: CDP `Fetch.enable` request pausing, a queue in main, and Forward/Drop IPC. Until that exists the UI shows no Intercept toggle, rather than a fake one.
+3. **Traffic**: Site/Session columns, resizable columns, status-class chips, and one shared `RequestActions` menu (`requestMenuItems` already is one, so extend it).
+4. **Repeater**: environment variables (`{{base_url}}`), and a history table that can be compared.
+5. **Intruder**: a full page with Request / Positions / Payloads (numbers generator) / Options / Results, multiple positions, outlier signals (status, length, hash, timing), persisted runs (new `intruder_runs` table, additive).
+6. **Investigation**: a `sites` table (additive) for known/ignored sites and discovery prompts ("Add / Add + In scope / Ignore"). Sitemap tree is Site → path → endpoint. Findings link to site, endpoint and session. Notes become their own linked objects.
+7. **Utilities**: contextual decode popover on selected text; ⌘K project-wide search across endpoints, requests, findings and notes.
+8. **Advanced**: rules engine, Automate, import/export.
+
+All migrations stay additive (`CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ADD COLUMN` in `TracebitDb.migrate`).

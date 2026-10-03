@@ -73,6 +73,61 @@ const paths: Record<string, ReactNode> = {
       <path d="M2 9h12" />
     </>
   ),
+  globe: (
+    <>
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="M2.2 8h11.6M8 2.2c1.7 1.6 2.4 3.6 2.4 5.8S9.7 12.2 8 13.8C6.3 12.2 5.6 10.2 5.6 8S6.3 3.8 8 2.2" />
+    </>
+  ),
+  list: <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5" />,
+  tree: <path d="M3 2.5v9.5h4M3 6.5h4M9 4.5h4.5M9 8.5h4.5M9 12.5h4.5M7 4.5h2M7 12h2" />,
+  flag: <path d="M3.5 14V2.5M3.5 3h8l-1.6 3 1.6 3h-8" />,
+  note: <path d="M4 2.5h6l2.5 2.5v8.5H4zM6 7h4.5M6 9.5h4.5M10 2.5V5h2.5" />,
+  repeat: <path d="M3 7V6a2 2 0 0 1 2-2h8l-2-2M13 9v1a2 2 0 0 1-2 2H3l2 2" />,
+  target: (
+    <>
+      <circle cx="8" cy="8" r="5.5" />
+      <circle cx="8" cy="8" r="2" />
+      <path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15" />
+    </>
+  ),
+  bolt: <path d="M9 1.8 3.8 9h4l-1 5.2L12.2 7h-4z" />,
+  code: <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />,
+  diff: <path d="M5 2.5v7M1.5 6h7M7.5 13.5h7" />,
+  server: (
+    <>
+      <rect x="2.5" y="2.5" width="11" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="11" height="4.5" rx="1" />
+      <path d="M5 4.75h.5M5 11.25h.5" />
+    </>
+  ),
+  users: (
+    <>
+      <circle cx="6" cy="5.5" r="2.3" />
+      <path d="M1.8 13.5c.4-2.4 2-3.7 4.2-3.7s3.8 1.3 4.2 3.7M10.5 3.4a2.2 2.2 0 0 1 0 4.2M12 9.9c1.3.5 2 1.7 2.2 3.6" />
+    </>
+  ),
+  page: <path d="M4 2.5h8.5v11H4zM6 5.5h4.5M6 8h4.5M6 10.5h2.5" />,
+  browser: (
+    <>
+      <rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.5" />
+      <path d="M1.8 5.8h12.4M4 4.3h.3M5.8 4.3h.3" />
+    </>
+  ),
+  dockTop: (
+    <>
+      <rect x="2" y="3" width="12" height="10" rx="1.5" />
+      <path d="M2 7.5h12" />
+    </>
+  ),
+  dockLeft: (
+    <>
+      <rect x="2" y="3" width="12" height="10" rx="1.5" />
+      <path d="M6.5 3v10" />
+    </>
+  ),
+  check: <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />,
+  updown: <path d="M5 6 8 3l3 3M5 10l3 3 3-3" />,
   settings: (
     <>
       <circle cx="8" cy="8" r="2" />

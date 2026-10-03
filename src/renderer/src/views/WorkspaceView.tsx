@@ -12,6 +12,7 @@ import { WebSocketsView } from './traffic/WebSocketsView'
 import { Toggle } from './network/parts'
 import { OverviewView } from './page/OverviewView'
 import { ObservationsView } from './page/ObservationsView'
+import { SitesView } from './SitesView'
 
 /** Replay's sub-view switch; rendered at the start of the view's own toolbar row to save a row. */
 function ReplayModes() {
@@ -103,5 +104,9 @@ export function WorkspaceView() {
       return <NotebookView />
     case 'decoder':
       return <DecoderView />
+    case 'sites':
+      return <SitesView />
+    case 'browser':
+      return null
   }
 }

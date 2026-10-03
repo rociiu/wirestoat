@@ -14,6 +14,7 @@ import type {
   IntruderProgress,
   NetworkRequest,
   Project,
+  ProjectStats,
   ReplayAttempt,
   ReplayRequest,
   ReplayRequestSnapshot,
@@ -38,6 +39,7 @@ export interface TracebitApi {
     open(id: string): Promise<AppSnapshot>
     rename(id: string, name: string): Promise<Project[]>
     remove(id: string): Promise<AppSnapshot>
+    stats(): Promise<Record<string, ProjectStats>>
   }
   session: {
     create(name: string, ephemeral: boolean): Promise<BrowserSession>
@@ -124,6 +126,7 @@ export type ShortcutName =
   | 'sendToReplay'
   | 'sendReplay'
   | 'toggleTraffic'
+  | 'toggleBrowser'
   | 'maximizePanel'
   | 'palette'
   | 'newProject'
@@ -142,7 +145,7 @@ export const CH = {
 /** Request/response methods exposed through the preload bridge (allow-list). */
 export const INVOKE_METHODS = [
   'app.snapshot',
-  'project.create', 'project.open', 'project.rename', 'project.remove',
+  'project.create', 'project.open', 'project.rename', 'project.remove', 'project.stats',
   'session.create', 'session.remove',
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',

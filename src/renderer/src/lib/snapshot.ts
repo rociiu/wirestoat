@@ -10,6 +10,7 @@ import { usePicker } from '@/views/compare/pickerStore'
 /** Load a full app snapshot (startup, project switch) into every store. */
 export function applyAppSnapshot(s: AppSnapshot): void {
   useUi.getState().applySnapshot(s)
+  useUi.getState().refreshProjectStats()
   useTraffic.getState().reset(s.requests)
   useReplay.getState().init(s.replays)
   // Selections point at the previous project's records.

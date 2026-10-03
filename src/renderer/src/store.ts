@@ -1,21 +1,27 @@
 import { create } from 'zustand'
-import type { AppSnapshot, BrowserSession, BrowserTab, EvidenceInput, Project, ScopeRule } from '@shared/types'
+import type { AppSnapshot, BrowserSession, BrowserTab, EvidenceInput, Project, ProjectStats, ScopeRule } from '@shared/types'
 
-/** Top-level workspaces in the security panel. New features become sub-views, not new workspaces. */
-export type WorkspaceTab = 'traffic' | 'replay' | 'page' | 'notebook' | 'decoder'
+/**
+ * Top-level workspaces, reached from the sidebar. 'browser' is the browser on its own (no tool);
+ * every other workspace is a tool that the browser can be docked next to.
+ */
+export type WorkspaceTab = 'browser' | 'traffic' | 'replay' | 'page' | 'notebook' | 'decoder' | 'sites'
 
 /** The sub-view shown inside each workspace. */
 export interface SubViews {
+  browser: 'browser'
   traffic: 'requests' | 'actions' | 'endpoints' | 'websockets'
   replay: 'requests' | 'compare'
   /** Storage kinds are sub-views of the Storage section. */
   page: 'overview' | 'observations' | 'cookies' | 'local' | 'session'
   notebook: 'findings'
   decoder: 'decoder'
+  sites: 'sites'
 }
 
 export type SettingsSection = 'scope' | 'identities' | 'project'
-export type Dock = 'right' | 'bottom'
+/** Where the browser docks relative to the active tool. */
+export type BrowserDock = 'top' | 'left' | 'right'
 
 export type DialogState =
   | { kind: 'newProject' }
@@ -27,53 +33,51 @@ export type DialogState =
   | { kind: 'saveEvidence'; evidence: EvidenceInput; suggestedTitle: string }
   | null
 
-const PANEL_KEY = 'tracebit.panel'
+const LAYOUT_KEY = 'tracebit.layout'
 
-interface PanelLayout {
-  width: number
-  height: number
-  collapsed: boolean
-  dock: Dock
-  maximized: boolean
+export interface WorkspaceLayout {
+  /** Browser shown next to the tool (⌘B). Hiding it keeps its tabs and state alive. */
+  browserShown: boolean
+  browserDock: BrowserDock
+  /** Browser size along the split axis, as a fraction of the workspace. */
+  browserFraction: number
+  sidebarCollapsed: boolean
 }
 
-function loadPanel(): PanelLayout {
-  const fallback: PanelLayout = { width: 560, height: 340, collapsed: false, dock: 'right', maximized: false }
+function loadLayout(): WorkspaceLayout {
+  const fallback: WorkspaceLayout = { browserShown: true, browserDock: 'top', browserFraction: 0.45, sidebarCollapsed: false }
   try {
-    const v = JSON.parse(localStorage.getItem(PANEL_KEY) ?? '')
-    if (typeof v.width === 'number')
-      return {
-        width: v.width,
-        height: typeof v.height === 'number' ? v.height : fallback.height,
-        collapsed: !!v.collapsed,
-        dock: v.dock === 'bottom' ? 'bottom' : 'right',
-        // A maximized panel hides the page; always start with the page visible.
-        maximized: false
-      }
+    const v = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '')
+    return {
+      browserShown: typeof v.browserShown === 'boolean' ? v.browserShown : fallback.browserShown,
+      browserDock: ['top', 'left', 'right'].includes(v.browserDock) ? v.browserDock : fallback.browserDock,
+      browserFraction: typeof v.browserFraction === 'number' ? Math.min(0.85, Math.max(0.15, v.browserFraction)) : fallback.browserFraction,
+      sidebarCollapsed: !!v.sidebarCollapsed
+    }
   } catch {
     /* first run */
   }
   return fallback
 }
 
-const initialPanel = loadPanel()
+const initialLayout = loadLayout()
 
-interface UiState {
+interface UiState extends WorkspaceLayout {
   ready: boolean
   projects: Project[]
   project: Project | null
+  projectStats: Record<string, ProjectStats>
   sessions: BrowserSession[]
   scope: ScopeRule[]
   tabs: BrowserTab[]
   activeTabId: string | null
 
-  panelWidth: number
-  panelHeight: number
-  panelCollapsed: boolean
-  dock: Dock
-  maximized: boolean
   workspaceTab: WorkspaceTab
+  /** The tool shown before switching to the browser-only workspace, so ⌘\\ can go back. */
+  lastTool: WorkspaceTab
   subViews: SubViews
+  /** Project-wide Site filter (a host, or null for all sites). */
+  siteFilter: string | null
   paletteOpen: boolean
   overlays: number
   dialog: DialogState
@@ -86,12 +90,17 @@ interface UiState {
   setScope(scope: ScopeRule[]): void
   setSessions(sessions: BrowserSession[]): void
   setProjects(projects: Project[]): void
-  setPanel(patch: Partial<PanelLayout>): void
-  togglePanel(): void
-  toggleMaximized(): void
-  setDock(dock: Dock): void
+  refreshProjectStats(): void
+  setLayout(patch: Partial<WorkspaceLayout>): void
+  /** ⌘B: show or hide the browser next to the current tool. */
+  toggleBrowser(): void
+  /** ⌘\\: switch between the browser-only workspace and the last tool. */
+  toggleBrowserOnly(): void
+  /** ⇧⌘\\: focus mode: the tool alone. */
+  toggleFocus(): void
   showWorkspace<T extends WorkspaceTab>(tab: T, sub?: SubViews[T]): void
   setSubView<T extends WorkspaceTab>(tab: T, sub: SubViews[T]): void
+  setSiteFilter(site: string | null): void
   setPaletteOpen(open: boolean): void
   openSettings(section?: SettingsSection): void
   pushOverlay(): void
@@ -111,13 +120,12 @@ export const useUi = create<UiState>((set, get) => ({
   tabs: [],
   activeTabId: null,
 
-  panelWidth: initialPanel.width,
-  panelHeight: initialPanel.height,
-  panelCollapsed: initialPanel.collapsed,
-  dock: initialPanel.dock,
-  maximized: initialPanel.maximized,
+  ...initialLayout,
+  projectStats: {},
   workspaceTab: 'traffic',
-  subViews: { traffic: 'requests', replay: 'requests', page: 'overview', notebook: 'findings', decoder: 'decoder' },
+  lastTool: 'traffic',
+  subViews: { browser: 'browser', traffic: 'requests', replay: 'requests', page: 'overview', notebook: 'findings', decoder: 'decoder', sites: 'sites' },
+  siteFilter: null,
   paletteOpen: false,
   overlays: 0,
   dialog: null,
@@ -132,33 +140,48 @@ export const useUi = create<UiState>((set, get) => ({
       sessions: s.sessions,
       scope: s.scope,
       tabs: s.tabs,
-      activeTabId: s.activeTabId
+      activeTabId: s.activeTabId,
+      siteFilter: null
     }),
   setTabs: (tabs, activeTabId) => set({ tabs, activeTabId }),
   setScope: (scope) => set({ scope }),
   setSessions: (sessions) => set({ sessions }),
   setProjects: (projects) => set({ projects, project: projects.find((p) => p.id === get().project?.id) ?? get().project }),
-  setPanel: (patch) => {
-    const { panelWidth, panelHeight, panelCollapsed, dock, maximized } = get()
-    const next: PanelLayout = { width: panelWidth, height: panelHeight, collapsed: panelCollapsed, dock, maximized, ...patch }
+  refreshProjectStats: () => void window.tracebit.project.stats().then((projectStats) => set({ projectStats })),
+  setLayout: (patch) => {
+    const { browserShown, browserDock, browserFraction, sidebarCollapsed } = get()
+    const next: WorkspaceLayout = { browserShown, browserDock, browserFraction, sidebarCollapsed, ...patch }
     try {
-      localStorage.setItem(PANEL_KEY, JSON.stringify(next))
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(next))
     } catch {
       /* storage unavailable */
     }
-    set({ panelWidth: next.width, panelHeight: next.height, panelCollapsed: next.collapsed, dock: next.dock, maximized: next.maximized })
+    set(next)
   },
-  togglePanel: () => get().setPanel({ collapsed: !get().panelCollapsed }),
-  toggleMaximized: () => get().setPanel({ maximized: !get().maximized, collapsed: false }),
-  setDock: (dock) => get().setPanel({ dock, collapsed: false }),
-  showWorkspace: (tab, sub) => {
-    const { panelCollapsed, panelWidth, dock, setPanel } = get()
-    // Replay / Compare need room for side-by-side panes when docked on the right.
-    const minWidth = tab === 'replay' && dock === 'right' ? Math.min(760, Math.round(window.innerWidth * 0.7)) : 0
-    set((s) => ({ workspaceTab: tab, subViews: sub ? { ...s.subViews, [tab]: sub } : s.subViews }))
-    if (panelCollapsed || panelWidth < minWidth) setPanel({ width: Math.max(panelWidth, minWidth), collapsed: false })
+  toggleBrowser: () => {
+    const { workspaceTab, browserShown, lastTool, setLayout } = get()
+    // In the browser-only workspace ⌘B means "back to the tool, browser hidden".
+    if (workspaceTab === 'browser') return set({ workspaceTab: lastTool }), setLayout({ browserShown: false })
+    setLayout({ browserShown: !browserShown })
   },
+  toggleBrowserOnly: () => {
+    const { workspaceTab, lastTool } = get()
+    if (workspaceTab === 'browser') set({ workspaceTab: lastTool })
+    else get().showWorkspace('browser')
+  },
+  toggleFocus: () => {
+    const { workspaceTab, lastTool, browserShown, setLayout } = get()
+    if (workspaceTab === 'browser') set({ workspaceTab: lastTool })
+    setLayout({ browserShown: workspaceTab === 'browser' ? false : !browserShown })
+  },
+  showWorkspace: (tab, sub) =>
+    set((s) => ({
+      workspaceTab: tab,
+      lastTool: tab === 'browser' ? s.lastTool : tab,
+      subViews: sub ? { ...s.subViews, [tab]: sub } : s.subViews
+    })),
   setSubView: (tab, sub) => set((s) => ({ subViews: { ...s.subViews, [tab]: sub } })),
+  setSiteFilter: (siteFilter) => set({ siteFilter }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   openSettings: (section = 'scope') => set({ dialog: { kind: 'settings', section } }),
   pushOverlay: () => set((s) => ({ overlays: s.overlays + 1 })),

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { NetworkRequest } from '@shared/types'
 import { getHeader } from '@shared/http'
+import { siteOf } from '@shared/sites'
 import { useUi } from '@/store'
 import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
@@ -15,19 +16,20 @@ import { openComparePicker } from '../compare/pickerStore'
 const INSPECTOR_H_KEY = 'tracebit.inspectorHeight'
 const INSPECTOR_W_KEY = 'tracebit.inspectorWidth'
 
-/** Every captured request in capture order; re-derived when traffic changes. */
+/** Every captured request of the selected site (all sites by default), in capture order. */
 export function useAllRequests(): NetworkRequest[] {
   const version = useTraffic((s) => s.version)
+  const site = useUi((s) => s.siteFilter)
   return useMemo(() => {
     const { map, order } = useTraffic.getState()
     const out: NetworkRequest[] = []
     for (const id of order) {
       const r = map.get(id)
-      if (r) out.push(r)
+      if (r && (site === null || siteOf(r.url) === site)) out.push(r)
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version])
+  }, [version, site])
 }
 
 /** The same verbs on a request wherever it is listed. */
@@ -49,14 +51,14 @@ export function requestMenuItems(r: NetworkRequest): MenuItem[] {
 }
 
 /**
- * Request list + inspector. Stacked when the panel is on the right; side by
- * side when it is docked at the bottom or maximized.
+ * Request list + inspector. Side by side when the tool has the full width (browser hidden or
+ * docked on top); stacked when the browser sits beside it.
  */
 export function RequestSplit({ requests, pageHost, all, emptyText }: { requests: NetworkRequest[]; pageHost: string | null; all: NetworkRequest[]; emptyText?: string }) {
   const net = useNet()
   const sessions = useUi((s) => s.sessions)
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
-  const sideBySide = useUi((s) => s.dock === 'bottom' || (s.maximized && !s.panelCollapsed))
+  const sideBySide = useUi((s) => !s.browserShown || s.browserDock === 'top' || s.workspaceTab === 'browser')
   const sizeKey = sideBySide ? INSPECTOR_W_KEY : INSPECTOR_H_KEY
   const [inspectorSize, setInspectorSize] = useState(() => Number(localStorage.getItem(sizeKey)) || (sideBySide ? 520 : 300))
   useEffect(() => setInspectorSize(Number(localStorage.getItem(sizeKey)) || (sideBySide ? 520 : 300)), [sizeKey, sideBySide])

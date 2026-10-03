@@ -1,12 +1,11 @@
 import { useEffect } from 'react'
 import { Dialogs } from './components/Dialogs'
 import { ComparePicker } from './views/compare/ComparePicker'
-import { PageArea } from './components/PageArea'
 import { Palette } from './components/Palette'
 import { StatusBar } from './components/StatusBar'
-import { Panel } from './components/Panel'
-import { TabStrip } from './components/TabStrip'
-import { Toolbar } from './components/Toolbar'
+import { Sidebar } from './components/Sidebar'
+import { TopBar } from './components/TopBar'
+import { Workspace } from './components/Workspace'
 import { useUi } from './store'
 import { useTraffic } from './traffic'
 import { applyAppSnapshot } from './lib/snapshot'
@@ -34,12 +33,11 @@ function BusyOverlay({ label }: { label: string }) {
 export function App() {
   const ready = useUi((s) => s.ready)
   const toast = useUi((s) => s.toast)
-  const dockBottom = useUi((s) => s.dock === 'bottom')
   const busy = useUi((s) => s.busy)
 
   useEffect(() => {
     const api = window.tracebit
-    const { setTabs, openDialog, togglePanel } = useUi.getState()
+    const { setTabs, openDialog } = useUi.getState()
     void api.app.snapshot().then(applyAppSnapshot)
     const offs = [
       api.on.tabs(({ tabs, activeTabId }) => {
@@ -53,9 +51,12 @@ export function App() {
       api.on.ws((batch) => useWs.getState().add(batch)),
       api.on.intruder((p) => useIntruder.getState()._ingest(p)),
       api.on.shortcut((name) => {
+        // ⌘L reveals a hidden browser before its address bar takes focus.
+        if (name === 'focusAddress' && !useUi.getState().browserShown && useUi.getState().workspaceTab !== 'browser') useUi.getState().toggleBrowser()
         if (name === 'newProject') openDialog({ kind: 'newProject' })
-        if (name === 'toggleTraffic') togglePanel()
-        if (name === 'maximizePanel') useUi.getState().toggleMaximized()
+        if (name === 'toggleBrowser') useUi.getState().toggleBrowser()
+        if (name === 'toggleTraffic') useUi.getState().toggleBrowserOnly()
+        if (name === 'maximizePanel') useUi.getState().toggleFocus()
         if (name === 'palette') useUi.getState().setPaletteOpen(!useUi.getState().paletteOpen)
         if (name === 'focusSearch') focusTrafficFilter()
         if (name === 'sendToReplay') {
@@ -71,13 +72,12 @@ export function App() {
   if (!ready) return null
   return (
     <div className="app">
-      <TabStrip />
-      <Toolbar />
-      <div className={`main${dockBottom ? ' dock-bottom' : ''}`}>
-        <PageArea />
-        <Panel />
+      <Sidebar />
+      <div className="main">
+        <TopBar />
+        <Workspace />
+        <StatusBar />
       </div>
-      <StatusBar />
       <Dialogs />
       <ComparePicker />
       <Palette />

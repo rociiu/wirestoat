@@ -14,6 +14,13 @@ export interface Project {
   updatedAt: number
 }
 
+/** Counts shown in the project switcher. A site is a distinct captured host. */
+export interface ProjectStats {
+  requests: number
+  sites: number
+  findings: number
+}
+
 export interface BrowserSession {
   id: string
   projectId: string

@@ -7,7 +7,7 @@ export function TabStrip() {
   const multiSession = sessions.length > 1
 
   return (
-    <div className="tabstrip drag">
+    <div className="tabstrip">
       <div className="tabs">
         {tabs.map((t) => {
           const session = sessions.find((s) => s.id === t.sessionId)

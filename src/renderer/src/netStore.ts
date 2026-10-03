@@ -36,7 +36,7 @@ export const useNet = create<NetState>((set) => ({
   query: '',
   quick: 'all',
   onlyInScope: false,
-  allTabs: false,
+  allTabs: true,
   selectedId: null,
   actionId: null,
   endpointKey: null,

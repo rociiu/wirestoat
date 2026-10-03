@@ -3,7 +3,6 @@ import { hasScope, isInScope } from '@shared/scope'
 import { activeTab, useUi } from '@/store'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
-import { changeProject } from '@/lib/snapshot'
 import * as actions from '@/lib/actions'
 
 function displayUrl(url: string): string {
@@ -127,41 +126,13 @@ function IdentityChip() {
   )
 }
 
-function ProjectMenu() {
-  const { projects, project, openDialog, openSettings, setPaletteOpen } = useUi()
-  const menu = useMenu()
-  const api = window.tracebit
-  const items: MenuItem[] = [
-    { heading: 'Projects' },
-    ...projects.map((p) => ({
-      label: `${p.id === project?.id ? '● ' : '   '}${p.name}`,
-      onClick: () => {
-        if (p.id !== project?.id) void changeProject(`Opening ${p.name}…`, () => api.project.open(p.id), (s) => `Opened ${s.project.name}`)
-      }
-    })),
-    { label: 'New Project…', onClick: () => openDialog({ kind: 'newProject' }), hint: '⇧⌘N' },
-    { separator: true },
-    { label: 'Project Settings…', onClick: () => openSettings('project') },
-    { label: 'Command Palette…', onClick: () => setPaletteOpen(true), hint: '⌘K' }
-  ]
-  return (
-    <>
-      <button className="icon-btn no-drag" onClick={(e) => menu.openBelow(e.currentTarget)} aria-label="Project menu" title="Projects and settings">
-        <Icon name="more" />
-      </button>
-      {menu.node(items)}
-    </>
-  )
-}
-
 export function Toolbar() {
   const tab = useUi(activeTab)
-  const { panelCollapsed, togglePanel } = useUi()
   const api = window.tracebit
   const id = tab?.id
 
   return (
-    <div className="toolbar drag">
+    <div className="toolbar">
       <button className="icon-btn no-drag" disabled={!tab?.canGoBack} onClick={() => id && api.tab.back(id)} aria-label="Back" title="Back (⌘[)">
         <Icon name="back" />
       </button>
@@ -179,10 +150,6 @@ export function Toolbar() {
       )}
       <AddressBar />
       <IdentityChip />
-      <button className={`icon-btn no-drag${panelCollapsed ? '' : ' on'}`} onClick={togglePanel} aria-label="Toggle security panel" title="Toggle security panel (⌘\)">
-        <Icon name="panel" />
-      </button>
-      <ProjectMenu />
     </div>
   )
 }

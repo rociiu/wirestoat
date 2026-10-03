@@ -57,7 +57,7 @@ export function RequestList({
   selectedId,
   onSelect,
   onContext,
-  emptyText = 'No requests yet. Browse in the page to the left, or loosen the filters.'
+  emptyText = 'No requests yet. Browse a target in the Browser (⌘B), or loosen the filters.'
 }: {
   emptyText?: string
   requests: NetworkRequest[]

@@ -153,4 +153,15 @@ describe('migrations', () => {
     expect(migrated.listAttempts(r.id)[0].identity?.name).toBe('No credentials')
     migrated.close()
   })
+
+  it('counts requests, sites and findings per project', () => {
+    const p = db.createProject('stats')
+    const q = db.createProject('empty')
+    db.saveRequests(p.id, [makeRequest({ url: 'https://a.test/1' }), makeRequest({ url: 'https://b.test/2' })])
+    db.createFinding(p.id, 'f', [])
+    const stats = db.projectStats()
+    expect(stats[p.id]).toMatchObject({ requests: 2, findings: 1 })
+    expect(stats[p.id].sites).toBe(2)
+    expect(stats[q.id]).toEqual({ requests: 0, sites: 0, findings: 0 })
+  })
 })

@@ -7,13 +7,12 @@ import { StartScreen } from './StartScreen'
  * element only reserves its rectangle and reports it, so the view can be
  * positioned over it.
  */
-export function PageArea() {
+export function PageArea({ hidden }: { hidden: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const tab = useUi(activeTab)
   const overlays = useUi((s) => s.overlays)
-  const { panelWidth, panelHeight, panelCollapsed, dock, maximized } = useUi()
-  // A maximized panel covers the whole page area.
-  const covered = maximized && !panelCollapsed
+  // Position can change without a size change (dock side, sidebar), so re-report on layout changes too.
+  const { browserDock, browserFraction, workspaceTab, sidebarCollapsed } = useUi()
 
   useEffect(() => {
     const el = ref.current
@@ -35,15 +34,15 @@ export function PageArea() {
       window.removeEventListener('resize', report)
       cancelAnimationFrame(raf)
     }
-  }, [panelWidth, panelHeight, panelCollapsed, dock, covered])
+  }, [browserDock, browserFraction, workspaceTab, sidebarCollapsed, hidden])
 
   useEffect(() => {
-    window.tracebit.layout.setPageVisible(overlays === 0 && !covered)
-  }, [overlays, covered])
+    window.tracebit.layout.setPageVisible(overlays === 0 && !hidden)
+  }, [overlays, hidden])
 
   const blank = !tab || tab.url === 'about:blank'
   return (
-    <div className={`page-area${covered ? ' covered' : ''}`} ref={ref}>
+    <div className="page-area" ref={ref}>
       {blank && <StartScreen />}
     </div>
   )
