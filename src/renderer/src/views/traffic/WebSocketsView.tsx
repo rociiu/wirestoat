@@ -7,6 +7,7 @@ import { useWs } from '@/wsStore'
 import { sendToDecoder } from '@/decoderStore'
 import { copyText } from '@/lib/clipboard'
 import { saveWsFrame } from '@/lib/evidence'
+import { addWsFrameToNote } from '@/lib/noteLinks'
 import { Icon } from '@/components/Icon'
 import { BodyView, Toggle } from '../network/parts'
 import { useAllRequests } from '../network/RequestSplit'
@@ -99,7 +100,8 @@ export function WebSocketsView({ lead }: { lead?: ReactNode }) {
                   <Icon name="copy" size={12} />
                 </button>
                 <button className="btn sm" onClick={() => sendToDecoder(selected.data)}>→ Decoder</button>
-                <button className="btn sm ghost" onClick={() => saveWsFrame(conn, selected)}>Save…</button>
+                <button className="btn sm ghost" onClick={() => saveWsFrame(conn, selected)}>Add to Finding…</button>
+                <button className="btn sm ghost" onClick={() => addWsFrameToNote(conn, selected)}>Add to Note…</button>
               </div>
               <div className="pane-scroll">
                 {selected.opcode === 2 ? (

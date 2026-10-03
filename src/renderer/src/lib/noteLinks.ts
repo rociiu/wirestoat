@@ -1,4 +1,4 @@
-import type { NetworkRequest, NoteLink, NoteLinkInput } from '@shared/types'
+import type { NetworkRequest, NoteLink, NoteLinkInput, WsFrame } from '@shared/types'
 import type { Endpoint } from '@shared/endpoints'
 import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
@@ -40,6 +40,14 @@ export function addEndpointToNote(e: Endpoint, label: string): void {
 
 export function addSiteToNote(host: string): void {
   addToNote({ kind: 'site', host, summary: host }, host)
+}
+
+export function addWsFrameToNote(conn: NetworkRequest, f: WsFrame): void {
+  const preview = f.opcode === 2 ? `binary, ${f.size} bytes` : f.data.replace(/\s+/g, ' ').slice(0, 120)
+  addToNote(
+    { kind: 'wsFrame', requestId: conn.id, seq: f.seq, summary: `${f.direction === 'sent' ? '→' : '←'} ${conn.host}${conn.path} #${f.seq}: ${preview}` },
+    `WebSocket message on ${conn.path}`
+  )
 }
 
 export function addFindingToNote(findingId: string, title: string): void {
