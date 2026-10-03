@@ -9,6 +9,7 @@ import { replayAsFromRequest, sendToReplay } from '@/replayStore'
 import { Icon } from '@/components/Icon'
 import { methodClass } from '@/lib/requests'
 import { endpointLabel, saveEndpoint } from '@/lib/evidence'
+import { addEndpointToNote } from '@/lib/noteLinks'
 import { RequestSplit, useAllRequests } from '../network/RequestSplit'
 import { MasterPane, matchesWords } from './MasterPane'
 
@@ -120,9 +121,8 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
             <button className="btn sm" onClick={() => void replayAsFromRequest(selected.requestIds[0])} title="Replay the most recent request as each identity">
               Replay As…
             </button>
-            <button className="btn sm ghost" onClick={() => saveEndpoint(selected)}>
-              Save…
-            </button>
+            <button className="btn sm ghost" onClick={() => saveEndpoint(selected)}>Add to Finding…</button>
+            <button className="btn sm ghost" onClick={() => addEndpointToNote(selected, endpointLabel(selected))}>Add to Note…</button>
           </div>
           <RequestSplit requests={requests} all={all} pageHost={selected.host} />
         </>

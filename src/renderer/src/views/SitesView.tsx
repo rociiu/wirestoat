@@ -4,6 +4,7 @@ import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { Menu, type MenuItem } from '@/components/Menu'
 import * as actions from '@/lib/actions'
+import { addSiteToNote } from '@/lib/noteLinks'
 import { formatAge } from '@shared/format'
 
 const SCOPE_LABEL: Record<Site['scope'], string> = { in: 'In scope', partial: 'Partly', out: 'Out', none: '—' }
@@ -32,7 +33,9 @@ export function SitesView() {
     { label: 'View Endpoints', onClick: () => open(s, 'endpoints') },
     { separator: true },
     { label: 'Add to Scope', disabled: s.scope === 'in', onClick: () => actions.addToScope(s.host) },
-    { label: 'Edit Scope…', onClick: () => openSettings('scope') }
+    { label: 'Edit Scope…', onClick: () => openSettings('scope') },
+    { separator: true },
+    { label: 'Add to Note…', onClick: () => addSiteToNote(s.host) }
   ]
 
   return (
