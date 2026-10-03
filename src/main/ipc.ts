@@ -31,6 +31,8 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
     },
     'project.stats': () => c.db.projectStats(),
     'project.remove': (id) => c.switchProject(() => c.workspace.remove(assertString(id, 'id'))),
+    'project.export': () => c.exportProject(),
+    'project.import': () => c.importProject(),
 
     'session.create': (name, ephemeral) => c.createSession(assertString(name, 'name'), !!ephemeral),
     'session.remove': (id) => c.removeSession(assertString(id, 'id')),

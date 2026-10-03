@@ -9,6 +9,8 @@ import { isInScope } from '@shared/scope'
 import { currentHost } from '@/lib/actions'
 import { saveSession } from '@/lib/evidence'
 import { addSessionToNote } from '@/lib/noteLinks'
+import { applyAppSnapshot } from '@/lib/snapshot'
+import { ipcMessage } from '@/replayStore'
 import { useOverlay } from './Menu'
 import { Icon } from './Icon'
 
@@ -154,6 +156,29 @@ function ProjectSettings() {
         <input className="input grow" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
         <button className="btn sm" type="submit" disabled={!name.trim() || name.trim() === project.name}>Rename</button>
       </form>
+      <div className="set-row">
+        <div className="grow">
+          <div>Export / import</div>
+          <div className="muted small">Save this project to a file, or import one as a new project. Captured auth headers are not exported.</div>
+        </div>
+        <button
+          className="btn sm"
+          onClick={() => void window.tracebit.project.export().then((r) => r && notify(`Exported to ${r.path}`)).catch((e) => notify(ipcMessage(e)))}
+        >
+          Export…
+        </button>
+        <button
+          className="btn sm"
+          onClick={() =>
+            void window.tracebit.project
+              .import()
+              .then((s) => s && (applyAppSnapshot(s), notify('Project imported')))
+              .catch((e) => notify(ipcMessage(e)))
+          }
+        >
+          Import…
+        </button>
+      </div>
       <div className="set-danger">
         <div className="grow">
           <div>Delete this project</div>

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { BaseWindow, session as electronSession, type BrowserWindow, type Session } from 'electron'
+import { BaseWindow, dialog, session as electronSession, type BrowserWindow, type Session } from 'electron'
+import { readFile, writeFile } from 'node:fs/promises'
 import type {
   AppSnapshot,
   BodyMatch,
@@ -310,6 +311,38 @@ export class Controller {
     const ses = electronSession.fromPartition(partitionFor(session))
     await Promise.allSettled([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()])
     return this.workspace.sessions
+  }
+
+  /** Write the current project to a JSON file the user chooses. Returns the path, or null if cancelled. */
+  async exportProject(): Promise<{ path: string } | null> {
+    const doc = this.db.exportProject(this.workspace.project.id)
+    const safe = this.workspace.project.name.replace(/[^\w.-]+/g, '-').slice(0, 60) || 'project'
+    const res = await dialog.showSaveDialog(this.ui, {
+      title: 'Export project',
+      defaultPath: `${safe}.tracebit.json`,
+      filters: [{ name: 'Tracebit project', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    await writeFile(res.filePath, JSON.stringify(doc, null, 2), 'utf8')
+    return { path: res.filePath }
+  }
+
+  /** Import a project from a JSON file the user chooses, then open it. Returns the snapshot, or null if cancelled. */
+  async importProject(): Promise<AppSnapshot | null> {
+    const res = await dialog.showOpenDialog(this.ui, {
+      title: 'Import project',
+      properties: ['openFile'],
+      filters: [{ name: 'Tracebit project', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    let raw: unknown
+    try {
+      raw = JSON.parse(await readFile(res.filePaths[0], 'utf8'))
+    } catch {
+      throw new Error('Could not read that file as JSON.')
+    }
+    const project = this.db.importProject(raw)
+    return this.switchProject(() => this.workspace.open(project.id))
   }
 
   switchProject(action: () => void): AppSnapshot {

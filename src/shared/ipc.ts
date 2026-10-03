@@ -48,6 +48,10 @@ export interface TracebitApi {
     rename(id: string, name: string): Promise<Project[]>
     remove(id: string): Promise<AppSnapshot>
     stats(): Promise<Record<string, ProjectStats>>
+    /** Save the current project to a file the user picks. Resolves to the path, or null if cancelled. */
+    export(): Promise<{ path: string } | null>
+    /** Import a project from a file the user picks and open it. Resolves to the new snapshot, or null if cancelled. */
+    import(): Promise<AppSnapshot | null>
   }
   session: {
     create(name: string, ephemeral: boolean): Promise<BrowserSession>
@@ -190,7 +194,7 @@ export const CH = {
 /** Request/response methods exposed through the preload bridge (allow-list). */
 export const INVOKE_METHODS = [
   'app.snapshot',
-  'project.create', 'project.open', 'project.rename', 'project.remove', 'project.stats',
+  'project.create', 'project.open', 'project.rename', 'project.remove', 'project.stats', 'project.export', 'project.import',
   'session.create', 'session.remove',
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',

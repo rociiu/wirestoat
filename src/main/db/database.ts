@@ -28,6 +28,7 @@ import type {
 import { sanitizeEnv, type EnvVar } from '@shared/env'
 import { sanitizeRules, type Rule } from '@shared/rules'
 import { sanitizeSiteStatus, type SiteStatusMap } from '@shared/sites'
+import { remapExport, sanitizeExport, EXPORT_VERSION, type ProjectExport } from '@shared/transfer'
 import { FINDING_STATUSES, MAX_STORED_BODY_BYTES } from '@shared/types'
 
 const SCHEMA = `
@@ -195,6 +196,68 @@ export class TracebitDb {
     this.run('DELETE FROM meta WHERE key = ?', `env:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `rules:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `sites:${id}`)
+  }
+
+  // ---- import / export ------------------------------------------------------
+
+  /** Serialize a whole project to a portable document (captured auth headers are excluded). */
+  exportProject(projectId: string): ProjectExport {
+    const replays = this.listReplays(projectId)
+    return {
+      version: EXPORT_VERSION,
+      exportedAt: Date.now(),
+      name: this.getProject(projectId)?.name ?? 'Project',
+      sessions: this.listSessions(projectId),
+      scope: this.listScope(projectId),
+      requests: this.listRequests(projectId, MAX_REQUESTS_PER_PROJECT),
+      replays,
+      attempts: replays.flatMap((r) => this.listAttempts(r.id)),
+      findings: this.listFindings(projectId),
+      notes: this.listNotes(projectId),
+      env: this.getEnv(projectId),
+      rules: this.getRules(projectId),
+      siteStatus: this.getSiteStatus(projectId),
+      intruderRuns: this.listIntruderRuns(projectId).map((s) => this.getIntruderRun(s.id)).filter((r): r is NonNullable<typeof r> => !!r)
+    }
+  }
+
+  /** Create a new project from an export document, regenerating every id. Returns the new project. */
+  importProject(raw: unknown): Project {
+    const doc = sanitizeExport(raw)
+    if (!doc) throw new Error('This file is not a Tracebit project export (or is from a newer version).')
+    const id = randomUUID()
+    const d = remapExport(doc, id, () => randomUUID())
+    const now = Date.now()
+    const project: Project = { id, name: `${d.name} (imported)`.slice(0, 200), createdAt: now, updatedAt: now }
+    this.tx(() => {
+      this.run('INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', project.id, project.name, now, now)
+      const sessions = d.sessions.length
+        ? d.sessions
+        : [{ id: randomUUID(), projectId: id, name: 'Default', color: SESSION_COLORS[0], ephemeral: false, createdAt: now }]
+      for (const s of sessions)
+        this.run('INSERT INTO sessions (id, project_id, name, color, ephemeral, created_at) VALUES (?, ?, ?, ?, ?, ?)', s.id, id, s.name, s.color, s.ephemeral ? 1 : 0, s.createdAt)
+      for (const r of d.scope)
+        this.run('INSERT INTO scope_rules (id, project_id, pattern, kind, enabled) VALUES (?, ?, ?, ?, ?)', r.id, id, r.pattern, r.kind, r.enabled ? 1 : 0)
+      const reqStmt = this.db.prepare(
+        'INSERT OR REPLACE INTO requests (id, project_id, session_id, tab_id, method, url, host, status, resource_type, timestamp, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      for (const r of d.requests)
+        reqStmt.run(r.id, id, r.sessionId, r.tabId, r.method, r.url, r.host, r.response?.status ?? null, r.resourceType, r.timestamp, JSON.stringify(r))
+      for (const r of d.replays)
+        this.run('INSERT INTO replay_requests (id, project_id, name, source_request_id, request, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', r.id, id, r.name, r.sourceRequestId ?? null, JSON.stringify(r.request), r.createdAt, r.updatedAt)
+      for (const a of d.attempts)
+        this.run('INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms, identity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', a.id, a.replayId, a.number, JSON.stringify(a.request), a.response ? JSON.stringify(a.response) : null, a.error ?? null, a.sentAt, a.durationMs, a.identity ? JSON.stringify(a.identity) : null)
+      for (const f of d.findings)
+        this.run('INSERT INTO findings (id, project_id, title, status, notes, tags, evidence, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', f.id, id, f.title, f.status, f.notes, JSON.stringify(f.tags), JSON.stringify(f.evidence), f.createdAt, f.updatedAt)
+      for (const n of d.notes)
+        this.run('INSERT INTO notes (id, project_id, title, body, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', n.id, id, n.title, n.body, JSON.stringify(n.links), n.createdAt, n.updatedAt)
+      for (const run of d.intruderRuns)
+        this.run('INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', run.id, id, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(run.results), run.results.length, run.createdAt)
+      if (d.env.length) this.setMeta(`env:${id}`, JSON.stringify(d.env))
+      if (d.rules.length) this.setMeta(`rules:${id}`, JSON.stringify(d.rules))
+      if (Object.keys(d.siteStatus).length) this.setMeta(`sites:${id}`, JSON.stringify(d.siteStatus))
+    })
+    return project
   }
 
   // ---- intruder runs --------------------------------------------------------
