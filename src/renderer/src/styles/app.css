@@ -1114,6 +1114,54 @@
   background: var(--warn);
 }
 
+/* ---- site triage -------------------------------------------------------- */
+.discover-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+}
+.discover-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.site-status {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+.site-status.new {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.site-status.known {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
+}
+.site-status.ignored {
+  color: var(--text-faint);
+}
+.data-table tbody tr.row-dim td {
+  opacity: 0.55;
+}
+.site-triage {
+  display: flex;
+  gap: 5px;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+.btn.xs {
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 /* ---- intercept ---------------------------------------------------------- */
 .dot.off {
   background: transparent;

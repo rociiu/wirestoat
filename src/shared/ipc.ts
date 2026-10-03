@@ -2,6 +2,7 @@ import type { Observation } from './observations'
 import type { InterceptState } from './intercept'
 import type { EnvVar } from './env'
 import type { Rule } from './rules'
+import type { SiteStatus, SiteStatusMap } from './sites'
 import type {
   AppSnapshot,
   BodyMatch,
@@ -102,6 +103,11 @@ export interface TracebitApi {
     get(): Promise<Rule[]>
     set(rules: Rule[]): Promise<Rule[]>
   }
+  sites: {
+    get(): Promise<SiteStatusMap>
+    /** Triage a site. `new` clears any stored status; `inScope` also adds a scope include. */
+    set(host: string, status: SiteStatus, inScope?: boolean): Promise<{ statuses: SiteStatusMap; scope: ScopeRule[] }>
+  }
   intercept: {
     state(): Promise<InterceptState>
     set(patch: { enabled?: boolean; onlyInScope?: boolean }): Promise<InterceptState>
@@ -187,6 +193,7 @@ export const INVOKE_METHODS = [
   'intruder.start', 'intruder.stop',
   'env.get', 'env.set',
   'rules.get', 'rules.set',
+  'sites.get', 'sites.set',
   'intercept.state', 'intercept.set', 'intercept.forward', 'intercept.drop', 'intercept.forwardAll',
   'identity.preview',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',

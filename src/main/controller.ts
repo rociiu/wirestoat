@@ -19,6 +19,7 @@ import type {
 } from '@shared/types'
 import { CH, type ShortcutName } from '@shared/ipc'
 import { hasScope, isInScope } from '@shared/scope'
+import type { SiteStatus, SiteStatusMap } from '@shared/sites'
 import { applyCredentials, pickSeenHeaders, type Credentials } from '@shared/identity'
 import { observe, type Observation } from '@shared/observations'
 import { replayFromCaptured, replayName } from '@shared/replay'
@@ -152,6 +153,19 @@ export class Controller {
     return this.db.getRules(this.workspace.project.id)
   }
 
+  // ---- site triage -------------------------------------------------------------
+
+  /** Mark a site known/ignored (or `new` to clear). `inScope` also adds a scope include. */
+  setSiteStatus(host: string, status: SiteStatus, inScope: boolean): { statuses: SiteStatusMap; scope: ScopeRule[] } {
+    const map = this.db.getSiteStatus(this.workspace.project.id)
+    if (status === 'new') delete map[host]
+    else map[host] = { status, at: Date.now() }
+    const statuses = this.db.setSiteStatus(this.workspace.project.id, map)
+    let scope = this.workspace.scope
+    if (inScope && !isInScope(scope, `https://${host}/`)) scope = this.addScope(host, 'include')
+    return { statuses, scope }
+  }
+
   // ---- intercept -------------------------------------------------------------
 
   interceptState(): InterceptState {
@@ -260,7 +274,8 @@ export class Controller {
       requests: this.traffic.all(),
       replays: this.db.listReplays(this.workspace.project.id),
       findings: this.db.listFindings(this.workspace.project.id),
-      notes: this.db.listNotes(this.workspace.project.id)
+      notes: this.db.listNotes(this.workspace.project.id),
+      siteStatus: this.db.getSiteStatus(this.workspace.project.id)
     }
   }
 
@@ -696,6 +711,8 @@ export class Controller {
         void this.syncFetch()
         return saved
       },
+      'sites.get': () => this.db.getSiteStatus(this.workspace.project.id),
+      'sites.set': (host, status, inScope) => this.setSiteStatus(str(host, 'host'), status as SiteStatus, inScope === true),
       'intercept.state': () => this.interceptState(),
       'intercept.set': (patch) => this.setIntercept(patch ?? {}),
       'intercept.forward': (id, edited) => this.forwardIntercepted(str(id, 'id'), edited ?? undefined),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSites, siteOf } from '../src/shared/sites'
+import { buildSites, sanitizeSiteStatus, siteOf } from '../src/shared/sites'
 import type { ScopeRule } from '../src/shared/types'
 import { makeRequest } from './helpers'
 
@@ -25,5 +25,19 @@ describe('sites', () => {
     const sites = buildSites(reqs, [rule('api.example.com')])
     expect(sites.find((s) => s.host === 'api.example.com')?.scope).toBe('in')
     expect(sites.find((s) => s.host === 'cdn.example.com')?.scope).toBe('out')
+  })
+
+  it('applies triage status, defaulting unknown hosts to new', () => {
+    const reqs = [makeRequest({ url: 'https://a.example.com/' }), makeRequest({ url: 'https://b.example.com/' })]
+    const sites = buildSites(reqs, [], { 'a.example.com': { status: 'known', at: 1 } })
+    expect(sites.find((s) => s.host === 'a.example.com')?.status).toBe('known')
+    expect(sites.find((s) => s.host === 'b.example.com')?.status).toBe('new')
+  })
+
+  it('sanitizes stored triage, dropping malformed entries', () => {
+    expect(sanitizeSiteStatus({ 'a.com': { status: 'known', at: 5 }, 'b.com': { status: 'bogus' }, 'c.com': 7 })).toEqual({
+      'a.com': { status: 'known', at: 5 }
+    })
+    expect(sanitizeSiteStatus(null)).toEqual({})
   })
 })

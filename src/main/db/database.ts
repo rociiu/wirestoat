@@ -23,6 +23,7 @@ import type {
 } from '@shared/types'
 import { sanitizeEnv, type EnvVar } from '@shared/env'
 import { sanitizeRules, type Rule } from '@shared/rules'
+import { sanitizeSiteStatus, type SiteStatusMap } from '@shared/sites'
 import { FINDING_STATUSES, MAX_STORED_BODY_BYTES } from '@shared/types'
 
 const SCHEMA = `
@@ -181,6 +182,23 @@ export class TracebitDb {
     this.run('DELETE FROM projects WHERE id = ?', id)
     this.run('DELETE FROM meta WHERE key = ?', `env:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `rules:${id}`)
+    this.run('DELETE FROM meta WHERE key = ?', `sites:${id}`)
+  }
+
+  // ---- site triage (stored in meta; no schema change) -----------------------
+
+  getSiteStatus(projectId: string): SiteStatusMap {
+    try {
+      return sanitizeSiteStatus(JSON.parse(this.getMeta(`sites:${projectId}`) ?? '{}'))
+    } catch {
+      return {}
+    }
+  }
+
+  setSiteStatus(projectId: string, statuses: SiteStatusMap): SiteStatusMap {
+    const clean = sanitizeSiteStatus(statuses)
+    this.setMeta(`sites:${projectId}`, JSON.stringify(clean))
+    return clean
   }
 
   // ---- rules (stored in meta; no schema change) -----------------------------

@@ -412,6 +412,8 @@ export interface AppSnapshot {
   replays: ReplayRequest[]
   findings: Finding[]
   notes: Note[]
+  /** Persisted site triage (host → known/ignored). Hosts absent are `new`. */
+  siteStatus: import('./sites').SiteStatusMap
 }
 
 export const MAX_STORED_BODY_BYTES = 256 * 1024

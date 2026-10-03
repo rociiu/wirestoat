@@ -1,5 +1,6 @@
 import { useEnv } from '@/envStore'
 import { useRules } from '@/rulesStore'
+import { useSites } from '@/sitesStore'
 import type { AppSnapshot } from '@shared/types'
 import { useNet } from '@/netStore'
 import { useReplay } from '@/replayStore'
@@ -24,6 +25,7 @@ export function applyAppSnapshot(s: AppSnapshot): void {
   useWs.getState().reset()
   useNotebook.getState().init(s.findings)
   useNotes.getState().init(s.notes)
+  useSites.getState().init(s.siteStatus)
 }
 
 let changing = false
