@@ -30,8 +30,20 @@ export interface Rule {
   id: string
   name: string
   enabled: boolean
+  /** Also apply this rule to live browser traffic (via Fetch interception), not just tool requests. */
+  live: boolean
   match: RuleMatch
   actions: RuleAction[]
+}
+
+/** The enabled rules that should modify live browser traffic. */
+export function liveRules(rules: Rule[]): Rule[] {
+  return rules.filter((r) => r.enabled && r.live)
+}
+
+/** Whether any rule asks to modify live browser traffic (so Fetch must be enabled). */
+export function hasLiveRules(rules: Rule[]): boolean {
+  return rules.some((r) => r.enabled && r.live)
 }
 
 function hostOf(url: string): string {
@@ -92,6 +104,7 @@ export function sanitizeRules(v: unknown): Rule[] {
       id: r.id,
       name: String(r.name).slice(0, 120),
       enabled: r.enabled !== false,
+      live: r.live === true,
       match: {
         host: typeof r.match.host === 'string' ? r.match.host.trim() : '',
         pathContains: typeof r.match.pathContains === 'string' ? r.match.pathContains : '',

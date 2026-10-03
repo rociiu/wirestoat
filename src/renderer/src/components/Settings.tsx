@@ -207,13 +207,13 @@ function RulesSettings() {
   const dirty = JSON.stringify(list) !== JSON.stringify(rules)
   const patch = (i: number, fn: (r: Rule) => Rule) => setList(list.map((r, j) => (j === i ? fn(r) : r)))
   const add = () =>
-    setList([...list, { id: randomId(), name: `Rule ${list.length + 1}`, enabled: true, match: { host: '', pathContains: '', methods: [] }, actions: [{ type: 'setHeader', name: '', value: '' }] }])
+    setList([...list, { id: randomId(), name: `Rule ${list.length + 1}`, enabled: true, live: false, match: { host: '', pathContains: '', methods: [] }, actions: [{ type: 'setHeader', name: '', value: '' }] }])
 
   return (
     <>
       <p className="muted small" style={{ marginTop: 0 }}>
         Rules rewrite requests sent from <b>Repeater, Replay As and Intruder</b> before they go out — matched by host, path and method, modifying request
-        headers. They do not yet alter live browser traffic. Each sent request records which rules were applied.
+        headers. Each sent request records which rules were applied. Enable <b>Live</b> on a rule to also rewrite the browser's own traffic as it leaves (via Fetch interception).
       </p>
       <div className="rules-list">
         {list.map((r, i) => (
@@ -221,6 +221,10 @@ function RulesSettings() {
             <div className="rule-head">
               <input type="checkbox" checked={r.enabled} onChange={(e) => patch(i, (x) => ({ ...x, enabled: e.target.checked }))} aria-label="Enabled" />
               <input className="input" value={r.name} spellCheck={false} onChange={(e) => patch(i, (x) => ({ ...x, name: e.target.value }))} />
+              <label className="check-sm" title="Also apply this rule to the browser's own live traffic">
+                <input type="checkbox" checked={r.live} onChange={(e) => patch(i, (x) => ({ ...x, live: e.target.checked }))} />
+                Live
+              </label>
               <button className="icon-btn sm" aria-label="Delete rule" onClick={() => setList(list.filter((_, j) => j !== i))}><Icon name="trash" size={13} /></button>
             </div>
             <div className="rule-match">

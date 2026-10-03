@@ -25,7 +25,7 @@ export function StatusBar() {
         <span className="num">{total}</span>
       </button>
       {ruleN > 0 && (
-        <button className="st-item warn" onClick={() => openSettings('rules')} title="Rules are rewriting outgoing Repeater / Intruder requests">
+        <button className="st-item warn" onClick={() => openSettings('rules')} title="Rules are rewriting outgoing requests (and live browser traffic for rules marked Live)">
           {ruleN} rule{ruleN === 1 ? '' : 's'} active
         </button>
       )}

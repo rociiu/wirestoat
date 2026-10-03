@@ -25,7 +25,7 @@ import { replayFromCaptured, replayName } from '@shared/replay'
 import { parseRawRequest } from '@shared/http'
 import { continueOverrides, headersFromCdp, shouldPause, type InterceptedRequest, type InterceptState } from '@shared/intercept'
 import { resolveRequest, substitute, type EnvVar } from '@shared/env'
-import { applyRules, type Rule } from '@shared/rules'
+import { applyRules, hasLiveRules, liveRules, type Rule } from '@shared/rules'
 import type { Note, NoteLinkInput } from '@shared/types'
 import { applyPayload, countPositions, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
 import { partitionFor } from './browser/security'
@@ -130,7 +130,7 @@ export class Controller {
     })
     this.captures.set(tab.id, capture)
     await capture.start()
-    if (this.intercept.enabled) await capture.setIntercept(true)
+    if (this.fetchOn()) await capture.setIntercept(true)
   }
 
   private onTabDetached(tab: ManagedTab): void {
@@ -158,6 +158,17 @@ export class Controller {
     return { ...this.intercept, queue: [...this.paused.values()].map((p) => p.item) }
   }
 
+  /** Fetch must be enabled on every tab when Intercept is on, or when a rule targets live traffic. */
+  private fetchOn(): boolean {
+    return this.intercept.enabled || hasLiveRules(this.rules())
+  }
+
+  /** Bring every tab's Fetch state in line with {@link fetchOn} (after a rules or Intercept change). */
+  private async syncFetch(): Promise<void> {
+    const on = this.fetchOn()
+    await Promise.all([...this.captures.values()].map((c) => c.setIntercept(on)))
+  }
+
   private broadcastIntercept(): void {
     this.send(CH.intercept, this.interceptState())
   }
@@ -176,8 +187,12 @@ export class Controller {
         onlyInScope: this.intercept.onlyInScope,
         queued: this.paused.size
       })
+    const original: ReplayRequestSnapshot = { method: req.method ?? 'GET', url, headers: headersFromCdp(req.headers), body: req.postData ?? '' }
     if (!hold) {
-      void capture.continuePaused(params.requestId, cdpSession, null).catch(() => {})
+      // Live traffic still flows through here whenever Fetch is on; apply any live rules on the wire.
+      const live = liveRules(this.rules())
+      const overrides = live.length ? continueOverrides(original, applyRules(original, live).request) : null
+      void capture.continuePaused(params.requestId, cdpSession, overrides).catch(() => {})
       return
     }
     const item: InterceptedRequest = {
@@ -185,7 +200,7 @@ export class Controller {
       tabId: tab.id,
       sessionId: tab.sessionId,
       resourceType: params.resourceType ?? 'Other',
-      request: { method: req.method ?? 'GET', url, headers: headersFromCdp(req.headers), body: req.postData ?? '' },
+      request: original,
       pausedAt: Date.now()
     }
     this.paused.set(item.id, { item, cdpId: params.requestId, cdpSession })
@@ -198,7 +213,8 @@ export class Controller {
       this.intercept.enabled = patch.enabled
       // Turning Intercept off must never strand requests: release everything first.
       if (!patch.enabled) await this.forwardAll()
-      await Promise.all([...this.captures.values()].map((c) => c.setIntercept(patch.enabled!)))
+      // Fetch may need to stay on for live-traffic rules even when Intercept is off.
+      await this.syncFetch()
     }
     this.broadcastIntercept()
     return this.interceptState()
@@ -675,7 +691,11 @@ export class Controller {
       'env.get': () => this.env(),
       'env.set': (vars) => this.db.setEnv(this.workspace.project.id, vars as EnvVar[]),
       'rules.get': () => this.rules(),
-      'rules.set': (rules) => this.db.setRules(this.workspace.project.id, rules as Rule[]),
+      'rules.set': (rules) => {
+        const saved = this.db.setRules(this.workspace.project.id, rules as Rule[])
+        void this.syncFetch()
+        return saved
+      },
       'intercept.state': () => this.interceptState(),
       'intercept.set': (patch) => this.setIntercept(patch ?? {}),
       'intercept.forward': (id, edited) => this.forwardIntercepted(str(id, 'id'), edited ?? undefined),

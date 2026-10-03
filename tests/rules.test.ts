@@ -5,6 +5,7 @@ const rule = (over: Partial<Rule> = {}): Rule => ({
   id: 'r1',
   name: 'Test',
   enabled: true,
+  live: false,
   match: { host: '', pathContains: '', methods: [] },
   actions: [{ type: 'setHeader', name: 'X-Test', value: '1' }],
   ...over
