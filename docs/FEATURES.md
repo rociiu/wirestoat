@@ -1,5 +1,9 @@
 # Tracebit — Feature Roadmap
 
+> **This file is the long-range roadmap and rationale, not the current state.**
+> For what the app actually does today (checkable by hand), see **[IMPLEMENTED.md](IMPLEMENTED.md)**;
+> for the redesign history and deferred items see **[REDESIGN-PLAN.md](REDESIGN-PLAN.md)**.
+
 > **A security-first browser that understands how web applications work.**
 
 Tracebit combines browser context, application state, JavaScript execution, network traffic, identities, storage, and security testing into one workspace.

@@ -35,6 +35,11 @@ response, initiator, timing) and joins them.
   (`layout.setPageBounds`); it never touches page content. Only the active tab's view is attached.
   Overlays (menus, dialogs) hide the native view while open, because native views sit above HTML.
 * A blank tab hides its view so Tracebit's start screen shows through.
+* **Detached browser** — `TabManager.setDetached` re-parents the active view into its own
+  `BrowserWindow`; `layout()` is window-aware (it targets the detached window, sized to its content, or
+  the main window). The view is detached from the old window before any teardown, so page state
+  survives the move and the re-dock. Closing the detached window, switching project (`closeAll`) or
+  closing the app re-docks automatically.
 
 ## Security boundaries
 
@@ -83,14 +88,20 @@ chain only shows what is actually known. Richer correlation (e.g. event listener
 
 ## Data model (`src/shared/types.ts`)
 
-`Project` 1—* `BrowserSession`, `ScopeRule`, `ReplayRequest`; `ReplayRequest` 1—* `ReplayAttempt`;
-`BrowserTab` belongs to a session; `NetworkRequest` (id, tabId, sessionId, request, `RequestInitiator`,
-optional `NetworkResponse`, `inScope`) is stored per project. Everything is plain JSON.
+`Project` 1—* `BrowserSession`, `ScopeRule`, `ReplayRequest`, `Finding`, `Note`, `IntruderRun`,
+`Sequence`; `ReplayRequest` 1—* `ReplayAttempt`; `BrowserTab` belongs to a session; `NetworkRequest`
+(id, tabId, sessionId, request, `RequestInitiator`, optional `NetworkResponse`, `inScope`) is stored
+per project. A `Sequence` holds ordered `SequenceStep`s, each with a request and `Extraction`s.
+Everything is plain JSON.
 
 SQLite tables: `projects`, `sessions`, `scope_rules`, `requests`, `replay_requests`,
-`replay_attempts`, `meta` (foreign keys with cascade). Limits: 20,000 requests/project (oldest pruned),
-inline request bodies capped at 32 KB, Replay response bodies at 256 KB.
-`node:sqlite` is synchronous; all writes are small batched transactions, so it stays off the hot path.
+`replay_attempts`, `findings`, `notes`, `identity_auth`, `intruder_runs`, `sequences`, and `meta`
+(foreign keys with cascade). Schema-free per-project settings live in `meta` under keys `env:<id>`
+(environment variables), `rules:<id>` (match/modify rules) and `sites:<id>` (site triage). Schema is
+additive: `CREATE TABLE IF NOT EXISTS` runs every boot, plus `ALTER TABLE ADD COLUMN` in `migrate()`.
+Limits: 20,000 requests/project (oldest pruned), 50 Intruder runs/project, inline request bodies
+capped at 32 KB, Replay/response bodies at 256 KB. `node:sqlite` is synchronous; all writes are small
+batched transactions, so it stays off the hot path.
 
 ## Scope
 
@@ -133,7 +144,12 @@ such as `Date` always differ). Replay As refuses to run without a scope or again
 * **WebSocket frames** come from CDP `Network.webSocketFrameSent/Received` via the recorder into
   `WsFrameStore` (memory only, capped) and reach the UI in batches on their own channel.
 * **Findings** live in the `findings` table; evidence is stored with a human summary so it stays readable
-  after the request or attempt it points to is gone. Screenshots are JPEGs from `capturePage`.
+  after the request or attempt it points to is gone. Evidence kinds: request, Replay attempt, Replay As
+  run, endpoint, WebSocket message, observation, screenshot and **session**. Screenshots are JPEGs from
+  `capturePage`.
+* **Notes** (`notes` table) are a separate free-form object with typed **links** reusing the evidence
+  object kinds plus `finding` and `site`; each link carries a stored summary. "Add to Note…" is on every
+  object menu. `shared/notebook.ts` holds the label maps and Markdown export.
 
 ## Observations
 
@@ -148,14 +164,63 @@ then *notice* before *info*. Nothing is ever sent to the target.
 (case-insensitive) and either a structural JSON diff (paths like `nested.x[1]`; added/removed/changed)
 or an LCS line diff; the UI renders line diffs side by side.
 
+## Intercept, environment, rules
+
+* **Intercept** (`shared/intercept.ts`) is global state on the controller, applied to every tab via CDP
+  `Fetch` at the request stage. `shouldPause` decides what is held (Document/XHR/Fetch, in-scope by
+  default, queue capped at `MAX_QUEUE`); the rest continues at once. Held requests are forwarded with
+  `continueOverrides` (only changed fields). Fetch is enabled whenever Intercept is on **or** a Live
+  rule exists (`fetchOn`/`syncFetch`).
+* **Environment** (`shared/env.ts`): `{{name}}` resolution (`substitute`, `resolveRequest` which throws
+  on an undefined variable). **Rules** (`shared/rules.ts`): `ruleMatches` + `applyRules` (set/remove
+  header); `liveRules`/`hasLiveRules` select rules that also rewrite live browser traffic in `onPaused`.
+  Both are stored per project in `meta` (no schema change) and applied after `{{var}}` resolution to
+  Repeater, Replay As, Intruder and Automate requests.
+
+## Sites
+
+`shared/sites.ts` derives `Site[]` from captured hosts with a scope state (in/partial/out/none) and a
+**triage** state (`new`/`known`/`ignored`) read from a per-project `meta` map (`SiteStatusMap`,
+`sanitizeSiteStatus`). `shared/sitemap.ts` builds the per-site collapsing path tree.
+
+## Intruder
+
+`shared/intruder.ts` is pure: `markedSpans`/`addMark`/`applyPayloads` handle multiple `§…§` positions,
+and `planJobs` expands an attack into jobs — **sniper** (vary one position at a time), **pitchfork**
+(zip per-position lists) or **cluster bomb** (cartesian product), capped at `MAX_PAYLOADS`;
+`summarizeResults` flags status/length/timing outliers. The controller runs jobs sequentially through
+`HttpEngine`, applying env + rules per job, and persists each finished run to `intruder_runs`
+(config + results, pruned per project). `summarizeResults` and the plan helpers are unit-tested.
+
+## Automate (sequences)
+
+`shared/sequence.ts` is pure: `extractValue` pulls a value from a response (header / JSON dot-path /
+regex group / status), `applyExtractions` collects a step's captures, `unresolvedVars` warns about
+`{{vars}}` used before they are produced, `sanitizeSteps` validates stored steps. The controller's
+`execSequence` runs steps in order, carrying a variable map (seeded from the project environment and
+grown by each step's extractions), resolving env + rules and scope-checking per step, aborting on the
+first real failure, and streaming per-step results on `CH.sequence`. Sequences persist in `sequences`.
+
+## Import / export
+
+`shared/transfer.ts` is pure: `sanitizeExport` validates a file into a `ProjectExport`; `remapExport`
+regenerates every id and rewrites all cross-references (session↔request, replay↔attempt, evidence /
+note-link targets, Intruder-run↔replay, sequence/step ids) so a document can be imported repeatedly
+without colliding. `db.exportProject`/`importProject` do the faithful round-trip in one transaction;
+captured auth headers (`identity_auth`) are deliberately not exported. Native file dialogs live in the
+controller (`exportProject`/`importProject`).
+
 ## Testing
 
 Vitest, Node environment: filters, scope, JWT, diff, HTTP/curl/raw parsing, pretty-printing,
 initiator chains, the CDP `NetworkRecorder` (redirects, concurrency, extra-info ordering, pruning), the
 `TrafficStore` batching, the LRU cache, the SQLite repository (projects, scope, request upserts/pruning,
-Replay numbering/caps/cascades), `Workspace`, and the HTTP client against a local server. The Electron
-shell itself is verified manually (see README's demo target); `TabCapture`/`ElectronCdp` are thin and
-sit behind the `CdpTransport` interface.
+Replay numbering/caps/cascades, findings, Intruder runs, sequences), `Workspace`, the HTTP client
+against a local server, and the newer pure modules: `sites`, `intercept`, `env`, `rules`, `sitemap`,
+`decode`, `intruder` (markers, multi-position planning, outliers), `sequence` (extraction, unresolved
+vars), and `transfer` (export sanitize / id remap / DB round-trip). The Electron shell itself — tab
+rendering, the detached window, live intercept/rules on browser traffic — is verified manually (see
+README's demo target); `TabCapture`/`ElectronCdp` are thin and sit behind the `CdpTransport` interface.
 
 ## Extension seams
 
