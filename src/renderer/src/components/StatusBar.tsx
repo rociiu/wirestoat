@@ -2,6 +2,7 @@ import { hasScope } from '@shared/scope'
 import { activeTab, useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useIntercept } from '@/interceptStore'
+import { useRules, activeRuleCount } from '@/rulesStore'
 
 /**
  * State only — no tools live here. Every item shows one piece of context
@@ -14,6 +15,7 @@ export function StatusBar() {
   const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
   const rules = scope.filter((r) => r.enabled).length
   const intercept = useIntercept()
+  const ruleN = activeRuleCount(useRules((s) => s.rules))
 
   return (
     <footer className="statusbar">
@@ -22,6 +24,11 @@ export function StatusBar() {
         Capturing
         <span className="num">{total}</span>
       </button>
+      {ruleN > 0 && (
+        <button className="st-item warn" onClick={() => openSettings('rules')} title="Rules are rewriting outgoing Repeater / Intruder requests">
+          {ruleN} rule{ruleN === 1 ? '' : 's'} active
+        </button>
+      )}
       <button className={`st-item${intercept.enabled ? ' warn' : ''}`} onClick={() => (intercept.enabled ? intercept.setOpen(true) : void intercept.toggle())} title="Intercept (⌘I)">
         Intercept: {intercept.enabled ? `ON${intercept.queue.length ? ` · ${intercept.queue.length} held` : ''}` : 'OFF'}
       </button>

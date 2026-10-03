@@ -19,6 +19,7 @@ import type {
   ScopeRule
 } from '@shared/types'
 import { sanitizeEnv, type EnvVar } from '@shared/env'
+import { sanitizeRules, type Rule } from '@shared/rules'
 import { FINDING_STATUSES, MAX_STORED_BODY_BYTES } from '@shared/types'
 
 const SCHEMA = `
@@ -171,6 +172,23 @@ export class TracebitDb {
   removeProject(id: string): void {
     this.run('DELETE FROM projects WHERE id = ?', id)
     this.run('DELETE FROM meta WHERE key = ?', `env:${id}`)
+    this.run('DELETE FROM meta WHERE key = ?', `rules:${id}`)
+  }
+
+  // ---- rules (stored in meta; no schema change) -----------------------------
+
+  getRules(projectId: string): Rule[] {
+    try {
+      return sanitizeRules(JSON.parse(this.getMeta(`rules:${projectId}`) ?? '[]'))
+    } catch {
+      return []
+    }
+  }
+
+  setRules(projectId: string, rules: Rule[]): Rule[] {
+    const clean = sanitizeRules(rules)
+    this.setMeta(`rules:${projectId}`, JSON.stringify(clean))
+    return clean
   }
 
   // ---- environment variables (stored in meta; no schema change) -------------

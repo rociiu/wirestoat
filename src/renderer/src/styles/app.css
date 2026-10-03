@@ -1351,3 +1351,47 @@
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+/* ---- rules settings ---------------------------------------------------- */
+.rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rule-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-input);
+}
+.rule-card.off {
+  opacity: 0.55;
+}
+.rule-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rule-head .input {
+  flex: 1;
+  font-weight: 600;
+}
+.rule-match,
+.rule-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rule-match .input,
+.rule-action .input {
+  flex: 1;
+  min-width: 0;
+}
+.rule-match > .small,
+.rule-action > .small {
+  width: 32px;
+  flex: none;
+}

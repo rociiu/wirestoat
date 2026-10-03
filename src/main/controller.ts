@@ -25,6 +25,7 @@ import { replayFromCaptured, replayName } from '@shared/replay'
 import { parseRawRequest } from '@shared/http'
 import { continueOverrides, headersFromCdp, shouldPause, type InterceptedRequest, type InterceptState } from '@shared/intercept'
 import { resolveRequest, substitute, type EnvVar } from '@shared/env'
+import { applyRules, type Rule } from '@shared/rules'
 import { applyPayload, countPositions, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
@@ -144,6 +145,10 @@ export class Controller {
 
   env(): EnvVar[] {
     return this.db.getEnv(this.workspace.project.id)
+  }
+
+  rules(): Rule[] {
+    return this.db.getRules(this.workspace.project.id)
   }
 
   // ---- intercept -------------------------------------------------------------
@@ -409,8 +414,8 @@ export class Controller {
 
   async sendReplay(id: string, request: ReplayRequestSnapshot): Promise<ReplayAttempt> {
     this.db.updateReplay(id, { request })
-    // The tab keeps `{{vars}}`; the attempt records what actually went out.
-    const resolved = resolveRequest(request, this.env())
+    // The tab keeps `{{vars}}`; the attempt records what actually went out (after vars and rules).
+    const resolved = applyRules(resolveRequest(request, this.env()), this.rules()).request
     const sentAt = Date.now()
     const result = await this.engine.send(resolved)
     return this.db.addAttempt(id, { request: resolved, response: result.response, error: result.error, sentAt, durationMs: result.durationMs })
@@ -447,7 +452,7 @@ export class Controller {
    * several identities' credentials, so it is an active tool.
    */
   async replayAs(id: string, template: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]> {
-    const request = resolveRequest(template, this.env())
+    const request = applyRules(resolveRequest(template, this.env()), this.rules()).request
     let url: URL
     try {
       url = new URL(request.url)
@@ -546,7 +551,7 @@ export class Controller {
         const sentAt = Date.now()
         let result: IntruderResult
         try {
-          const request = resolveRequest(parseRawRequest(applyPayload(config.rawTemplate, payload, config.encode), config.baseUrl), this.env())
+          const request = applyRules(resolveRequest(parseRawRequest(applyPayload(config.rawTemplate, payload, config.encode), config.baseUrl), this.env()), this.rules()).request
           if (!isInScope(scope, request.url)) {
             result = { id: randomUUID(), index: i, payload, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
           } else {
@@ -660,6 +665,8 @@ export class Controller {
       'replay.remove': (id) => this.db.removeReplay(str(id, 'id')),
       'env.get': () => this.env(),
       'env.set': (vars) => this.db.setEnv(this.workspace.project.id, vars as EnvVar[]),
+      'rules.get': () => this.rules(),
+      'rules.set': (rules) => this.db.setRules(this.workspace.project.id, rules as Rule[]),
       'intercept.state': () => this.interceptState(),
       'intercept.set': (patch) => this.setIntercept(patch ?? {}),
       'intercept.forward': (id, edited) => this.forwardIntercepted(str(id, 'id'), edited ?? undefined),

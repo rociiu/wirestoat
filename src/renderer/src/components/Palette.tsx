@@ -90,6 +90,8 @@ function commands(): Command[] {
       ? [{ group: 'Scope', label: `Add ${host} to scope`, run: () => actions.addToScope(host) }]
       : []),
     { group: 'Scope', label: 'Edit scope…', run: () => ui.openSettings('scope') },
+    { group: 'Project', label: 'Environment variables…', run: () => ui.openSettings('environment') },
+    { group: 'Project', label: 'Rules…', detail: 'Rewrite outgoing requests', run: () => ui.openSettings('rules') },
 
     ...ui.sessions
       .filter((s) => s.id !== identity?.id)

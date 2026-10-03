@@ -1,5 +1,8 @@
 import { useEnv } from '@/envStore'
 import { VAR_NAME_RE, type EnvVar } from '@shared/env'
+import { useRules } from '@/rulesStore'
+import { randomId } from '@/lib/id'
+import type { Rule, RuleAction } from '@shared/rules'
 import { useEffect, useState } from 'react'
 import { useUi, type SettingsSection } from '@/store'
 import { isInScope } from '@shared/scope'
@@ -11,6 +14,7 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
   { id: 'scope', label: 'Scope', hint: 'Hosts you are authorized to test' },
   { id: 'identities', label: 'Identities', hint: 'Isolated browser profiles' },
   { id: 'environment', label: 'Environment', hint: '{{variables}} for requests' },
+  { id: 'rules', label: 'Rules', hint: 'Rewrite outgoing tool requests' },
   { id: 'project', label: 'Project', hint: 'Name and local data' }
 ]
 
@@ -194,6 +198,70 @@ function EnvironmentSettings() {
   )
 }
 
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+
+function RulesSettings() {
+  const { rules, save } = useRules()
+  const [list, setList] = useState(rules)
+  useEffect(() => setList(rules), [rules])
+  const dirty = JSON.stringify(list) !== JSON.stringify(rules)
+  const patch = (i: number, fn: (r: Rule) => Rule) => setList(list.map((r, j) => (j === i ? fn(r) : r)))
+  const add = () =>
+    setList([...list, { id: randomId(), name: `Rule ${list.length + 1}`, enabled: true, match: { host: '', pathContains: '', methods: [] }, actions: [{ type: 'setHeader', name: '', value: '' }] }])
+
+  return (
+    <>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Rules rewrite requests sent from <b>Repeater, Replay As and Intruder</b> before they go out — matched by host, path and method, modifying request
+        headers. They do not yet alter live browser traffic. Each sent request records which rules were applied.
+      </p>
+      <div className="rules-list">
+        {list.map((r, i) => (
+          <div className={`rule-card${r.enabled ? '' : ' off'}`} key={r.id}>
+            <div className="rule-head">
+              <input type="checkbox" checked={r.enabled} onChange={(e) => patch(i, (x) => ({ ...x, enabled: e.target.checked }))} aria-label="Enabled" />
+              <input className="input" value={r.name} spellCheck={false} onChange={(e) => patch(i, (x) => ({ ...x, name: e.target.value }))} />
+              <button className="icon-btn sm" aria-label="Delete rule" onClick={() => setList(list.filter((_, j) => j !== i))}><Icon name="trash" size={13} /></button>
+            </div>
+            <div className="rule-match">
+              <span className="muted small">If</span>
+              <input className="input mono" placeholder="host  *.example.com" value={r.match.host} spellCheck={false} onChange={(e) => patch(i, (x) => ({ ...x, match: { ...x.match, host: e.target.value } }))} />
+              <input className="input mono" placeholder="path contains  /api/" value={r.match.pathContains} spellCheck={false} onChange={(e) => patch(i, (x) => ({ ...x, match: { ...x.match, pathContains: e.target.value } }))} />
+              <select className="select sm" value={r.match.methods[0] ?? ''} onChange={(e) => patch(i, (x) => ({ ...x, match: { ...x.match, methods: e.target.value ? [e.target.value] : [] } }))} aria-label="Method">
+                <option value="">Any method</option>
+                {METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+            {r.actions.map((a, ai) => {
+              const setAction = (fn: (x: RuleAction) => RuleAction) => patch(i, (x) => ({ ...x, actions: x.actions.map((y, k) => (k === ai ? fn(y) : y)) }))
+              return (
+                <div className="rule-action" key={ai}>
+                  <span className="muted small">then</span>
+                  <select className="select sm" value={a.type} onChange={(e) => setAction((x) => ({ ...x, type: e.target.value as RuleAction['type'] }))}>
+                    <option value="setHeader">Set header</option>
+                    <option value="removeHeader">Remove header</option>
+                  </select>
+                  <input className="input mono" placeholder="Header" value={a.name} spellCheck={false} onChange={(e) => setAction((x) => ({ ...x, name: e.target.value }))} />
+                  {a.type === 'setHeader' && <input className="input mono" placeholder="Value  (supports {{vars}})" value={a.value} spellCheck={false} onChange={(e) => setAction((x) => ({ ...x, value: e.target.value }))} />}
+                  <button className="icon-btn sm" aria-label="Remove action" onClick={() => patch(i, (x) => ({ ...x, actions: x.actions.filter((_, k) => k !== ai) }))}><Icon name="close" size={11} /></button>
+                </div>
+              )
+            })}
+            <button className="btn sm ghost" onClick={() => patch(i, (x) => ({ ...x, actions: [...x.actions, { type: 'setHeader', name: '', value: '' }] }))}>
+              <Icon name="plus" size={11} /> Add action
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="env-actions">
+        <button className="btn sm ghost" onClick={add}><Icon name="plus" size={11} /> Add rule</button>
+        <span className="grow" />
+        <button className="btn sm primary" disabled={!dirty} onClick={() => void save(list)}>Save</button>
+      </div>
+    </>
+  )
+}
+
 /** One sheet for everything that is configured rarely, so it never needs a toolbar. */
 export function Settings({ section }: { section: SettingsSection }) {
   const openDialog = useUi((s) => s.openDialog)
@@ -227,6 +295,7 @@ export function Settings({ section }: { section: SettingsSection }) {
           {section === 'scope' && <ScopeSettings />}
           {section === 'identities' && <IdentitySettings />}
           {section === 'environment' && <EnvironmentSettings />}
+          {section === 'rules' && <RulesSettings />}
           {section === 'project' && <ProjectSettings />}
         </section>
       </div>
