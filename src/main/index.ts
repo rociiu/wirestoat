@@ -10,6 +10,9 @@ app.setName('Tracebit')
 
 let controller: Controller | null = null
 
+// Packaged builds get the icon from electron-builder; in dev, point at the source file.
+const devIcon = app.isPackaged ? undefined : join(__dirname, '../../build/icon.png')
+
 function createWindow(): void {
   const ui = new BrowserWindow({
     width: 1440,
@@ -17,6 +20,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 600,
     title: 'Tracebit',
+    icon: devIcon,
     backgroundColor: '#0f1115',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 14 },
@@ -68,6 +72,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  if (devIcon && process.platform === 'darwin') app.dock?.setIcon(devIcon)
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
