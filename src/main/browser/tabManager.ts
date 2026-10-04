@@ -414,7 +414,14 @@ export class TabManager {
       items.push(
         { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => this.back(tab.id) },
         { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => this.forward(tab.id) },
-        { label: 'Reload', click: () => this.reload(tab.id) }
+        { label: 'Reload', click: () => this.reload(tab.id) },
+        { type: 'separator' },
+        {
+          label: 'View Page Source',
+          enabled: /^https?:/i.test(wc.getURL()),
+          click: () => this.create({ url: `view-source:${wc.getURL()}`, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 })
+        },
+        { label: 'Inspect Element', click: () => wc.inspectElement(params.x, params.y) }
       )
       Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(wc) ?? undefined })
     })
