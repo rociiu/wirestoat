@@ -11,6 +11,8 @@ export interface SendOptions {
   maxReadBytes?: number
   /** Cap on the body text kept on the snapshot (rest is dropped, `truncated` set). */
   maxBodyBytes?: number
+  /** Abort the request mid-flight (e.g. when an Intruder run is stopped). */
+  signal?: AbortSignal
 }
 
 export interface SendResult {
@@ -40,11 +42,12 @@ function decompress(buf: Buffer, encoding: string | undefined): Buffer {
  * Speaks HTTP/1.1 only.
  */
 export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}): Promise<SendResult> {
-  const { timeoutMs = 30_000, maxReadBytes = 20 * 1024 * 1024, maxBodyBytes = MAX_STORED_BODY_BYTES * 4 } = opts
+  const { timeoutMs = 30_000, maxReadBytes = 20 * 1024 * 1024, maxBodyBytes = MAX_STORED_BODY_BYTES * 4, signal } = opts
   const started = performance.now()
   const elapsed = () => performance.now() - started
 
   return new Promise<SendResult>((resolve) => {
+    if (signal?.aborted) return resolve({ error: 'Stopped', durationMs: 0 })
     let url: URL
     try {
       url = new URL(req.url)
@@ -71,7 +74,12 @@ export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}):
     const done = (r: Omit<SendResult, 'durationMs'>) => {
       if (settled) return
       settled = true
+      if (signal) signal.removeEventListener('abort', onAbort)
       resolve({ ...r, durationMs: elapsed() })
+    }
+    const onAbort = () => {
+      clientReq.destroy()
+      done({ error: 'Stopped' })
     }
 
     const clientReq = lib.request(
@@ -126,6 +134,7 @@ export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}):
       done({ error: `Timed out after ${timeoutMs / 1000}s` })
     })
     clientReq.on('error', (e: NodeJS.ErrnoException) => done({ error: e.code ? `${e.code}: ${e.message}` : e.message }))
+    if (signal) signal.addEventListener('abort', onAbort, { once: true })
     if (body) clientReq.write(body)
     clientReq.end()
   })

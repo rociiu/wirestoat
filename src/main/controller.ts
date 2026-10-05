@@ -64,7 +64,7 @@ export class Controller {
   private captures = new Map<string, TabCapture>()
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
   /** The one in-flight Intruder run, if any. Only one runs at a time. */
-  private intruderRun: { id: string; cancel: boolean } | null = null
+  private intruderRun: { id: string; cancel: boolean; abort: AbortController } | null = null
   private sequenceRun: { id: string; cancel: boolean } | null = null
   /** Intercept is global testing state: it applies to every tab, including ones opened later. */
   private intercept = { enabled: false, onlyInScope: true }
@@ -349,7 +349,7 @@ export class Controller {
   }
 
   switchProject(action: () => void): AppSnapshot {
-    if (this.intruderRun) this.intruderRun.cancel = true
+    if (this.intruderRun) this.cancelIntruder(this.intruderRun)
     if (this.sequenceRun) this.sequenceRun.cancel = true
     this.traffic.flushNow()
     this.tabs.closeAll()
@@ -607,13 +607,35 @@ export class Controller {
 
     const delayMs = Math.max(0, Math.min(MAX_DELAY_MS, Math.round(Number(config.delayMs) || 0)))
     const runId = randomUUID()
-    this.intruderRun = { id: runId, cancel: false }
+    this.intruderRun = { id: runId, cancel: false, abort: new AbortController() }
     void this.runIntruder(runId, replayId, { rawTemplate: config.rawTemplate, baseUrl, mode, lists, encode: !!config.encode, delayMs })
     return runId
   }
 
   stopIntruder(runId: string): void {
-    if (this.intruderRun?.id === runId) this.intruderRun.cancel = true
+    if (this.intruderRun?.id === runId) this.cancelIntruder(this.intruderRun)
+  }
+
+  /** Flag the run as cancelled and interrupt the in-flight request and any pending delay. */
+  private cancelIntruder(run: { cancel: boolean; abort: AbortController }): void {
+    run.cancel = true
+    run.abort.abort()
+  }
+
+  /** Wait `ms`, resolving early if `signal` aborts (so Stop ends the throttle at once). */
+  private interruptibleDelay(ms: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.resolve()
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, ms)
+      const onAbort = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
   }
 
   private async runIntruder(runId: string, replayId: string, config: IntruderConfig): Promise<void> {
@@ -639,15 +661,20 @@ export class Controller {
           if (!isInScope(scope, request.url)) {
             result = { id: randomUUID(), index: i, payload, payloads: job.values, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
           } else {
-            const sent = await this.engine.send(request)
+            const sent = await this.engine.send(request, { signal: this.intruderRun?.abort.signal })
             result = { id: randomUUID(), index: i, payload, payloads: job.values, request, response: sent.response, error: sent.error, sentAt, durationMs: sent.durationMs }
           }
         } catch (e) {
           result = { id: randomUUID(), index: i, payload, payloads: job.values, request: { method: '', url: config.baseUrl, headers: [], body: '' }, error: e instanceof Error ? e.message : 'Could not build request', sentAt, durationMs: 0 }
         }
+        // Stopped mid-flight: drop the aborted request rather than record it as an error.
+        if (this.intruderRun?.id !== runId || this.intruderRun.cancel) {
+          stopped = true
+          break
+        }
         collected.push(result)
         emit({ results: [result] })
-        if (config.delayMs > 0 && i < total - 1) await new Promise((r) => setTimeout(r, config.delayMs))
+        if (config.delayMs > 0 && i < total - 1) await this.interruptibleDelay(config.delayMs, this.intruderRun.abort.signal)
       }
       this.persistIntruderRun(runId, replayId, config, collected, stopped)
       emit({ done: true, stopped })
@@ -893,7 +920,7 @@ export class Controller {
   }
 
   dispose(): void {
-    if (this.intruderRun) this.intruderRun.cancel = true
+    if (this.intruderRun) this.cancelIntruder(this.intruderRun)
     if (this.sequenceRun) this.sequenceRun.cancel = true
     this.traffic.flushNow()
     this.ws.flushNow()
