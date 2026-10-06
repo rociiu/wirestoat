@@ -69,6 +69,7 @@ export class Controller {
   /** Intercept is global testing state: it applies to every tab, including ones opened later. */
   private intercept = { enabled: false, onlyInScope: true }
   private paused = new Map<string, { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined }>()
+  private forwarding = new Set<string>()
 
   constructor(
     readonly db: TracebitDb,
@@ -228,11 +229,18 @@ export class Controller {
   async setIntercept(patch: { enabled?: boolean; onlyInScope?: boolean }): Promise<InterceptState> {
     if (typeof patch.onlyInScope === 'boolean') this.intercept.onlyInScope = patch.onlyInScope
     if (typeof patch.enabled === 'boolean' && patch.enabled !== this.intercept.enabled) {
+      const previous = this.intercept.enabled
       this.intercept.enabled = patch.enabled
       // Turning Intercept off must never strand requests: release everything first.
-      if (!patch.enabled) await this.forwardAll()
-      // Fetch may need to stay on for live-traffic rules even when Intercept is off.
-      await this.syncFetch()
+      try {
+        if (!patch.enabled) await this.forwardAll()
+        await this.syncFetch()
+      } catch (error) {
+        this.intercept.enabled = previous
+        await this.syncFetch().catch(() => {})
+        this.broadcastIntercept()
+        throw error
+      }
     }
     this.broadcastIntercept()
     return this.interceptState()
@@ -241,11 +249,17 @@ export class Controller {
   async forwardIntercepted(id: string, edited?: ReplayRequestSnapshot): Promise<void> {
     const p = this.paused.get(id)
     if (!p) return
-    this.paused.delete(id)
-    const overrides = edited ? continueOverrides(p.item.request, checkSnapshot(edited)) : null
+    if (this.forwarding.has(id)) throw new Error('This request is already being forwarded')
+    const prepared = applyRules(edited ? checkSnapshot(edited) : p.item.request, liveRules(this.rules())).request
+    const overrides = continueOverrides(p.item.request, prepared)
+    const capture = this.captures.get(p.item.tabId)
+    if (!capture) throw new Error('The tab for this request is no longer available')
+    this.forwarding.add(id)
     try {
-      await this.captures.get(p.item.tabId)?.continuePaused(p.cdpId, p.cdpSession, overrides)
+      await capture.continuePaused(p.cdpId, p.cdpSession, overrides)
+      this.paused.delete(id)
     } finally {
+      this.forwarding.delete(id)
       this.broadcastIntercept()
     }
   }
@@ -253,16 +267,19 @@ export class Controller {
   async dropIntercepted(id: string): Promise<void> {
     const p = this.paused.get(id)
     if (!p) return
+    if (this.forwarding.has(id)) throw new Error('This request is already being forwarded')
+    const capture = this.captures.get(p.item.tabId)
+    if (!capture) throw new Error('The tab for this request is no longer available')
+    await capture.failPaused(p.cdpId, p.cdpSession)
     this.paused.delete(id)
-    await this.captures.get(p.item.tabId)?.failPaused(p.cdpId, p.cdpSession).catch(() => {})
     this.broadcastIntercept()
   }
 
   async forwardAll(): Promise<void> {
-    const all = [...this.paused.values()]
-    this.paused.clear()
-    await Promise.all(all.map((p) => this.captures.get(p.item.tabId)?.continuePaused(p.cdpId, p.cdpSession, null).catch(() => {})))
+    const results = await Promise.allSettled([...this.paused.keys()].map((id) => this.forwardIntercepted(id)))
     this.broadcastIntercept()
+    const failures = results.filter((r) => r.status === 'rejected')
+    if (failures.length) throw new Error(`${failures.length} request(s) could not be forwarded and remain in the queue`)
   }
 
   // ---- state ---------------------------------------------------------------

@@ -19,7 +19,7 @@ vi.mock('electron', () => ({
 const request = (): ReplayRequestSnapshot => ({ method: 'GET', url: 'https://example.com/', headers: [], body: '' })
 // Isolate controller orchestration from Electron. These are unit reproductions,
 // not a claim that native browser behavior was exercised.
-const controller = (): any => Object.create(Controller.prototype)
+const controller = (): any => Object.assign(Object.create(Controller.prototype), { forwarding: new Set() })
 
 describe('Audit: expected behavior currently violated', () => {
   it('A01: does not share credentials between unrelated co.uk domains', () => {
