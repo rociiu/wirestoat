@@ -122,6 +122,7 @@ export class Controller {
   private inScope = (url: string): boolean => isInScope(this.workspace.scope, url)
 
   private async onTabAttached(tab: ManagedTab): Promise<void> {
+    this.tabs.setCaptureError(tab.id, null)
     const capture = new TabCapture(new ElectronCdp(tab.view.webContents), {
       tabId: tab.id,
       sessionId: tab.sessionId,
@@ -132,12 +133,17 @@ export class Controller {
         this.auth.observe(req)
       },
       onWsFrame: (frame) => this.ws.add(frame),
+      onError: (error) => this.tabs.setCaptureError(tab.id, error),
       onPaused: (params, cdpSession) => this.onPaused(tab, capture, params, cdpSession),
       bodies: this.bodies
     })
     this.captures.set(tab.id, capture)
-    await capture.start()
-    if (this.fetchOn()) await capture.setIntercept(true)
+    try {
+      await capture.start()
+      if (this.fetchOn()) await capture.setIntercept(true)
+    } catch (error) {
+      this.tabs.setCaptureError(tab.id, `Capture: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   private onTabDetached(tab: ManagedTab): void {
@@ -212,7 +218,13 @@ export class Controller {
       // Live traffic still flows through here whenever Fetch is on; apply any live rules on the wire.
       const live = liveRules(this.rules())
       const overrides = live.length ? continueOverrides(original, applyRules(original, live).request) : null
-      void capture.continuePaused(params.requestId, cdpSession, overrides).catch(() => {})
+      void capture.continuePaused(params.requestId, cdpSession, overrides).catch((error) => {
+        if (this.captures.get(tab.id) !== capture) return
+        this.tabs.setCaptureError(tab.id, `Could not continue request: ${String(error)}`)
+        const item: InterceptedRequest = { id: randomUUID(), tabId: tab.id, sessionId: tab.sessionId, resourceType: params.resourceType ?? 'Other', request: original, pausedAt: Date.now() }
+        this.paused.set(item.id, { item, cdpId: params.requestId, cdpSession })
+        this.broadcastIntercept()
+      })
       return
     }
     const item: InterceptedRequest = {
@@ -433,7 +445,9 @@ export class Controller {
   }
 
   clearTraffic(tabId?: string): void {
+    for (const [id, capture] of this.captures) if (!tabId || id === tabId) capture.clear()
     this.traffic.clear(tabId)
+    this.bodies.clear()
     this.ws.clear((id) => !!this.traffic.get(id))
     this.db.clearRequests(this.workspace.project.id, tabId)
   }

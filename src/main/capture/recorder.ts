@@ -36,6 +36,9 @@ interface Hop {
   /** CDP monotonic seconds when the request started. */
   t0: number
   rawTiming?: RawTiming
+  requestExtraReceived?: boolean
+  responseExtra?: Header[]
+  extraExpected?: boolean
 }
 
 interface Extra {
@@ -97,10 +100,19 @@ export function flattenInitiator(init: any, idMap: (cdpId: string) => string | u
  */
 export class NetworkRecorder {
   private hops = new Map<string, Hop>()
+  private chains = new Map<string, Hop[]>()
   private extras = new Map<string, Extra>()
   private wsSeq = new Map<string, number>()
   /** All records ever created by this recorder, keyed by internal id. */
   readonly records = new Map<string, NetworkRequest>()
+
+  clear(): void {
+    this.records.clear()
+    this.hops.clear()
+    this.chains.clear()
+    this.extras.clear()
+    this.wsSeq.clear()
+  }
 
   constructor(private ctx: RecorderContext) {}
 
@@ -159,6 +171,9 @@ export class NetworkRecorder {
       if (drop-- <= 0) break
       this.records.delete(id)
       if (this.hops.get(r.cdpId)?.req === r) this.hops.delete(r.cdpId)
+      const chain = this.chains.get(r.cdpId)?.filter((h) => h.req.id !== id)
+      if (chain?.length) this.chains.set(r.cdpId, chain)
+      else { this.chains.delete(r.cdpId); this.wsSeq.delete(r.cdpId) }
     }
   }
 
@@ -198,7 +213,8 @@ export class NetworkRecorder {
       ...base
     }
     if (extra?.reqHeaders) req.headers = extra.reqHeaders
-    const hop: Hop = { req, t0 }
+    const hop: Hop = { req, t0, requestExtraReceived: !!extra?.reqHeaders, responseExtra: extra?.resHeaders }
+    this.chains.set(cdpId, [...(this.chains.get(cdpId) ?? []), hop])
     this.hops.set(cdpId, hop)
     this.records.set(req.id, req)
     if (this.records.size > MAX_RECORDS) this.prune()
@@ -211,6 +227,7 @@ export class NetworkRecorder {
     const prev = this.hops.get(p.requestId)
     let redirectedFrom: string | undefined
     if (prev && p.redirectResponse) {
+      prev.extraExpected = p.redirectHasExtraInfo
       redirectedFrom = prev.req.id
       this.applyResponse(prev, p.redirectResponse)
       prev.req.finished = true
@@ -242,9 +259,9 @@ export class NetworkRecorder {
 
   private onRequestExtra(p: any): void {
     const headers = cleanHeaders(headersFromObject(p.headers))
-    const hop = this.hops.get(p.requestId)
+    const hop = this.chains.get(p.requestId)?.find((h) => !h.requestExtraReceived && h.extraExpected !== false)
     if (hop) {
-      // Only the extra-info for the *current* hop is meaningful; a stale one is harmless to apply too.
+      hop.requestExtraReceived = true
       this.touch(hop, (r) => (r.headers = headers))
     } else {
       this.extras.set(p.requestId, { ...this.extras.get(p.requestId), reqHeaders: headers })
@@ -259,7 +276,7 @@ export class NetworkRecorder {
       status: res.status,
       statusText: res.statusText ?? '',
       protocol: res.protocol ?? '',
-      headers: extra?.resHeaders ?? headersFromObject(res.headers),
+      headers: hop.responseExtra ?? extra?.resHeaders ?? headersFromObject(res.headers),
       mimeType: res.mimeType ?? '',
       remoteAddress: res.remoteIPAddress ? `${res.remoteIPAddress}:${res.remotePort ?? ''}` : undefined,
       fromCache: !!res.fromDiskCache || !!res.fromServiceWorker || !!res.fromPrefetchCache,
@@ -274,6 +291,7 @@ export class NetworkRecorder {
   private onResponse(p: any): void {
     const hop = this.hops.get(p.requestId)
     if (!hop) return
+    hop.extraExpected = p.hasExtraInfo
     this.touch(hop, (r) => {
       this.applyResponse(hop, p.response)
       if (p.type) r.resourceType = p.type
@@ -282,9 +300,10 @@ export class NetworkRecorder {
 
   private onResponseExtra(p: any): void {
     const headers = headersFromObject(p.headers)
-    const hop = this.hops.get(p.requestId)
-    if (hop?.req.response) {
-      this.touch(hop, (r) => (r.response!.headers = headers))
+    const hop = this.chains.get(p.requestId)?.find((h) => !h.responseExtra && h.extraExpected !== false)
+    if (hop) {
+      hop.responseExtra = headers
+      if (hop.req.response) this.touch(hop, (r) => (r.response!.headers = headers))
     } else {
       this.extras.set(p.requestId, { ...this.extras.get(p.requestId), resHeaders: headers, resStatusText: p.statusText })
     }

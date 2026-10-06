@@ -15,6 +15,7 @@ export interface CdpTransport {
 export class ElectronCdp implements CdpTransport {
   private listener?: (...args: any[]) => void // eslint-disable-line @typescript-eslint/no-explicit-any
   private cb?: (method: string, params: any, sessionId?: string) => void // eslint-disable-line @typescript-eslint/no-explicit-any
+  private detached?: (_event: unknown, reason: string) => void
 
   constructor(private wc: WebContents) {}
 
@@ -23,12 +24,15 @@ export class ElectronCdp implements CdpTransport {
     if (!dbg.isAttached()) dbg.attach('1.3')
     this.listener = (_e: unknown, method: string, params: unknown, sessionId?: string) => this.cb?.(method, params, sessionId || undefined)
     dbg.on('message', this.listener)
+    this.detached = (_event, reason) => this.cb?.('Tracebit.detached', { reason })
+    dbg.on('detach', this.detached)
   }
 
   detach(): void {
     if (this.wc.isDestroyed()) return
     const dbg = this.wc.debugger
     if (this.listener) dbg.removeListener('message', this.listener)
+    if (this.detached) dbg.removeListener('detach', this.detached)
     try {
       if (dbg.isAttached()) dbg.detach()
     } catch {

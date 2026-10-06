@@ -13,6 +13,7 @@ export interface TabCaptureDeps {
   isInScope: (url: string) => boolean
   onUpdate: (req: NetworkRequest) => void
   onWsFrame?: (frame: WsFrame) => void
+  onError?: (message: string) => void
   /** CDP `Fetch.requestPaused` (only while interception is on). `sessionId` is the child session, if any. */
   onPaused?: (params: any, sessionId: string | undefined) => void
   bodies: ByteLru<BodyResult>
@@ -66,24 +67,31 @@ export class TabCapture {
         await fn()
       } catch (e) {
         console.warn(`[capture] ${name} failed:`, e instanceof Error ? e.message : e)
+        this.deps.onError?.(`${name}: ${e instanceof Error ? e.message : String(e)}`)
       }
       if (process.env.TRACEBIT_DEBUG) console.log(`[capture] ${name} ${Date.now() - t}ms`)
     }
     this.cdp.attach()
     await step('Network.enable', () => this.enableSession(undefined))
-    await step('autoAttach', () => this.cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }))
+    await step('autoAttach', () => this.cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }))
     await step('interactions', () => this.interactions.install(this.cdp))
   }
 
   stop(): void {
     this.stopped = true
     this.cdp.detach()
+    this.children.clear()
+    this.childSessions.clear()
+  }
+
+  clear(): void {
+    this.recorder.clear()
+    this.childSessions.clear()
   }
 
   private async enableSession(sessionId: string | undefined): Promise<void> {
     await this.cdp
       .send('Network.enable', { maxTotalBufferSize: 64 * 1024 * 1024, maxResourceBufferSize: 16 * 1024 * 1024 }, sessionId)
-      .catch(() => {})
   }
 
   private onEvent(method: string, params: any, sessionId?: string): void {
@@ -93,19 +101,23 @@ export class TabCapture {
       const type: string = params.targetInfo?.type
       if (type === 'iframe' || type === 'worker' || type === 'service_worker' || type === 'shared_worker') {
         this.children.add(child)
-        void this.enableSession(child)
-        if (this.intercepting) void this.enableFetch(child)
-        void this.cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, child).catch(() => {})
+        void this.instrumentChild(child)
+      } else {
         void this.cdp.send('Runtime.runIfWaitingForDebugger', {}, child).catch(() => {})
       }
       return
     }
     if (method === 'Target.detachedFromTarget') {
       this.children.delete(params.sessionId)
+      for (const [id, child] of this.childSessions) if (child === params.sessionId) this.childSessions.delete(id)
       return
     }
     if (method === 'Fetch.requestPaused') {
       this.deps.onPaused?.(params, sessionId)
+      return
+    }
+    if (method === 'Tracebit.detached') {
+      this.deps.onError?.(`Capture detached: ${params.reason ?? 'unknown reason'}`)
       return
     }
     if (method === 'Runtime.bindingCalled') {
@@ -121,7 +133,22 @@ export class TabCapture {
       if (p.initiator?.requestId) p.initiator = { ...p.initiator, requestId: `${sessionId}:${p.initiator.requestId}` }
     }
     this.recorder.handle(method, p)
+    if (this.childSessions.size > this.recorder.records.size + 1000) {
+      for (const id of this.childSessions.keys()) if (!this.recorder.cdpToInternal(id)) this.childSessions.delete(id)
+    }
     if (method === 'Network.loadingFinished') void this.maybeCacheBody(p.requestId, p.encodedDataLength)
+  }
+
+  private async instrumentChild(child: string): Promise<void> {
+    try {
+      await this.enableSession(child)
+      if (this.intercepting) await this.enableFetch(child)
+      await this.cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, child)
+    } catch (error) {
+      this.deps.onError?.(`Child capture: ${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      await this.cdp.send('Runtime.runIfWaitingForDebugger', {}, child).catch((error) => this.deps.onError?.(`Could not resume child: ${String(error)}`))
+    }
   }
 
   private async maybeCacheBody(cdpId: string, encoded: number): Promise<void> {
@@ -146,14 +173,17 @@ export class TabCapture {
       this.childSessions.get(cdpId)
     )
     const size = decodedLength(raw)
+    if (this.stopped || !this.recorder.records.has(id)) throw new Error('Capture was closed or cleared')
     const truncated = size > MAX_BODY_BYTES
+    const bytes = raw.base64Encoded ? Buffer.from(raw.body, 'base64') : Buffer.from(raw.body, 'utf8')
+    const body = truncated ? (raw.base64Encoded ? bytes.subarray(0, MAX_BODY_BYTES).toString('base64') : bytes.subarray(0, MAX_BODY_BYTES).toString('utf8')) : raw.body
     const result: BodyResult = {
-      body: truncated && !raw.base64Encoded ? raw.body.slice(0, MAX_BODY_BYTES) : raw.body,
+      body,
       base64Encoded: raw.base64Encoded,
       size,
       truncated
     }
-    this.deps.bodies.set(id, result, result.body.length)
+    this.deps.bodies.set(id, result, Buffer.byteLength(result.body))
     return result
   }
 
@@ -161,6 +191,7 @@ export class TabCapture {
     const rec = this.recorder.records.get(id)
     if (!rec) throw new Error('Request not found in this tab')
     if (!rec.finished) throw new Error('Response is still loading')
+    if (this.recorder.cdpToInternal(rec.cdpId) !== id) throw new Error('This redirect response body is no longer available')
     return this.fetchBody(id, rec.cdpId)
   }
 
@@ -181,15 +212,24 @@ export class TabCapture {
   // ---- interception -----------------------------------------------------
 
   private enableFetch(sessionId: string | undefined): Promise<unknown> {
-    return this.cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }, sessionId).catch(() => {})
+    return this.cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }, sessionId)
   }
 
   /** Pause every request at the request stage (the controller decides which ones to hold). */
   async setIntercept(on: boolean): Promise<void> {
     if (this.stopped || on === this.intercepting) return
-    this.intercepting = on
     const sessions = [undefined, ...this.children]
-    await Promise.all(sessions.map((s) => (on ? this.enableFetch(s) : this.cdp.send('Fetch.disable', {}, s).catch(() => {}))))
+    // Set before awaiting so children attached during the transition get the intended state.
+    const previous = this.intercepting
+    this.intercepting = on
+    try {
+      await Promise.all(sessions.map((s) => on ? this.enableFetch(s) : this.cdp.send('Fetch.disable', {}, s)))
+    } catch (error) {
+      this.intercepting = previous
+      await Promise.allSettled(sessions.map((s) => previous ? this.enableFetch(s) : this.cdp.send('Fetch.disable', {}, s)))
+      this.deps.onError?.(`Interception: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
+    }
   }
 
   continuePaused(requestId: string, sessionId: string | undefined, overrides: Record<string, unknown> | null): Promise<unknown> {

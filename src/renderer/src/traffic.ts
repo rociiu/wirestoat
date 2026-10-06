@@ -25,6 +25,9 @@ export const useTraffic = create<TrafficState>((set, get) => ({
       if (!map.has(r.id)) order.push(r.id)
       map.set(r.id, r)
     }
+    if (order.length > 20_000) {
+      for (const id of order.splice(0, order.length - 20_000)) map.delete(id)
+    }
     set({ version: get().version + 1 })
   },
   reset: (all) => {
@@ -39,8 +42,11 @@ export const useTraffic = create<TrafficState>((set, get) => ({
   clear: (tabId) => {
     const { map, order } = get()
     if (!tabId) return get().reset([])
-    const keep = order.filter((id) => map.get(id)?.tabId !== tabId)
-    for (const id of order) if (!keep.includes(id)) map.delete(id)
+    const keep = order.filter((id) => {
+      if (map.get(id)?.tabId !== tabId) return true
+      map.delete(id)
+      return false
+    })
     set({ order: keep, version: get().version + 1 })
   }
 }))

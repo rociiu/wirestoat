@@ -11,6 +11,7 @@ import { useRules, activeRuleCount } from '@/rulesStore'
 export function StatusBar() {
   const { project, scope, sessions, openSettings, showWorkspace, setPaletteOpen } = useUi()
   const tab = useUi(activeTab)
+  const captureErrors = useUi((s) => s.tabs.filter((t) => t.captureError))
   const total = useTraffic((s) => s.version && s.map.size)
   const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
   const rules = scope.filter((r) => r.enabled).length
@@ -19,9 +20,9 @@ export function StatusBar() {
 
   return (
     <footer className="statusbar">
-      <button className="st-item" onClick={() => showWorkspace('traffic', 'requests')} title="Tracebit records every request made by every tab">
-        <span className="dot live" />
-        Capturing
+      <button className={`st-item${captureErrors.length ? ' warn' : ''}`} onClick={() => showWorkspace('traffic', 'requests')} title={captureErrors.length ? captureErrors.map((t) => `${t.title}: ${t.captureError}`).join('\n') : 'Capturing browser traffic'}>
+        <span className={`dot ${captureErrors.length ? 'hold' : 'live'}`} />
+        {captureErrors.length ? 'Capture degraded' : 'Capturing'}
         <span className="num">{total}</span>
       </button>
       {ruleN > 0 && (

@@ -54,6 +54,12 @@ export class TabManager {
   list(): BrowserTab[] {
     return this.order.map((id) => this.tabs.get(id)!.state)
   }
+  setCaptureError(id: string, error: string | null): void {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    tab.state.captureError = error
+    this.notify()
+  }
   get activeTabId(): string | null {
     return this.activeId
   }

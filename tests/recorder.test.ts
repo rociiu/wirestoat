@@ -64,8 +64,10 @@ describe('NetworkRecorder', () => {
     expect(r.headers).toEqual([['Cookie', 'sid=1']])
     expect(r.response!.headers).toEqual([['set-cookie', 'a=1'], ['set-cookie', 'b=2']])
     // and the other way round
-    rec.handle('Network.responseReceivedExtraInfo', { requestId: '1', headers: { 'set-cookie': 'z=9' } })
-    expect([...rec.records.values()][0].response!.headers).toEqual([['set-cookie', 'z=9']])
+    rec.handle('Network.requestWillBeSent', willBeSent('2', 'https://example.com/b'))
+    rec.handle('Network.responseReceived', { requestId: '2', response: { status: 200, headers: {} } })
+    rec.handle('Network.responseReceivedExtraInfo', { requestId: '2', headers: { 'set-cookie': 'z=9' } })
+    expect([...rec.records.values()][1].response!.headers).toEqual([['set-cookie', 'z=9']])
   })
 
   it('keeps concurrent requests separate', () => {

@@ -4,6 +4,7 @@ import { useSites } from '@/sitesStore'
 import { useSequences } from '@/sequenceStore'
 import { useIntruder } from '@/intruderStore'
 import { nextProjectGeneration } from './projectGeneration'
+import { clearBodyCaches } from './useBody'
 import type { AppSnapshot } from '@shared/types'
 import { useNet } from '@/netStore'
 import { useReplay } from '@/replayStore'
@@ -17,6 +18,7 @@ import { usePicker } from '@/views/compare/pickerStore'
 /** Load a full app snapshot (startup, project switch) into every store. */
 export function applyAppSnapshot(s: AppSnapshot): void {
   nextProjectGeneration()
+  clearBodyCaches()
   useIntruder.getState().reset()
   useSequences.getState().reset()
   useEnv.setState({ vars: [] })

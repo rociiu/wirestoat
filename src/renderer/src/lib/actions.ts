@@ -1,4 +1,5 @@
 import type { NetworkRequest } from '@shared/types'
+import { clearBodyCaches } from './useBody'
 import { findJwt } from '@shared/jwt'
 import { getHeader, toCurl } from '@shared/http'
 import { replayFromCaptured } from '@shared/replay'
@@ -46,6 +47,7 @@ export function clearTraffic(): void {
   const id = allTabs ? undefined : activeTab(useUi.getState())?.id
   void window.tracebit.traffic.clear(id).then(() => {
     useTraffic.getState().clear(id)
+    clearBodyCaches()
     const { map } = useTraffic.getState()
     useWs.getState().retain((rid) => map.has(rid))
   })

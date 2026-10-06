@@ -54,6 +54,8 @@ export interface BrowserTab {
   secure: boolean
   /** Human readable reason when the page failed to load. */
   error: string | null
+  /** Capture/interception failures must remain visible while the page still browses. */
+  captureError?: string | null
 }
 
 export type ResourceType =

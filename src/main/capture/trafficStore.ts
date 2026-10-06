@@ -19,6 +19,7 @@ export interface TrafficStoreOptions {
  */
 export class TrafficStore {
   private map = new Map<string, NetworkRequest>()
+  private cleared = new Set<string>()
   private uiDirty = new Set<string>()
   private dbDirty = new Set<string>()
   private uiTimer: NodeJS.Timeout | null = null
@@ -45,10 +46,12 @@ export class TrafficStore {
   reset(reqs: NetworkRequest[]): void {
     this.flushNow()
     this.map.clear()
+    this.cleared.clear()
     for (const r of reqs) this.map.set(r.id, r)
   }
 
   upsert(req: NetworkRequest): void {
+    if (this.cleared.has(req.id)) return
     this.map.set(req.id, req)
     this.uiDirty.add(req.id)
     this.dbDirty.add(req.id)
@@ -69,11 +72,13 @@ export class TrafficStore {
     for (const [id, r] of this.map) {
       if (!tabId || r.tabId === tabId) {
         this.map.delete(id)
+        this.cleared.add(id)
         this.uiDirty.delete(id)
         this.dbDirty.delete(id)
         removed.push(id)
       }
     }
+    while (this.cleared.size > this.opts.maxInMemory) this.cleared.delete(this.cleared.values().next().value!)
     return removed
   }
 

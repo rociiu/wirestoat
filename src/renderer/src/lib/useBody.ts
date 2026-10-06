@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { LARGE_BODY_BYTES, type BodyResult, type NetworkRequest } from '@shared/types'
+import { ByteLru } from '../../../main/util/lru'
 
 export type BodyState =
   | { status: 'pending' } // request still in flight
@@ -8,7 +9,14 @@ export type BodyState =
   | { status: 'error'; error: string }
   | { status: 'ready'; body: BodyResult }
 
-const cache = new Map<string, BodyResult>()
+const cache = new ByteLru<BodyResult>(32 * 1024 * 1024)
+const postCache = new ByteLru<string | null>(16 * 1024 * 1024)
+let cacheGeneration = 0
+export function clearBodyCaches(): void {
+  cacheGeneration++
+  cache.clear()
+  postCache.clear()
+}
 
 /** Lazily loads a response body. Bodies above LARGE_BODY_BYTES need an explicit click. */
 export function useResponseBody(req: NetworkRequest | undefined): BodyState {
@@ -28,12 +36,13 @@ export function useResponseBody(req: NetworkRequest | undefined): BodyState {
     if (!finished || !hasResponse) return setState({ status: 'pending' })
     if (size > LARGE_BODY_BYTES && forced !== id) return setState({ status: 'large', size, load })
     let live = true
+    const generation = cacheGeneration
     setState({ status: 'loading' })
     void window.tracebit.traffic.getBody(id).then((r) => {
-      if (!live) return
+      if (!live || generation !== cacheGeneration) return
       if ('error' in r) setState({ status: 'error', error: r.error })
       else {
-        if (r.size < 4 * 1024 * 1024) cache.set(id, r)
+        cache.set(id, r, r.body.length * 2)
         setState({ status: 'ready', body: r })
       }
     })
@@ -45,7 +54,6 @@ export function useResponseBody(req: NetworkRequest | undefined): BodyState {
   return state
 }
 
-const postCache = new Map<string, string | null>()
 
 export function useRequestBody(req: NetworkRequest | undefined): { loading: boolean; body: string | null } {
   const [body, setBody] = useState<string | null>(null)
@@ -60,10 +68,11 @@ export function useRequestBody(req: NetworkRequest | undefined): { loading: bool
     if (!has) return setBody(null), setLoading(false)
     if (postCache.has(id)) return setBody(postCache.get(id) ?? null), setLoading(false)
     let live = true
+    const generation = cacheGeneration
     setLoading(true)
     void window.tracebit.traffic.getPostData(id).then((r) => {
-      if (!live) return
-      postCache.set(id, r)
+      if (!live || generation !== cacheGeneration) return
+      postCache.set(id, r, (r?.length ?? 0) * 2 + 32)
       setBody(r)
       setLoading(false)
     })
