@@ -18,7 +18,7 @@ app.commandLine.appendSwitch('disable-background-networking')
 
 const waitFor = async (predicate: () => unknown, label: string, timeout = 8000): Promise<void> => {
   const deadline = Date.now() + timeout
-  while (!predicate()) {
+  while (!await predicate()) {
     if (Date.now() > deadline) throw new Error(`Timed out: ${label}`)
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
@@ -61,6 +61,11 @@ void app.whenReady().then(async () => {
     const bob = c.createSession('Bob', false)
     const aliceTab = c.newTab(alice.id, `${base}/login?who=alice`)
     await window.loadFile(join(root, 'out/renderer/index.html'))
+    await waitFor(() => window!.webContents.executeJavaScript('!!document.querySelector(".app .statusbar")'), 'renderer shell mounted')
+    // A store snapshot loop can briefly mount the shell before React tears it down.
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    assert.equal(await window.webContents.executeJavaScript('!!document.querySelector(".app .statusbar")'), true)
+    console.log('PASS renderer shell stays mounted after startup')
     await waitFor(() => c.traffic.all().some((r) => r.path === '/echo' && r.sessionId === alice.id && r.finished), 'Alice browser capture')
     const bobTab = c.newTab(bob.id, `${base}/login?who=bob`)
     await waitFor(() => c.traffic.all().some((r) => r.path === '/echo' && r.sessionId === bob.id && r.finished), 'Bob browser capture')

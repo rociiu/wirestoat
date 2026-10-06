@@ -11,7 +11,8 @@ import { useRules, activeRuleCount } from '@/rulesStore'
 export function StatusBar() {
   const { project, scope, sessions, openSettings, showWorkspace, setPaletteOpen } = useUi()
   const tab = useUi(activeTab)
-  const captureErrors = useUi((s) => s.tabs.filter((t) => t.captureError))
+  const tabs = useUi((s) => s.tabs)
+  const captureErrors = tabs.filter((t) => t.captureError)
   const total = useTraffic((s) => s.version && s.map.size)
   const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
   const rules = scope.filter((r) => r.enabled).length
