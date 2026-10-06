@@ -116,6 +116,7 @@ export class TracebitDb {
   private migrate(): void {
     const cols = new Set(this.all('PRAGMA table_info(replay_attempts)').map((r) => r.name as string))
     if (!cols.has('identity')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN identity TEXT')
+    if (!cols.has('full_response')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN full_response TEXT')
     if (!this.getMeta('complete-request-bodies')) {
       // Old bodies at the old limit may have been silently shortened. Fail closed.
       for (const row of this.all('SELECT id, data FROM requests')) {
@@ -263,7 +264,7 @@ export class TracebitDb {
       scope: this.listScope(projectId),
       requests: this.listRequests(projectId, MAX_REQUESTS_PER_PROJECT),
       replays,
-      attempts: replays.flatMap((r) => this.listAttempts(r.id)),
+      attempts: replays.flatMap((r) => this.listAttempts(r.id).map((a) => ({ ...a, response: this.fullAttemptResponse(a.id) ?? a.response }))),
       findings: this.listFindings(projectId),
       notes: this.listNotes(projectId),
       env: this.getEnv(projectId),
@@ -299,7 +300,7 @@ export class TracebitDb {
       for (const r of d.replays)
         this.run('INSERT INTO replay_requests (id, project_id, name, source_request_id, request, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', r.id, id, r.name, r.sourceRequestId ?? null, JSON.stringify(r.request), r.createdAt, r.updatedAt)
       for (const a of d.attempts)
-        this.run('INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms, identity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', a.id, a.replayId, a.number, JSON.stringify(a.request), a.response ? JSON.stringify(a.response) : null, a.error ?? null, a.sentAt, a.durationMs, a.identity ? JSON.stringify(a.identity) : null)
+        this.run('INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms, identity, full_response) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', a.id, a.replayId, a.number, JSON.stringify(a.request), a.response ? JSON.stringify(capResponse(a.response)) : null, a.error ?? null, a.sentAt, a.durationMs, a.identity ? JSON.stringify(a.identity) : null, a.response ? JSON.stringify(a.response) : null)
       for (const f of d.findings)
         this.run('INSERT INTO findings (id, project_id, title, status, notes, tags, evidence, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', f.id, id, f.title, f.status, f.notes, JSON.stringify(f.tags), JSON.stringify(f.evidence), f.createdAt, f.updatedAt)
       for (const n of d.notes)
@@ -568,8 +569,15 @@ export class TracebitDb {
         response ? JSON.stringify(response) : null, data.error ?? null, data.sentAt, data.durationMs,
         data.identity ? JSON.stringify(data.identity) : null
       )
+      if (data.response) this.run('UPDATE replay_attempts SET full_response = ? WHERE id = ?', JSON.stringify(data.response), attempt.id)
       return attempt
     })
+  }
+
+  fullAttemptResponse(id: string): ReplayResponseSnapshot | undefined {
+    const row = this.all('SELECT full_response, response FROM replay_attempts WHERE id = ?', id)[0]
+    const raw = row?.full_response ?? row?.response
+    return raw ? JSON.parse(raw as string) as ReplayResponseSnapshot : undefined
   }
 
   listAttempts(replayId: string): ReplayAttempt[] {

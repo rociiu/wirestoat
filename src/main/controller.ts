@@ -31,6 +31,7 @@ import { applyRules, hasLiveRules, liveRules, type Rule } from '@shared/rules'
 import type { Note, NoteLinkInput } from '@shared/types'
 import { applyPayloads, countPositions, jobCount, jobLabel, markedSpans, planJobs, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
 import { applyExtractions } from '@shared/sequence'
+import { buildEndpoints } from '@shared/endpoints'
 import type { Sequence, SequenceStepResult, SequenceRunProgress } from '@shared/types'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
@@ -504,12 +505,78 @@ export class Controller {
     if (!ev || typeof ev !== 'object' || !kinds.includes(ev.kind) || typeof ev.summary !== 'string') throw new Error('Invalid evidence')
     if (ev.kind === 'screenshot' && (!/^data:image\/(jpeg|png);base64,/.test(ev.dataUrl) || ev.dataUrl.length > 4 * 1024 * 1024))
       throw new Error('Invalid screenshot')
-    return { ...ev, summary: ev.summary.slice(0, 500) }
+    return { ...ev, snapshot: undefined, summary: ev.summary.slice(0, 500) }
+  }
+
+  private async preserveEvidence(input: unknown): Promise<EvidenceInput> {
+    const ev = this.checkEvidence(input)
+    if (ev.kind === 'screenshot') return ev
+    const snapshot: NonNullable<EvidenceInput['snapshot']> = { savedAt: Date.now(), unavailable: [] }
+    if (ev.kind === 'request' || ev.kind === 'wsFrame') {
+      const request = this.traffic.get(ev.requestId)
+      if (!request) throw new Error('The request is no longer available to save as evidence')
+      snapshot.request = structuredClone(request)
+      if (ev.kind === 'wsFrame') {
+        const frame = this.ws.get(ev.requestId).find((f) => f.seq === ev.seq)
+        if (!frame) throw new Error('The WebSocket frame is no longer available to save')
+        snapshot.frame = structuredClone(frame)
+        if (frame.truncated) snapshot.unavailable.push('WebSocket message was truncated before saving')
+      } else {
+        if (request.hasPostData) {
+          const body = await this.getPostData(request.id)
+          if (body === null || request.postDataTruncated) snapshot.unavailable.push('Complete request body unavailable')
+          else snapshot.requestBody = body
+        }
+        if (request.response) {
+          const body = await this.getBody(request.id)
+          if ('error' in body) snapshot.unavailable.push(body.error)
+          else {
+            snapshot.responseBody = structuredClone(body)
+            if (body.truncated) snapshot.unavailable.push('Response body exceeds the capture limit; saved content is partial')
+          }
+        } else snapshot.unavailable.push('No captured response')
+      }
+    } else if (ev.kind === 'attempt' || ev.kind === 'identityRun') {
+      if (!this.db.listReplays(this.workspace.project.id).some((r) => r.id === ev.replayId)) throw new Error('Replay does not belong to this project')
+      snapshot.attempts = this.db.listAttempts(ev.replayId).filter((a) => ev.kind === 'attempt' ? a.id === ev.attemptId : a.identity?.runId === ev.runId)
+      snapshot.attempts = snapshot.attempts.map((a) => ({ ...a, response: this.db.fullAttemptResponse(a.id) ?? a.response }))
+      if (!snapshot.attempts.length) throw new Error('The attempt is no longer available to save')
+      if (snapshot.attempts.some((a) => !a.response || a.response.truncated)) snapshot.unavailable.push('Some responses are missing or partial; full-body hashes are retained when available')
+    } else if (ev.kind === 'endpoint') {
+      const endpoint = buildEndpoints(this.traffic.all()).find((e) => e.key === ev.endpointKey)
+      if (!endpoint) throw new Error('Endpoint no longer available')
+      snapshot.details = JSON.stringify(endpoint, null, 2)
+    } else if (ev.kind === 'observation') {
+      const observation = this.observations().find((o) => o.key === ev.observationKey)
+      if (!observation) throw new Error('Observation no longer available')
+      snapshot.details = JSON.stringify(observation, null, 2)
+    } else if (ev.kind === 'session') {
+      const session = this.workspace.session(ev.sessionId)
+      if (!session) throw new Error('Session no longer available')
+      snapshot.details = JSON.stringify(session, null, 2)
+    }
+    return { ...ev, snapshot }
+  }
+
+  async createFinding(title: string, evidence: unknown[] = []): Promise<import('@shared/types').Finding> {
+    const projectId = this.workspace.project.id
+    const saved = await Promise.all(evidence.map((e) => this.preserveEvidence(e)))
+    if (this.workspace.project.id !== projectId) throw new Error('Project changed while evidence was being saved')
+    return this.db.createFinding(projectId, title, saved)
+  }
+
+  async addFindingEvidence(id: string, input: unknown): Promise<import('@shared/types').Finding | undefined> {
+    const projectId = this.workspace.project.id
+    if (!this.db.listFindings(projectId).some((f) => f.id === id)) throw new Error('Finding does not belong to this project')
+    const evidence = await this.preserveEvidence(input)
+    if (this.workspace.project.id !== projectId) throw new Error('Project changed while evidence was being saved')
+    return this.db.addEvidence(id, evidence)
   }
 
   // ---- replay ----------------------------------------------------------------
 
   async createReplay(opts: { fromRequestId?: string; request?: ReplayRequestSnapshot; name?: string }): Promise<ReplayRequest> {
+    const projectId = this.workspace.project.id
     let request = opts.request
     let source: NetworkRequest | undefined
     if (!request && opts.fromRequestId) {
@@ -522,7 +589,8 @@ export class Controller {
     }
     request ??= { method: 'GET', url: 'https://', headers: [], body: '' }
     const name = opts.name ?? replayName({ request })
-    return this.db.createReplay(this.workspace.project.id, name, request, source?.id)
+    if (this.workspace.project.id !== projectId) throw new Error('Project changed while request was being prepared')
+    return this.db.createReplay(projectId, name, request, source?.id)
   }
 
   async sendReplay(id: string, request: ReplayRequestSnapshot): Promise<ReplayAttempt> {
@@ -535,7 +603,7 @@ export class Controller {
     const abort = new AbortController()
     this.replaySends.add(abort)
     try {
-      const result = await this.engine.send(resolved, { signal: abort.signal })
+      const result = await this.engine.send(resolved, { signal: abort.signal, maxBodyBytes: 20 * 1024 * 1024 })
       if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay cancelled by project change')
       return this.db.addAttempt(id, { request: resolved, response: result.response, error: result.error, sentAt, durationMs: result.durationMs })
     } finally { this.replaySends.delete(abort) }
@@ -601,7 +669,7 @@ export class Controller {
       if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay As cancelled by project change')
       const { request: sent, applied } = applyCredentials(request, creds)
       const sentAt = Date.now()
-      const result = await this.engine.send(sent, { signal: abort.signal })
+      const result = await this.engine.send(sent, { signal: abort.signal, maxBodyBytes: 20 * 1024 * 1024 })
       if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay As cancelled by project change')
       attempts.push(
         this.db.addAttempt(id, {
@@ -924,9 +992,9 @@ export class Controller {
       'env.get': () => this.env(),
       'env.set': (vars) => this.db.setEnv(this.workspace.project.id, vars as EnvVar[]),
       'rules.get': () => this.rules(),
-      'rules.set': (rules) => {
+      'rules.set': async (rules) => {
         const saved = this.db.setRules(this.workspace.project.id, rules as Rule[])
-        void this.syncFetch()
+        await this.syncFetch()
         return saved
       },
       'sites.get': () => this.db.getSiteStatus(this.workspace.project.id),
@@ -960,9 +1028,9 @@ export class Controller {
 
       'notebook.list': () => this.db.listFindings(this.workspace.project.id),
       'notebook.create': (title, evidence) =>
-        this.db.createFinding(this.workspace.project.id, str(title, 'title'), Array.isArray(evidence) ? evidence.map((e) => this.checkEvidence(e)) : []),
+        this.createFinding(str(title, 'title'), Array.isArray(evidence) ? evidence : []),
       'notebook.update': (id, patch) => this.db.updateFinding(str(id, 'id'), patch ?? {}),
-      'notebook.addEvidence': (id, evidence) => this.db.addEvidence(str(id, 'id'), this.checkEvidence(evidence)),
+      'notebook.addEvidence': (id, evidence) => this.addFindingEvidence(str(id, 'id'), evidence),
       'notebook.removeEvidence': (id, evidenceId) => this.db.removeEvidence(str(id, 'id'), str(evidenceId, 'evidenceId')),
       'notebook.remove': (id) => this.db.removeFinding(str(id, 'id')),
       'notes.list': () => this.db.listNotes(this.workspace.project.id),

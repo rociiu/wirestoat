@@ -22,10 +22,15 @@ const pending = new Map<string, Partial<Pick<Finding, 'title' | 'status' | 'note
 export const useNotebook = create<NotebookState>((set, get) => ({
   findings: [],
   selectedId: null,
-  init: (findings) => set({ findings, selectedId: findings[0]?.id ?? null }),
+  init: (findings) => {
+    for (const timer of saveTimers.values()) clearTimeout(timer)
+    saveTimers.clear()
+    pending.clear()
+    set({ findings, selectedId: findings[0]?.id ?? null })
+  },
   select: (selectedId) => set({ selectedId }),
   put: (f) => {
-    if (!f) return
+    if (!f || f.projectId !== useUi.getState().project?.id) return
     set((s) => {
       const rest = s.findings.filter((x) => x.id !== f.id)
       return { findings: [f, ...rest].sort((a, b) => b.updatedAt - a.updatedAt) }
@@ -34,7 +39,7 @@ export const useNotebook = create<NotebookState>((set, get) => ({
   create: async (title, evidence) => {
     const f = await window.tracebit.notebook.create(title, evidence)
     get().put(f)
-    set({ selectedId: f.id })
+    if (f.projectId === useUi.getState().project?.id) set({ selectedId: f.id })
     return f
   },
   update: (id, patch) => {

@@ -392,7 +392,19 @@ export type FindingStatus = (typeof FINDING_STATUSES)[number]
  * A piece of evidence. `summary` is stored with it so the finding stays readable
  * after the underlying request or attempt is gone.
  */
-export type Evidence = { id: string; addedAt: number; summary: string } & (
+export interface EvidenceSnapshot {
+  savedAt: number
+  request?: NetworkRequest
+  requestBody?: string
+  responseBody?: BodyResult
+  attempts?: ReplayAttempt[]
+  frame?: WsFrame
+  details?: string
+  /** Missing or partial data is explicitly retained as part of the evidence. */
+  unavailable: string[]
+}
+
+export type Evidence = { id: string; addedAt: number; summary: string; snapshot?: EvidenceSnapshot } & (
   | { kind: 'request'; requestId: string; url: string }
   | { kind: 'attempt'; replayId: string; attemptId: string }
   | { kind: 'identityRun'; replayId: string; runId: string }

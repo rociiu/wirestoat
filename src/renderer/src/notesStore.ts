@@ -21,16 +21,21 @@ const pending = new Map<string, { title?: string; body?: string }>()
 export const useNotes = create<NotesState>((set, get) => ({
   notes: [],
   selectedId: null,
-  init: (notes) => set({ notes, selectedId: notes[0]?.id ?? null }),
+  init: (notes) => {
+    for (const timer of saveTimers.values()) clearTimeout(timer)
+    saveTimers.clear()
+    pending.clear()
+    set({ notes, selectedId: notes[0]?.id ?? null })
+  },
   select: (selectedId) => set({ selectedId }),
   put: (n) => {
-    if (!n) return
+    if (!n || n.projectId !== useUi.getState().project?.id) return
     set((s) => ({ notes: [n, ...s.notes.filter((x) => x.id !== n.id)].sort((a, b) => b.updatedAt - a.updatedAt) }))
   },
   create: async (title, links) => {
     const n = await window.tracebit.notes.create(title, links)
     get().put(n)
-    set({ selectedId: n.id })
+    if (n.projectId === useUi.getState().project?.id) set({ selectedId: n.id })
     return n
   },
   update: (id, patch) => {

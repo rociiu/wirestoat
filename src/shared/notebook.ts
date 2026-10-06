@@ -1,4 +1,5 @@
 import type { Evidence, Finding, NoteLink } from './types'
+import { evidenceSnapshotText, fencedEvidence } from './evidence'
 
 const KIND_LABEL: Record<Evidence['kind'], string> = {
   request: 'Request',
@@ -25,6 +26,7 @@ export function findingToMarkdown(f: Finding): string {
     for (const e of f.evidence) {
       const where = e.kind === 'request' ? ` — ${e.url}` : ''
       lines.push(`- **${KIND_LABEL[e.kind]}:** ${e.summary.replace(/\n+/g, ' ')}${e.kind === 'screenshot' ? ` (screenshot of ${e.url})` : where}`)
+      if (e.snapshot) lines.push('', fencedEvidence(evidenceSnapshotText(e.snapshot)), '')
     }
   }
   return lines.join('\n') + '\n'

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { FINDING_STATUSES, type Evidence, type Finding, type FindingStatus } from '@shared/types'
 import { evidenceLabel, findingToMarkdown } from '@shared/notebook'
+import { evidenceSnapshotText } from '@shared/evidence'
 import { formatAge } from '@shared/format'
 import { activeTab, useUi } from '@/store'
 import { useNotebook } from '@/notebookStore'
@@ -76,6 +77,7 @@ function FindingDetail({ f }: { f: Finding }) {
   const tab = useUi(activeTab)
   const [tags, setTags] = useState(f.tags.join(', '))
   const [viewing, setViewing] = useState<Extract<Evidence, { kind: 'screenshot' }> | null>(null)
+  const [savedEvidence, setSavedEvidence] = useState<Evidence | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const screenshot = async () => {
@@ -131,7 +133,7 @@ function FindingDetail({ f }: { f: Finding }) {
                 <span className="ev-summary">{e.summary}</span>
               </button>
             ) : (
-              <button className="ev-summary link-like" onClick={() => openEvidence(e) || notify('That item is no longer available in this session')} title="Open">
+              <button className="ev-summary link-like" onClick={() => e.snapshot ? setSavedEvidence(e) : openEvidence(e) || notify('That item is no longer available in this session')} title={e.snapshot ? 'Open saved evidence' : 'Open'}>
                 {e.summary}
               </button>
             )}
@@ -157,8 +159,23 @@ function FindingDetail({ f }: { f: Finding }) {
         )}
       </div>
       {viewing && <Lightbox shot={viewing} onClose={() => setViewing(null)} />}
+      {savedEvidence?.snapshot && <SavedEvidence evidence={savedEvidence} onClose={() => setSavedEvidence(null)} />}
     </div>
   )
+}
+
+function SavedEvidence({ evidence, onClose }: { evidence: Evidence; onClose: () => void }) {
+  useOverlay(true)
+  const text = evidenceSnapshotText(evidence.snapshot!)
+  return <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="dialog" role="dialog" aria-label="Saved evidence" style={{ width: 'min(1000px, 90vw)', maxHeight: '85vh', overflow: 'auto' }}>
+      <h2>{evidence.summary}</h2>
+      <button className="btn" onClick={() => copyText(text, 'Saved evidence copied')}>Copy evidence</button>
+      <button className="btn" onClick={onClose}>Close</button>
+      {text.length > 1024 * 1024 && <p className="notice">Preview limited to 1 MiB. Copy evidence or export the project for the saved content.</p>}
+      <pre className="code selectable" style={{ whiteSpace: 'pre-wrap' }}>{text.slice(0, 1024 * 1024)}</pre>
+    </div>
+  </div>
 }
 
 function Lightbox({ shot, onClose }: { shot: { dataUrl: string; url: string }; onClose: () => void }) {
