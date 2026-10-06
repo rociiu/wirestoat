@@ -48,10 +48,11 @@ const SOURCE = `(() => {
     return parts.join(' > ')
   }
   const handler = (type) => (e) => {
+    if (type === 'keydown' && e.key !== 'Enter') return
     const t = e.target instanceof Element ? (e.target.closest('button, a, input, select, textarea, form, [role=button], [onclick]') || e.target) : null
     if (!t) return
     send({ eventType: type, selector: selectorOf(t), tag: t.tagName.toLowerCase(),
-      text: (t.getAttribute('aria-label') || t.value || t.textContent || '').trim().slice(0, 60) })
+      text: (t.getAttribute('aria-label') || (t.matches('input, select, textarea, [contenteditable]') ? '' : t.textContent) || '').trim().slice(0, 60) })
   }
   for (const type of ['click', 'submit', 'change', 'keydown']) window.addEventListener(type, handler(type), true)
 })()`

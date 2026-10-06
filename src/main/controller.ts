@@ -503,7 +503,7 @@ export class Controller {
   /** An identity's credentials for `url`: its cookie jar plus the auth headers its pages last sent to that host. */
   private async credentialsFor(session: BrowserSession, url: URL): Promise<Credentials & { seenAt?: number }> {
     const jar = await electronSession.fromPartition(partitionFor(session)).cookies.get({ url: url.href })
-    const seen = pickSeenHeaders(this.auth.records(session.id), url.host)
+    const seen = pickSeenHeaders(this.auth.records(session.id), url.origin)
     return { cookies: jar.map((c): [string, string] => [c.name, c.value]), headers: seen?.headers ?? [], seenAt: seen?.updatedAt }
   }
 

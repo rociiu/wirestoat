@@ -15,13 +15,15 @@ export class AuthTracker {
     this.seen = new Map([...data].map(([sid, recs]) => [sid, new Map(recs.map((r) => [r.host, { ...r, headers: r.headers.map(([k, v]): Header => [k.toLowerCase(), v]) }]))]))
   }
 
-  observe(req: Pick<NetworkRequest, 'sessionId' | 'host' | 'headers' | 'timestamp'>): void {
+  observe(req: Pick<NetworkRequest, 'sessionId' | 'host' | 'headers' | 'timestamp'> & { url?: string }): void {
     const auth = authHeadersOf(req.headers)
     if (!auth.length || !req.host) return
+    const origin = req.url ? new URL(req.url).origin : req.host
     let bySession = this.seen.get(req.sessionId)
     if (!bySession) this.seen.set(req.sessionId, (bySession = new Map()))
-    let rec = bySession.get(req.host)
-    if (!rec) bySession.set(req.host, (rec = { host: req.host, headers: [], updatedAt: 0 }))
+    let rec = bySession.get(origin)
+    if (!rec) bySession.set(origin, (rec = { host: origin, headers: [], updatedAt: 0 }))
+    if (req.timestamp < rec.updatedAt) return
     const changed: Header[] = []
     for (const [k, v] of auth) {
       const name = k.toLowerCase()
@@ -32,7 +34,7 @@ export class AuthTracker {
       changed.push([name, v])
     }
     rec.updatedAt = Math.max(rec.updatedAt, req.timestamp)
-    if (changed.length) this.persist(req.sessionId, req.host, changed, rec.updatedAt)
+    if (changed.length) this.persist(req.sessionId, origin, changed, rec.updatedAt)
   }
 
   records(sessionId: string): SeenAuth[] {

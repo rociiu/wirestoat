@@ -48,18 +48,30 @@ describe('applyCredentials', () => {
 })
 
 describe('seen headers', () => {
+  it('tracks schemes independently and ignores delayed older credentials', () => {
+    const t = new AuthTracker(() => {})
+    const base = { sessionId: 's', host: 'example.com', headers: [['Authorization', 'new']] as [string, string][], timestamp: 2 }
+    t.observe({ ...base, url: 'https://example.com/path' })
+    t.observe({ ...base, url: 'https://example.com/old', timestamp: 1, headers: [['Authorization', 'old']] })
+    expect(pickSeenHeaders(t.records('s'), 'https://example.com')?.headers[0][1]).toBe('new')
+    expect(pickSeenHeaders(t.records('s'), 'http://example.com')).toBeUndefined()
+  })
   const recs = [
     { host: 'api.example.com', headers: [['authorization', 'A']] as [string, string][], updatedAt: 1 },
     { host: 'www.example.com', headers: [['authorization', 'W']] as [string, string][], updatedAt: 5 },
     { host: 'localhost:4173', headers: [['authorization', 'L']] as [string, string][], updatedAt: 2 }
   ]
-  it('prefers the exact host, then the same site, never another site', () => {
+  it('only uses credentials for the exact destination', () => {
     expect(pickSeenHeaders(recs, 'api.example.com')?.headers[0][1]).toBe('A')
-    expect(pickSeenHeaders(recs, 'admin.example.com')?.headers[0][1]).toBe('W')
+    expect(pickSeenHeaders(recs, 'admin.example.com')).toBeUndefined()
     expect(pickSeenHeaders(recs, 'localhost:4173')?.headers[0][1]).toBe('L')
     expect(pickSeenHeaders(recs, 'example.org')).toBeUndefined()
     expect(siteOf('a.b.example.com:443')).toBe('example.com')
     expect(siteOf('127.0.0.1:8080')).toBe('127.0.0.1')
+    const origins = [{ host: 'https://api.example.com', headers: [['authorization', 'secret']] as [string, string][], updatedAt: 1 }]
+    expect(pickSeenHeaders(origins, 'https://api.example.com')).toBeDefined()
+    expect(pickSeenHeaders(origins, 'http://api.example.com')).toBeUndefined()
+    expect(pickSeenHeaders(origins, 'https://api.example.com:8443')).toBeUndefined()
   })
 
   it('tracks the latest value per identity and host, persisting only changes', () => {

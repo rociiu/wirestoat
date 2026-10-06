@@ -62,14 +62,11 @@ export function siteOf(host: string): string {
 }
 
 /**
- * Headers to use for `host`: the exact host (with port) first, otherwise the
- * most recent record from the same site. Never crosses sites.
+ * Credentials are bound to the exact origin, including scheme and port.
+ * Legacy host-only records are never selected for an origin URL.
  */
 export function pickSeenHeaders(records: SeenAuth[], host: string): SeenAuth | undefined {
-  const exact = records.find((r) => r.host.toLowerCase() === host.toLowerCase())
-  if (exact) return exact
-  const site = siteOf(host)
-  return records.filter((r) => siteOf(r.host) === site).sort((a, b) => b.updatedAt - a.updatedAt)[0]
+  return records.find((r) => r.host.toLowerCase() === host.toLowerCase())
 }
 
 export interface Credentials {
@@ -107,7 +104,10 @@ export function applyCredentials(req: ReplayRequestSnapshot, creds: Credentials 
       applied.cookies = creds.cookies.map(([k]) => k)
     }
   }
-  return { request: { ...req, headers }, applied }
+  const url = new URL(req.url)
+  url.username = ''
+  url.password = ''
+  return { request: { ...req, url: url.href, headers }, applied }
 }
 
 export function describeAuth(a: Pick<AppliedAuth, 'cookies' | 'headers'>): string {

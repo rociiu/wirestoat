@@ -110,6 +110,8 @@ export class TracebitDb {
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
     this.db.exec(SCHEMA)
     this.migrate()
+    // Older releases persisted credentials for in-memory browser partitions.
+    this.db.exec('DELETE FROM identity_auth WHERE session_id IN (SELECT id FROM sessions WHERE ephemeral = 1)')
   }
 
   /** Additive column migrations for databases created by older versions. */
@@ -578,6 +580,7 @@ export class TracebitDb {
   // ---- identity auth (last auth headers seen per identity + host) -----------
 
   saveSeenAuth(sessionId: string, host: string, headers: Header[], at: number): void {
+    if (this.all('SELECT ephemeral FROM sessions WHERE id = ?', sessionId)[0]?.ephemeral) return
     this.tx(() => {
       for (const [name, value] of headers)
         this.run(
