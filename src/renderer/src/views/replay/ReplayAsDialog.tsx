@@ -101,7 +101,7 @@ export function ReplayAsDialog({ replayId }: { replayId: string }) {
             <span className="dot" style={{ background: 'var(--text-faint)' }} />
             <span className="ra-name">No credentials</span>
             {baseline === NONE && <span className="tag">baseline</span>}
-            <span className="grow ra-creds">Cookies and auth headers removed</span>
+            <span className="grow ra-creds">Cookies, recognized auth headers and URL credentials removed; body/query values retained</span>
           </label>
         </div>
 

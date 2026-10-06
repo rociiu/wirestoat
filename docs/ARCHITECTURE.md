@@ -99,9 +99,11 @@ SQLite tables: `projects`, `sessions`, `scope_rules`, `requests`, `replay_reques
 (foreign keys with cascade). Schema-free per-project settings live in `meta` under keys `env:<id>`
 (environment variables), `rules:<id>` (match/modify rules) and `sites:<id>` (site triage). Schema is
 additive: `CREATE TABLE IF NOT EXISTS` runs every boot, plus `ALTER TABLE ADD COLUMN` in `migrate()`.
-Limits: 20,000 requests/project (oldest pruned), 50 Intruder runs/project, inline request bodies
-capped at 32 KB, Replay/response bodies at 256 KB. `node:sqlite` is synchronous; all writes are small
-batched transactions, so it stays off the hot path.
+Limits: 20,000 requests/project (oldest pruned), 50 Intruder runs/project. Available request bodies
+are preserved in full. Replay previews are capped at 256 KB; full responses are stored separately
+up to the 20 MB replay limit (Intruder retains a 1 MB limit). Saved finding evidence freezes the
+available source data and labels missing or truncated bodies. `node:sqlite` writes are synchronous;
+large saved responses and evidence can increase database size and write latency.
 
 ## Scope
 

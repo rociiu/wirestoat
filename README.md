@@ -156,11 +156,12 @@ the production UI ships with a strict CSP.
   replayed yet.
 * Response bodies are held by Chromium; text bodies up to 768 KB are cached eagerly, everything else
   is fetched on demand and can be evicted (Tracebit then says so).
-* Persistence stores request *metadata* only (headers, initiator, inline request bodies ≤ 32 KB), never
-  response bodies; Replay response bodies are capped at 256 KB.
+* Captured request bodies are persisted when available. Browser response bodies remain evictable;
+  saved Notebook evidence freezes available bodies and explicitly marks missing data. Replay stores
+  full responses up to its 20 MB safety limit, with 256 KB previews; Intruder uses a 1 MB limit.
 * Unsigned dev build; no auto-update, no Windows/Linux packaging.
 
 ## Non-goals
 
-No Chromium fork, scanner, exploit/fuzz/brute-force tooling, Intruder, crawler, extension
+No Chromium fork, scanner, crawler, extension
 marketplace, AI assistant, cloud sync, accounts, custom MITM CA or Burp extension compatibility.

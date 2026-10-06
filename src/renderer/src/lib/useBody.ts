@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { LARGE_BODY_BYTES, type BodyResult, type NetworkRequest } from '@shared/types'
-import { ByteLru } from '../../../main/util/lru'
+import { ByteLru } from '@shared/lru'
 
 export type BodyState =
   | { status: 'pending' } // request still in flight

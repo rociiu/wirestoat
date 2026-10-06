@@ -82,8 +82,8 @@ export interface AppliedAuth {
 }
 
 /**
- * Remove every credential from `req` and add `creds` instead. `null` sends the
- * request with no credentials at all.
+ * Replace browser cookies, recognized auth headers and URL userinfo.
+ * Body/query credential fields require explicit editing by the tester.
  */
 export function applyCredentials(req: ReplayRequestSnapshot, creds: Credentials | null): { request: ReplayRequestSnapshot; applied: AppliedAuth } {
   const removed = new Set<string>()
