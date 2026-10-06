@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { IntruderConfig, IntruderProgress, IntruderResult, IntruderRunSummary } from '@shared/types'
 import { useUi } from './store'
 import { ipcMessage } from './replayStore'
+import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
 
 interface IntruderState {
   running: boolean
@@ -43,13 +44,16 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   runs: [],
 
   start: async (replayId, config) => {
+    const generation = projectGeneration()
     if (get().running) return
     const total = config.lists.reduce((n, l) => Math.max(n, l.length), 0)
     set({ running: true, replayId, results: [], total, selectedId: null, error: null, runId: null, loadedRunId: null })
     try {
       const runId = await window.tracebit.intruder.start(replayId, config)
+      if (!isCurrentProject(generation)) return
       set({ runId })
     } catch (e) {
+      if (!isCurrentProject(generation)) return
       set({ running: false, error: ipcMessage(e) })
       useUi.getState().notify(`Intruder: ${ipcMessage(e)}`)
     }
@@ -62,12 +66,18 @@ export const useIntruder = create<IntruderState>((set, get) => ({
 
   select: (selectedId) => set({ selectedId }),
 
-  reset: () => set({ running: false, runId: null, results: [], total: 0, selectedId: null, error: null, loadedRunId: null, seed: null }),
+  reset: () => set({ running: false, runId: null, replayId: null, results: [], runs: [], total: 0, selectedId: null, error: null, loadedRunId: null, seed: null }),
 
-  loadRuns: async () => set({ runs: await window.tracebit.intruder.runs() }),
+  loadRuns: async () => {
+    const generation = projectGeneration()
+    const runs = await window.tracebit.intruder.runs()
+    if (isCurrentProject(generation)) set({ runs })
+  },
 
   openRun: async (id) => {
+    const generation = projectGeneration()
     const run = await window.tracebit.intruder.run(id)
+    if (!isCurrentProject(generation)) return
     if (!run) {
       useUi.getState().notify('That run is no longer available.')
       void get().loadRuns()

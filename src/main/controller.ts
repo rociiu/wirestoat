@@ -65,7 +65,8 @@ export class Controller {
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
   /** The one in-flight Intruder run, if any. Only one runs at a time. */
   private intruderRun: { id: string; cancel: boolean; abort: AbortController } | null = null
-  private sequenceRun: { id: string; cancel: boolean } | null = null
+  private sequenceRun: { id: string; cancel: boolean; abort: AbortController } | null = null
+  private replaySends = new Set<AbortController>()
   /** Intercept is global testing state: it applies to every tab, including ones opened later. */
   private intercept = { enabled: false, onlyInScope: true }
   private paused = new Map<string, { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined }>()
@@ -367,7 +368,8 @@ export class Controller {
 
   switchProject(action: () => void): AppSnapshot {
     if (this.intruderRun) this.cancelIntruder(this.intruderRun)
-    if (this.sequenceRun) this.sequenceRun.cancel = true
+    if (this.sequenceRun) this.stopSequence(this.sequenceRun.id)
+    for (const send of this.replaySends) send.abort()
     this.traffic.flushNow()
     this.tabs.closeAll()
     this.bodies.clear()
@@ -510,12 +512,19 @@ export class Controller {
   }
 
   async sendReplay(id: string, request: ReplayRequestSnapshot): Promise<ReplayAttempt> {
+    const projectId = this.workspace.project.id
+    if (!this.db.listReplays(projectId).some((r) => r.id === id)) throw new Error('Replay does not belong to this project')
     this.db.updateReplay(id, { request })
     // The tab keeps `{{vars}}`; the attempt records what actually went out (after vars and rules).
     const resolved = applyRules(resolveRequest(request, this.env()), this.rules()).request
     const sentAt = Date.now()
-    const result = await this.engine.send(resolved)
-    return this.db.addAttempt(id, { request: resolved, response: result.response, error: result.error, sentAt, durationMs: result.durationMs })
+    const abort = new AbortController()
+    this.replaySends.add(abort)
+    try {
+      const result = await this.engine.send(resolved, { signal: abort.signal })
+      if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay cancelled by project change')
+      return this.db.addAttempt(id, { request: resolved, response: result.response, error: result.error, sentAt, durationMs: result.durationMs })
+    } finally { this.replaySends.delete(abort) }
   }
 
   // ---- replay as ---------------------------------------------------------------
@@ -549,6 +558,8 @@ export class Controller {
    * several identities' credentials, so it is an active tool.
    */
   async replayAs(id: string, template: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]> {
+    const projectId = this.workspace.project.id
+    if (!this.db.listReplays(projectId).some((r) => r.id === id)) throw new Error('Replay does not belong to this project')
     const request = applyRules(resolveRequest(template, this.env()), this.rules()).request
     let url: URL
     try {
@@ -567,12 +578,17 @@ export class Controller {
     const runId = randomUUID()
     const attempts: ReplayAttempt[] = []
     // Sequential on purpose: predictable order and no burst against the target.
-    for (const target of plan) {
-      const session = target ? this.workspace.session(target)! : null
+    const sessions = plan.map((target) => target ? { ...this.workspace.session(target)! } : null)
+    const abort = new AbortController()
+    this.replaySends.add(abort)
+    try { for (const session of sessions) {
+      if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay As cancelled by project change')
       const creds = session ? await this.credentialsFor(session, url) : null
+      if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay As cancelled by project change')
       const { request: sent, applied } = applyCredentials(request, creds)
       const sentAt = Date.now()
-      const result = await this.engine.send(sent)
+      const result = await this.engine.send(sent, { signal: abort.signal })
+      if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay As cancelled by project change')
       attempts.push(
         this.db.addAttempt(id, {
           request: sent,
@@ -590,7 +606,7 @@ export class Controller {
           }
         })
       )
-    }
+    } } finally { this.replaySends.delete(abort) }
     return attempts
   }
 
@@ -659,13 +675,18 @@ export class Controller {
   }
 
   private async runIntruder(runId: string, replayId: string, config: IntruderConfig): Promise<void> {
+    const projectId = this.workspace.project.id
+    const env = structuredClone(this.env())
+    const rules = structuredClone(this.rules())
     const originals = markedSpans(config.rawTemplate)
     const jobs = planJobs(config.mode, originals, config.lists)
     const total = jobs.length
-    const scope = this.workspace.scope
+    const scope = structuredClone(this.workspace.scope)
     const collected: IntruderResult[] = []
     let stopped = false
-    const emit = (p: { results?: IntruderResult[]; done?: boolean; stopped?: boolean; error?: string }): void => this.send(CH.intruder, { runId, total, ...p })
+    const emit = (p: { results?: IntruderResult[]; done?: boolean; stopped?: boolean; error?: string }): void => {
+      if (this.workspace.project.id === projectId) this.send(CH.intruder, { runId, total, ...p })
+    }
     try {
       for (let i = 0; i < total; i++) {
         if (this.intruderRun?.id !== runId || this.intruderRun.cancel) {
@@ -677,7 +698,7 @@ export class Controller {
         const sentAt = Date.now()
         let result: IntruderResult
         try {
-          const request = applyRules(resolveRequest(parseRawRequest(applyPayloads(config.rawTemplate, job.values, config.encode), config.baseUrl), this.env()), this.rules()).request
+          const request = applyRules(resolveRequest(parseRawRequest(applyPayloads(config.rawTemplate, job.values, config.encode), config.baseUrl), env), rules).request
           if (!isInScope(scope, request.url)) {
             result = { id: randomUUID(), index: i, payload, payloads: job.values, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
           } else {
@@ -696,10 +717,10 @@ export class Controller {
         emit({ results: [result] })
         if (config.delayMs > 0 && i < total - 1) await this.interruptibleDelay(config.delayMs, this.intruderRun.abort.signal)
       }
-      this.persistIntruderRun(runId, replayId, config, collected, stopped)
+      this.persistIntruderRun(projectId, runId, replayId, config, collected, stopped)
       emit({ done: true, stopped })
     } catch (e) {
-      this.persistIntruderRun(runId, replayId, config, collected, true)
+      this.persistIntruderRun(projectId, runId, replayId, config, collected, true)
       emit({ done: true, stopped: true, error: e instanceof Error ? e.message : String(e) })
     } finally {
       if (this.intruderRun?.id === runId) this.intruderRun = null
@@ -707,14 +728,14 @@ export class Controller {
   }
 
   /** Save a finished run so its results survive a restart. Never lets a save error break the stream. */
-  private persistIntruderRun(runId: string, replayId: string, config: IntruderConfig, results: IntruderResult[], stopped: boolean): void {
+  private persistIntruderRun(projectId: string, runId: string, replayId: string, config: IntruderConfig, results: IntruderResult[], stopped: boolean): void {
     if (!results.length) return
     try {
-      const replayName = this.db.listReplays(this.workspace.project.id).find((r) => r.id === replayId)?.name
+      const replayName = this.db.listReplays(projectId).find((r) => r.id === replayId)?.name
       const name = replayName ?? new URL(config.baseUrl).host
       this.db.saveIntruderRun({
         id: runId,
-        projectId: this.workspace.project.id,
+        projectId,
         replayId: replayId || null,
         name,
         config,
@@ -735,21 +756,29 @@ export class Controller {
     if (!hasScope(this.workspace.scope)) throw new Error('Set a project scope before running a sequence.')
     if (this.sequenceRun) throw new Error('A sequence is already running.')
     const runId = randomUUID()
-    this.sequenceRun = { id: runId, cancel: false }
+    this.sequenceRun = { id: runId, cancel: false, abort: new AbortController() }
     void this.execSequence(runId, seq)
     return runId
   }
 
   stopSequence(runId: string): void {
-    if (this.sequenceRun?.id === runId) this.sequenceRun.cancel = true
+    if (this.sequenceRun?.id === runId) {
+      this.sequenceRun.cancel = true
+      this.sequenceRun.abort.abort()
+    }
   }
 
   private async execSequence(runId: string, seq: Sequence): Promise<void> {
+    const projectId = this.workspace.project.id
+    const abort = this.sequenceRun!.abort
+    const rules = structuredClone(this.rules())
     const total = seq.steps.length
-    const scope = this.workspace.scope
+    const scope = structuredClone(this.workspace.scope)
     // Start from the project environment; each step's extractions add to this scope.
     const vars = new Map<string, string>(this.env().filter((v) => v.enabled && v.name).map((v) => [v.name, v.value]))
-    const emit = (p: Partial<SequenceRunProgress> & { stepIndex: number }): void => this.send(CH.sequence, { runId, total, ...p })
+    const emit = (p: Partial<SequenceRunProgress> & { stepIndex: number }): void => {
+      if (this.workspace.project.id === projectId) this.send(CH.sequence, { runId, total, ...p })
+    }
     try {
       for (let i = 0; i < total; i++) {
         if (this.sequenceRun?.id !== runId || this.sequenceRun.cancel) {
@@ -761,11 +790,12 @@ export class Controller {
         let result: SequenceStepResult
         try {
           const env = [...vars].map(([name, value]) => ({ name, value, enabled: true }))
-          const request = applyRules(resolveRequest(step.request, env), this.rules()).request
+          const request = applyRules(resolveRequest(step.request, env), rules).request
           if (!isInScope(scope, request.url)) {
             result = { stepId: step.id, request, error: 'Skipped: out of scope', extracted: {}, durationMs: 0 }
           } else {
-            const sent = await this.engine.send(request)
+            const sent = await this.engine.send(request, { signal: abort.signal })
+            if (abort.signal.aborted) { emit({ stepIndex: i, done: true, stopped: true }); return }
             const extracted = sent.response ? applyExtractions(step, sent.response) : {}
             for (const [k, v] of Object.entries(extracted)) vars.set(k, v)
             result = { stepId: step.id, request, response: sent.response, error: sent.error, extracted, durationMs: sent.durationMs }
@@ -941,7 +971,8 @@ export class Controller {
 
   dispose(): void {
     if (this.intruderRun) this.cancelIntruder(this.intruderRun)
-    if (this.sequenceRun) this.sequenceRun.cancel = true
+    if (this.sequenceRun) this.stopSequence(this.sequenceRun.id)
+    for (const send of this.replaySends) send.abort()
     this.traffic.flushNow()
     this.ws.flushNow()
     this.tabs.closeAll()

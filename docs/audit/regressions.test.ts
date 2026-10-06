@@ -19,7 +19,7 @@ vi.mock('electron', () => ({
 const request = (): ReplayRequestSnapshot => ({ method: 'GET', url: 'https://example.com/', headers: [], body: '' })
 // Isolate controller orchestration from Electron. These are unit reproductions,
 // not a claim that native browser behavior was exercised.
-const controller = (): any => Object.assign(Object.create(Controller.prototype), { forwarding: new Set() })
+const controller = (): any => Object.assign(Object.create(Controller.prototype), { forwarding: new Set(), replaySends: new Set() })
 
 describe('Audit: expected behavior currently violated', () => {
   it('A01: does not share credentials between unrelated co.uk domains', () => {
@@ -116,8 +116,8 @@ describe('Audit: expected behavior currently violated', () => {
   it('A10: Stop interrupts the current sequence request', async () => {
     const c = controller()
     let finish!: (value: unknown) => void
-    c.sequenceRun = { id: 'run', cancel: false }
-    c.workspace = { scope: [{ pattern: 'example.com', enabled: true, kind: 'include' }] }
+    c.sequenceRun = { id: 'run', cancel: false, abort: new AbortController() }
+    c.workspace = { project: { id: 'A' }, scope: [{ pattern: 'example.com', enabled: true, kind: 'include' }] }
     c.env = () => []
     c.rules = () => []
     c.send = () => {}

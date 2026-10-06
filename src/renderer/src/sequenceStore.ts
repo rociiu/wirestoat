@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { Sequence, SequenceStep, SequenceRunProgress, SequenceStepResult } from '@shared/types'
 import { useUi } from './store'
 import { ipcMessage } from './replayStore'
+import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
 
 interface SequenceState {
   sequences: Sequence[]
@@ -13,6 +14,7 @@ interface SequenceState {
   vars: Record<string, string>
   error: string | null
   load(): Promise<void>
+  reset(): void
   select(id: string | null): void
   create(): Promise<void>
   rename(id: string, name: string): void
@@ -39,8 +41,16 @@ export const useSequences = create<SequenceState>((set, get) => ({
   error: null,
 
   load: async () => {
+    const generation = projectGeneration()
     const sequences = await window.tracebit.sequence.list()
+    if (!isCurrentProject(generation)) return
     set((s) => ({ sequences, activeId: s.activeId && sequences.some((x) => x.id === s.activeId) ? s.activeId : sequences[0]?.id ?? null }))
+  },
+
+  reset: () => {
+    for (const timer of saveTimers.values()) clearTimeout(timer)
+    saveTimers.clear()
+    set({ sequences: [], activeId: null, running: false, runId: null, results: [], vars: {}, error: null })
   },
 
   select: (activeId) => set({ activeId, results: [], vars: {}, error: null }),
@@ -70,16 +80,20 @@ export const useSequences = create<SequenceState>((set, get) => ({
   },
 
   run: async (id) => {
+    const generation = projectGeneration()
     if (get().running) return
     // Persist any pending edits before the run reads the stored sequence.
     clearTimeout(saveTimers.get(id))
     const seq = get().sequences.find((s) => s.id === id)
     if (seq) await window.tracebit.sequence.update(id, { steps: seq.steps, name: seq.name })
+    if (!isCurrentProject(generation)) return
     set({ running: true, runId: null, results: [], vars: {}, error: null })
     try {
       const runId = await window.tracebit.sequence.run(id)
+      if (!isCurrentProject(generation)) return
       set({ runId })
     } catch (e) {
+      if (!isCurrentProject(generation)) return
       set({ running: false, error: ipcMessage(e) })
       useUi.getState().notify(`Sequence: ${ipcMessage(e)}`)
     }

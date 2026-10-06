@@ -2,6 +2,8 @@ import { useEnv } from '@/envStore'
 import { useRules } from '@/rulesStore'
 import { useSites } from '@/sitesStore'
 import { useSequences } from '@/sequenceStore'
+import { useIntruder } from '@/intruderStore'
+import { nextProjectGeneration } from './projectGeneration'
 import type { AppSnapshot } from '@shared/types'
 import { useNet } from '@/netStore'
 import { useReplay } from '@/replayStore'
@@ -14,6 +16,11 @@ import { usePicker } from '@/views/compare/pickerStore'
 
 /** Load a full app snapshot (startup, project switch) into every store. */
 export function applyAppSnapshot(s: AppSnapshot): void {
+  nextProjectGeneration()
+  useIntruder.getState().reset()
+  useSequences.getState().reset()
+  useEnv.setState({ vars: [] })
+  useRules.setState({ rules: [] })
   useUi.getState().applySnapshot(s)
   useUi.getState().refreshProjectStats()
   void useEnv.getState().load()
@@ -54,6 +61,7 @@ export async function changeProject(label: string, run: () => Promise<AppSnapsho
   useUi.setState({ busy: label })
   try {
     await painted()
+    nextProjectGeneration()
     const s = await run()
     applyAppSnapshot(s)
     if (done) ui.notify(done(s))

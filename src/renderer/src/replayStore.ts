@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { ReplayAttempt, ReplayRequest, ReplayRequestSnapshot } from '@shared/types'
 import { useUi } from './store'
+import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
 
 export interface ReplayItem {
   replay: ReplayRequest
@@ -38,6 +39,8 @@ export const useReplay = create<ReplayState>((set, get) => ({
   activeId: null,
 
   init: (replays) => {
+    for (const timer of persistTimers.values()) clearTimeout(timer)
+    persistTimers.clear()
     set({
       items: replays.map((r) => ({ replay: r, draft: r.request, attempts: [], selectedAttemptId: null, sending: false, loaded: false })),
       activeId: replays[0]?.id ?? null
@@ -46,6 +49,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
   },
 
   add: (replay) => {
+    if (replay.projectId !== useUi.getState().project?.id) return
     set((s) => ({
       items: [...s.items, { replay, draft: replay.request, attempts: [], selectedAttemptId: null, sending: false, loaded: true }],
       activeId: replay.id
@@ -122,7 +126,9 @@ export const useReplay = create<ReplayState>((set, get) => ({
 }))
 
 async function loadAttempts(id: string): Promise<void> {
+  const generation = projectGeneration()
   const attempts = await window.tracebit.replay.attempts(id)
+  if (!isCurrentProject(generation)) return
   useReplay.setState((s) => ({
     items: patch(s.items, id, () => ({ attempts, loaded: true, selectedAttemptId: attempts[attempts.length - 1]?.id ?? null }))
   }))

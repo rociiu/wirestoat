@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Rule } from '@shared/rules'
+import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
 
 interface RulesState {
   rules: Rule[]
@@ -10,10 +11,16 @@ interface RulesState {
 /** The current project's match/modify rules. */
 export const useRules = create<RulesState>((set) => ({
   rules: [],
-  load: async () => set({ rules: await window.tracebit.rules.get() }),
+  load: async () => {
+    const generation = projectGeneration()
+    const rules = await window.tracebit.rules.get()
+    if (isCurrentProject(generation)) set({ rules })
+  },
   save: async (rules) => {
+    const generation = projectGeneration()
     set({ rules })
-    set({ rules: await window.tracebit.rules.set(rules) })
+    const saved = await window.tracebit.rules.set(rules)
+    if (isCurrentProject(generation)) set({ rules: saved })
   }
 }))
 
