@@ -156,6 +156,8 @@ export interface NetworkRequest {
   headers: Header[]
   /** Request body (text) when small enough to be captured inline. */
   postData?: string
+  /** Legacy/partial captures must not be replayed as complete requests. */
+  postDataTruncated?: boolean
   hasPostData: boolean
   resourceType: ResourceType
   initiator: RequestInitiator
@@ -186,6 +188,10 @@ export interface ReplayResponseSnapshot {
   headers: Header[]
   /** Body decoded as UTF-8 text (truncated to the response cap). */
   body: string
+  /** Original decoded bytes for binary responses, up to the preview cap. */
+  bodyBase64?: string
+  /** SHA-256 of the complete decoded body, absent when reading was interrupted. */
+  bodyHash?: string
   /** True if the body was cut at the storage limit. */
   truncated: boolean
   /** Decoded size of the full body in bytes. */

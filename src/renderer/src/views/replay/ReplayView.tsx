@@ -61,7 +61,7 @@ function RequestEditor({ item }: { item: ReplayItem }) {
   )
 }
 
-const VERDICT: Record<Verdict, string> = { baseline: 'Baseline', same: 'Same', different: 'Different', error: 'Failed' }
+const VERDICT: Record<Verdict, string> = { baseline: 'Baseline', same: 'Same', different: 'Different', error: 'Failed', inconclusive: 'Inconclusive' }
 
 /** Replay As results: one row per identity, each compared with the first (baseline). */
 function IdentityMatrix({ item, attempt }: { item: ReplayItem; attempt: ReplayAttempt }) {
@@ -91,7 +91,7 @@ function IdentityMatrix({ item, attempt }: { item: ReplayItem; attempt: ReplayAt
             const r = a.response
             const cls = !r ? 's-err' : r.status >= 500 ? 's-5xx' : r.status >= 400 ? 's-4xx' : r.status >= 300 ? 's-3xx' : 's-2xx'
             const detail =
-              verdict === 'different' ? (statusChanged ? 'status differs' : `${changes} change${changes === 1 ? '' : 's'}`) : verdict === 'error' ? a.error : ''
+              verdict === 'different' ? (statusChanged ? 'status differs' : 'body differs') : verdict === 'inconclusive' ? 'Incomplete response body' : verdict === 'error' ? a.error : ''
             return (
               <tr key={a.id} className={`${cls}${a.id === attempt.id ? ' selected' : ''}`} onClick={() => selectAttempt(item.replay.id, a.id)}>
                 <td className="im-who">

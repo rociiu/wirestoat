@@ -482,7 +482,10 @@ export class Controller {
     if (!request && opts.fromRequestId) {
       source = this.traffic.get(opts.fromRequestId)
       if (!source) throw new Error('Request not found')
-      request = replayFromCaptured(source, (await this.getPostData(source.id)) ?? undefined)
+      if (source.postDataTruncated) throw new Error('This saved request body is incomplete. Capture the request again before replaying.')
+      const body = await this.getPostData(source.id)
+      if (source.hasPostData && body === null) throw new Error('Request body unavailable. Capture the request again before replaying.')
+      request = replayFromCaptured(source, body ?? undefined)
     }
     request ??= { method: 'GET', url: 'https://', headers: [], body: '' }
     const name = opts.name ?? replayName({ request })

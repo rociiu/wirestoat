@@ -56,10 +56,10 @@ describe('request metadata', () => {
     expect(list[0].finished).toBe(true)
     expect(list[0].duration).toBe(12)
   })
-  it('truncates persisted post data and clears by tab', () => {
+  it('preserves persisted post data and clears by tab', () => {
     const p = db.createProject('p')
     db.saveRequests(p.id, [makeRequest({ postData: 'x'.repeat(100_000), tabId: 'a' }), makeRequest({ tabId: 'b' })])
-    expect(db.listRequests(p.id)[0].postData!.length).toBe(32 * 1024)
+    expect(db.listRequests(p.id)[0].postData!.length).toBe(100_000)
     db.clearRequests(p.id, 'a')
     expect(db.countRequests(p.id)).toBe(1)
     db.clearRequests(p.id)

@@ -40,10 +40,10 @@ async function load(src: CompareSource): Promise<SideData> {
   if (!r.response) throw new Error('This request has no response')
   const body = await window.tracebit.traffic.getBody(r.id)
   if ('error' in body) throw new Error(body.error)
-  const text = body.base64Encoded ? `[binary content, ${body.size} bytes]` : body.body
+  const text = body.body
   return {
     label: describeSource(src),
-    input: { status: r.response.status, headers: r.response.headers, body: text, size: body.size, durationMs: r.duration ?? 0, mimeType: r.response.mimeType }
+    input: { status: r.response.status, headers: r.response.headers, body: text, size: body.size, durationMs: r.duration ?? 0, mimeType: r.response.mimeType, truncated: body.truncated }
   }
 }
 

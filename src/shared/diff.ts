@@ -119,12 +119,15 @@ export interface CompareInput {
   size: number
   durationMs: number
   mimeType?: string
+  truncated?: boolean
+  bodyHash?: string
 }
 
 export type BodyDiff =
   | { kind: 'json'; changes: JsonChange[] }
   | { kind: 'text'; lines: LineOp[] }
   | { kind: 'identical' }
+  | { kind: 'unavailable'; reason: string }
 
 export interface CompareResult {
   status: { a: number; b: number; changed: boolean }
@@ -147,7 +150,13 @@ export function tryParseJson(text: string): { ok: true; value: unknown } | { ok:
 
 export function compareResponses(a: CompareInput, b: CompareInput): CompareResult {
   let body: BodyDiff
-  if (a.body === b.body) {
+  if ((a.truncated || b.truncated) && !(a.bodyHash && b.bodyHash)) {
+    body = { kind: 'unavailable', reason: 'At least one body is incomplete; equality cannot be established.' }
+  } else if (a.bodyHash && b.bodyHash && a.bodyHash === b.bodyHash) {
+    body = { kind: 'identical' }
+  } else if (a.bodyHash && b.bodyHash && a.bodyHash !== b.bodyHash && a.body === b.body) {
+    body = { kind: 'unavailable', reason: 'Complete body hashes differ, although the stored previews match.' }
+  } else if (a.body === b.body) {
     body = { kind: 'identical' }
   } else {
     const ja = tryParseJson(a.body)
@@ -169,5 +178,6 @@ export function compareResponses(a: CompareInput, b: CompareInput): CompareResul
 }
 
 export function snapshotToCompareInput(r: ReplayResponseSnapshot, durationMs: number): CompareInput {
-  return { status: r.status, headers: r.headers, body: r.body, size: r.size, durationMs, mimeType: r.mimeType }
+  const legacyBinary = !r.bodyBase64 && !r.bodyHash && r.body.startsWith('[binary content,')
+  return { status: r.status, headers: r.headers, body: r.bodyBase64 ?? r.body, size: r.size, durationMs, mimeType: r.mimeType, truncated: r.truncated || legacyBinary, bodyHash: r.bodyHash }
 }

@@ -98,7 +98,9 @@ function BodyDiff({ a, b, r }: { a: SideData; b: SideData; r: CompareResult }) {
           </span>
         )}
       </div>
-      {r.body.kind === 'identical' ? (
+      {r.body.kind === 'unavailable' ? (
+        <div className="notice">{r.body.reason}</div>
+      ) : r.body.kind === 'identical' ? (
         <div className="muted pad">Bodies are identical{bothJson ? ' (structurally)' : ''}.</div>
       ) : effective === 'structure' && r.body.kind === 'json' ? (
         <div className="json-changes selectable">

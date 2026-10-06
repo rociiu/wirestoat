@@ -1,6 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 import zlib from 'node:zlib'
+import { createHash } from 'node:crypto'
 import type { Header, ReplayRequestSnapshot, ReplayResponseSnapshot } from '@shared/types'
 import { MAX_STORED_BODY_BYTES } from '@shared/types'
 import { HOP_BY_HOP } from '@shared/http'
@@ -9,6 +10,8 @@ export interface SendOptions {
   timeoutMs?: number
   /** Hard cap on bytes read from the wire. */
   maxReadBytes?: number
+  /** Hard decoded-byte limit, enforced by the asynchronous decompressor. */
+  maxDecodedBytes?: number
   /** Cap on the body text kept on the snapshot (rest is dropped, `truncated` set). */
   maxBodyBytes?: number
   /** Abort the request mid-flight (e.g. when an Intruder run is stopped). */
@@ -23,15 +26,15 @@ export interface SendResult {
 
 const BINARY_MIME = /^(image|audio|video|font)\/|octet-stream|zip|pdf|wasm|protobuf/i
 
-function decompress(buf: Buffer, encoding: string | undefined): Buffer {
+async function decompress(buf: Buffer, encoding: string | undefined, maxOutputLength: number): Promise<Buffer> {
   const enc = (encoding ?? '').toLowerCase().trim()
-  try {
-    if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buf)
-    if (enc === 'deflate') return zlib.inflateSync(buf)
-    if (enc === 'br') return zlib.brotliDecompressSync(buf)
-  } catch {
-    /* fall through: show the raw bytes rather than failing the whole replay */
-  }
+  if (['gzip', 'x-gzip', 'deflate', 'br'].includes(enc)) return new Promise((resolve, reject) => {
+    const callback = (error: Error | null, output: Buffer) => error ? reject(error) : resolve(output)
+    if (enc === 'br') zlib.brotliDecompress(buf, { maxOutputLength }, callback)
+    else if (enc === 'deflate') zlib.inflate(buf, { maxOutputLength }, callback)
+    else zlib.gunzip(buf, { maxOutputLength }, callback)
+  })
+  if (buf.length > maxOutputLength) throw new Error('Decoded response exceeds the byte limit')
   return buf
 }
 
@@ -42,7 +45,7 @@ function decompress(buf: Buffer, encoding: string | undefined): Buffer {
  * Speaks HTTP/1.1 only.
  */
 export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}): Promise<SendResult> {
-  const { timeoutMs = 30_000, maxReadBytes = 20 * 1024 * 1024, maxBodyBytes = MAX_STORED_BODY_BYTES * 4, signal } = opts
+  const { timeoutMs = 30_000, maxReadBytes = 20 * 1024 * 1024, maxDecodedBytes = 20 * 1024 * 1024, maxBodyBytes = MAX_STORED_BODY_BYTES * 4, signal } = opts
   const started = performance.now()
   const elapsed = () => performance.now() - started
 
@@ -59,21 +62,23 @@ export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}):
     }
 
     const body = req.body ? Buffer.from(req.body, 'utf8') : undefined
-    const headers: Record<string, string | string[]> = {}
+    const headers: Record<string, string | string[]> = Object.create(null)
     for (const [k, v] of req.headers) {
       const lower = k.toLowerCase()
       if (!k || HOP_BY_HOP.has(lower) || lower === 'content-length' || lower.startsWith(':')) continue
       const existing = headers[lower]
-      headers[k] = existing === undefined ? v : Array.isArray(existing) ? [...existing, v] : [existing, v]
+      headers[lower] = existing === undefined ? v : Array.isArray(existing) ? [...existing, v] : [existing, v]
     }
     if (body) headers['Content-Length'] = String(body.length)
     else if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) headers['Content-Length'] = '0'
 
     const lib = url.protocol === 'https:' ? https : http
     let settled = false
+    let deadline: ReturnType<typeof setTimeout> | undefined
     const done = (r: Omit<SendResult, 'durationMs'>) => {
       if (settled) return
       settled = true
+      clearTimeout(deadline)
       if (signal) signal.removeEventListener('abort', onAbort)
       resolve({ ...r, durationMs: elapsed() })
     }
@@ -90,25 +95,31 @@ export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}):
         let read = 0
         let cutOff = false
         res.on('data', (c: Buffer) => {
+          const remaining = Math.max(0, maxReadBytes - read)
+          chunks.push(c.subarray(0, remaining))
           read += c.length
-          chunks.push(c)
           if (read > maxReadBytes) {
             cutOff = true
             res.destroy()
           }
         })
-        const finish = () => {
+        let finishing = false
+        const finish = async () => {
+          if (finishing || settled) return
+          finishing = true
           const raw = Buffer.concat(chunks)
           const respHeaders: Header[] = []
           for (let i = 0; i < res.rawHeaders.length; i += 2) respHeaders.push([res.rawHeaders[i], res.rawHeaders[i + 1]])
           const encoding = res.headers['content-encoding'] as string | undefined
-          const decoded = cutOff ? raw : decompress(raw, encoding)
+          let decoded: Buffer
+          try { decoded = await decompress(raw, encoding, maxDecodedBytes) }
+          catch (e) { done({ error: `Response decoding failed or exceeded the decoded-byte limit: ${e instanceof Error ? e.message : String(e)}` }); return }
           const mimeType = String(res.headers['content-type'] ?? '').split(';')[0].trim()
           const isBinary = BINARY_MIME.test(mimeType)
           let text = isBinary ? `[binary content, ${decoded.length} bytes]` : decoded.toString('utf8')
           let truncated = cutOff
-          if (!isBinary && decoded.length > maxBodyBytes) {
-            text = decoded.subarray(0, maxBodyBytes).toString('utf8')
+          if (decoded.length > maxBodyBytes) {
+            if (!isBinary) text = decoded.subarray(0, maxBodyBytes).toString('utf8')
             truncated = true
           }
           done({
@@ -118,6 +129,8 @@ export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}):
               httpVersion: `HTTP/${res.httpVersion}`,
               headers: respHeaders,
               body: text,
+              ...(isBinary ? { bodyBase64: decoded.subarray(0, maxBodyBytes).toString('base64') } : {}),
+              ...(!cutOff ? { bodyHash: createHash('sha256').update(decoded).digest('hex') } : {}),
               truncated,
               size: decoded.length,
               mimeType
@@ -134,6 +147,10 @@ export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}):
       done({ error: `Timed out after ${timeoutMs / 1000}s` })
     })
     clientReq.on('error', (e: NodeJS.ErrnoException) => done({ error: e.code ? `${e.code}: ${e.message}` : e.message }))
+    deadline = setTimeout(() => {
+      clientReq.destroy()
+      done({ error: `Timed out after ${timeoutMs / 1000}s` })
+    }, timeoutMs)
     if (signal) signal.addEventListener('abort', onAbort, { once: true })
     if (body) clientReq.write(body)
     clientReq.end()

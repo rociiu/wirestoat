@@ -119,7 +119,7 @@ export function describeAuth(a: Pick<AppliedAuth, 'cookies' | 'headers'>): strin
 
 // ---- identity matrix ------------------------------------------------------
 
-export type Verdict = 'baseline' | 'same' | 'different' | 'error'
+export type Verdict = 'baseline' | 'same' | 'different' | 'error' | 'inconclusive'
 
 export interface IdentityRow {
   attempt: ReplayAttempt
@@ -141,6 +141,10 @@ export function identityMatrix(attempts: ReplayAttempt[]): IdentityRow[] {
     if (i === 0 || !base?.response) return { attempt, verdict: 'baseline', changes: 0, statusChanged: false }
     const r = compareResponses(snapshotToCompareInput(base.response, base.durationMs), snapshotToCompareInput(attempt.response, attempt.durationMs))
     const changes = r.body.kind === 'json' ? r.body.changes.length : r.body.kind === 'text' ? r.body.lines.filter((l) => l.type !== 'equal').length : 0
+    if (r.body.kind === 'unavailable') {
+      const provenDifferent = r.status.changed || (base.response.bodyHash && attempt.response.bodyHash && base.response.bodyHash !== attempt.response.bodyHash)
+      return { attempt, verdict: provenDifferent ? 'different' : 'inconclusive', changes, statusChanged: r.status.changed }
+    }
     const different = r.status.changed || r.body.kind !== 'identical'
     return { attempt, verdict: different ? 'different' : 'same', changes, statusChanged: r.status.changed }
   })

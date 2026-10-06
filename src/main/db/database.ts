@@ -1,5 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import type { SeenAuth } from '@shared/identity'
 import type {
   AttemptIdentity,
@@ -95,8 +95,6 @@ CREATE TABLE IF NOT EXISTS identity_auth (
 export const MAX_REQUESTS_PER_PROJECT = 20_000
 /** Keep at most this many Intruder runs per project; oldest are pruned. */
 export const MAX_INTRUDER_RUNS = 50
-/** Inline request bodies are capped when persisted. */
-const MAX_PERSISTED_POST_DATA = 32 * 1024
 
 export const SESSION_COLORS = ['#5b8def', '#e5a04b', '#4fb286', '#c678dd', '#e06c75', '#56b6c2']
 
@@ -118,6 +116,17 @@ export class TracebitDb {
   private migrate(): void {
     const cols = new Set(this.all('PRAGMA table_info(replay_attempts)').map((r) => r.name as string))
     if (!cols.has('identity')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN identity TEXT')
+    if (!this.getMeta('complete-request-bodies')) {
+      // Old bodies at the old limit may have been silently shortened. Fail closed.
+      for (const row of this.all('SELECT id, data FROM requests')) {
+        const r = JSON.parse(row.data as string) as NetworkRequest
+        if (r.postData?.length === 32 * 1024) {
+          r.postDataTruncated = true
+          this.run('UPDATE requests SET data = ? WHERE id = ?', JSON.stringify(r), row.id as string)
+        }
+      }
+      this.setMeta('complete-request-bodies', '1')
+    }
   }
 
   close(): void {
@@ -471,7 +480,7 @@ export class TracebitDb {
       for (const r of reqs) {
         const slim: NetworkRequest = {
           ...r,
-          postData: r.postData && r.postData.length > MAX_PERSISTED_POST_DATA ? r.postData.slice(0, MAX_PERSISTED_POST_DATA) : r.postData
+          postData: r.postData
         }
         stmt.run(
           r.id, projectId, r.sessionId, r.tabId, r.method, r.url, r.host,
@@ -788,8 +797,11 @@ function toFinding(r: Row): Finding {
 }
 
 function capResponse(r: ReplayResponseSnapshot): ReplayResponseSnapshot {
-  if (Buffer.byteLength(r.body) <= MAX_STORED_BODY_BYTES) return r
-  return { ...r, body: Buffer.from(r.body).subarray(0, MAX_STORED_BODY_BYTES).toString('utf8'), truncated: true }
+  const binary = r.bodyBase64 !== undefined ? Buffer.from(r.bodyBase64, 'base64') : undefined
+  const bytes = binary ?? Buffer.from(r.body)
+  const bodyHash = r.bodyHash ?? (!r.truncated && !r.body.startsWith('[binary content,') ? createHash('sha256').update(bytes).digest('hex') : undefined)
+  if (bytes.length <= MAX_STORED_BODY_BYTES) return { ...r, bodyHash }
+  return { ...r, bodyHash, ...(binary ? { bodyBase64: bytes.subarray(0, MAX_STORED_BODY_BYTES).toString('base64') } : { body: bytes.subarray(0, MAX_STORED_BODY_BYTES).toString('utf8') }), truncated: true }
 }
 
 function toProject(r: Row): Project {

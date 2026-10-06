@@ -147,10 +147,9 @@ export function formatRawRequest(req: ReplayRequestSnapshot, protocol = 'HTTP/1.
  * The scheme and host come from the Host header (falling back to `baseUrl`).
  */
 export function parseRawRequest(text: string, baseUrl: string): ReplayRequestSnapshot {
-  const normalized = text.replace(/\r\n/g, '\n')
-  const sep = normalized.indexOf('\n\n')
-  const head = sep === -1 ? normalized : normalized.slice(0, sep)
-  const body = sep === -1 ? '' : normalized.slice(sep + 2)
+  const separator = /\r?\n\r?\n/.exec(text)
+  const head = (separator ? text.slice(0, separator.index) : text).replace(/\r\n/g, '\n')
+  const body = separator ? text.slice(separator.index + separator[0].length) : ''
   const [requestLine, ...headerLines] = head.split('\n')
   const m = requestLine.trim().match(/^(\S+)\s+(\S+)(?:\s+HTTP\/[\d.]+)?$/i)
   const method = (m?.[1] ?? 'GET').toUpperCase()
