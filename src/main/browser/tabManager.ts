@@ -1,4 +1,4 @@
-import { BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, type MenuItemConstructorOptions } from 'electron'
+import { BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type { Bounds } from '@shared/ipc'
 import type { BrowserSession, BrowserTab } from '@shared/types'
@@ -22,6 +22,12 @@ export interface TabHooks {
   attached(tab: ManagedTab): Promise<void> | void
   /** The tab's WebContents is about to be destroyed. */
   detached(tab: ManagedTab): void
+  /** A popup window (window.open, e.g. OAuth/SSO) was opened from a tab; attach capture to it. */
+  popupAttached?(popupId: string, tabId: string, sessionId: string, webContents: WebContents): Promise<void> | void
+  /** A popup window closed. */
+  popupDetached?(popupId: string): void
+  /** True when the project allows ignoring TLS cert errors for `host`. */
+  shouldIgnoreCertError?(host: string): boolean
   changed(state: { tabs: BrowserTab[]; activeTabId: string | null; detached: boolean }): void
   sendToDecoder(text: string): void
 }
@@ -45,6 +51,10 @@ export class TabManager {
   private notifyTimer: NodeJS.Timeout | null = null
   /** When set, the active page lives in this separate window instead of the main one. */
   private detachWin: BrowserWindow | null = null
+  /** Open OAuth/SSO popup windows preserving window.opener, closed on project switch/dispose. */
+  private popups = new Map<string, BrowserWindow>()
+  /** Hosts the user explicitly allowed past a TLS certificate error in this session. */
+  private allowedCertHosts = new Set<string>()
 
   constructor(
     private win: BaseWindow,
@@ -159,7 +169,30 @@ export class TabManager {
 
   closeAll(): void {
     this.setDetached(false)
+    for (const win of [...this.popups.values()]) {
+      if (!win.isDestroyed()) win.close()
+    }
+    this.popups.clear()
     for (const id of [...this.order]) this.close(id)
+  }
+
+  /** Allow a host past TLS certificate errors for staging/dev targets, and reload affected tabs. */
+  allowCertHost(host: string): void {
+    const clean = host.trim().toLowerCase()
+    if (!clean) return
+    this.allowedCertHosts.add(clean)
+    for (const tab of this.tabs.values()) {
+      if (tab.state.certError?.host.toLowerCase() === clean) {
+        tab.state.certError = null
+        tab.state.error = null
+        this.reload(tab.id)
+      }
+    }
+    this.notify()
+  }
+
+  clearAllowedCertHosts(): void {
+    this.allowedCertHosts.clear()
   }
 
   private removeFrom(win: BaseWindow, view: WebContentsView): void {
@@ -246,6 +279,7 @@ export class TabManager {
     const url = normalizeAddress(input)
     tab.failedUrl = undefined
     tab.state.error = null
+    tab.state.certError = null
     void tab.ready.then(() =>
       tab.view.webContents.isDestroyed()
         ? undefined
@@ -331,8 +365,53 @@ export class TabManager {
     }
 
     wc.setWindowOpenHandler(({ url }) => {
-      if (/^https?:/i.test(url)) this.create({ url, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 })
-      return { action: 'deny' }
+      if (!/^https?:/i.test(url)) return { action: 'deny' }
+      // Preserve window.opener for popup OAuth/SSO & postMessage flows inside a hardened same-session popup window.
+      const session = this.hooks.getSession(tab.sessionId)
+      const partition = session ? partitionFor(session) : undefined
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 560,
+          height: 680,
+          autoHideMenuBar: true,
+          backgroundColor: '#15171c',
+          webPreferences: {
+            partition,
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+            safeDialogs: true,
+            spellcheck: false
+          }
+        }
+      }
+    })
+
+    wc.on('did-create-window', (childWin) => {
+      const popupId = `popup:${randomUUID()}`
+      this.popups.set(popupId, childWin)
+      childWin.webContents.on('certificate-error', (e, url, _err, _cert, callback) => {
+        let host = ''
+        try {
+          host = new URL(url).host.toLowerCase()
+        } catch {
+          /* ignore */
+        }
+        if (host && (this.allowedCertHosts.has(host) || this.hooks.shouldIgnoreCertError?.(host))) {
+          e.preventDefault()
+          callback(true)
+        } else {
+          callback(false)
+        }
+      })
+      void this.hooks.popupAttached?.(popupId, tab.id, tab.sessionId, childWin.webContents)
+      childWin.on('closed', () => {
+        this.popups.delete(popupId)
+        this.hooks.popupDetached?.(popupId)
+      })
     })
 
     wc.on('did-start-loading', () => {
@@ -351,6 +430,7 @@ export class TabManager {
         s.url = url
         s.secure = url.startsWith('https:')
         s.error = null
+        s.certError = null
         tab.failedUrl = undefined
       }
       this.layout()
@@ -388,11 +468,23 @@ export class TabManager {
       s.title = validatedURL
       wc.loadURL(errorPage(validatedURL, `${description} (${code})`)).catch(() => {})
     })
-    wc.on('certificate-error', (_e, url, error) => {
+    wc.on('certificate-error', (e, url, error, _cert, callback) => {
+      let host = ''
+      try {
+        host = new URL(url).host.toLowerCase()
+      } catch {
+        /* ignore */
+      }
+      if (host && (this.allowedCertHosts.has(host) || this.hooks.shouldIgnoreCertError?.(host))) {
+        e.preventDefault()
+        callback(true)
+        return
+      }
       s.secure = false
       s.error = `Certificate error: ${error}`
+      s.certError = host ? { host, url, error } : null
+      callback(false)
       this.notify()
-      void url
     })
     wc.on('render-process-gone', (_e, details) => {
       s.error = `The page crashed (${details.reason})`

@@ -6,6 +6,7 @@ import { useUi } from '@/store'
 import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
 import { replayAsFromRequest, sendToIntruder, sendToReplay } from '@/replayStore'
+import { useAuthz } from '@/authzStore'
 import { Menu, type MenuItem } from '@/components/Menu'
 import * as actions from '@/lib/actions'
 import { saveRequest } from '@/lib/evidence'
@@ -50,6 +51,7 @@ export function requestMenuItems(r: NetworkRequest): MenuItem[] {
     { label: 'Send to Repeater', hint: '⇧⌘R', onClick: () => void sendToReplay(r.id) },
     { label: 'Send to Intruder', onClick: () => void sendToIntruder(r.id) },
     { label: 'Replay As…', onClick: () => void replayAsFromRequest(r.id) },
+    { label: 'Test in Auto-Authz', onClick: () => (void useAuthz.getState().testRequest(r.id), useUi.getState().showWorkspace('authz')) },
     { label: 'Compare With…', onClick: () => openComparePicker({ kind: 'request', id: r.id }) },
     { label: 'Add to Finding…', onClick: () => saveRequest(r) },
     { label: 'Add to Note…', onClick: () => addRequestToNote(r) },
@@ -57,6 +59,9 @@ export function requestMenuItems(r: NetworkRequest): MenuItem[] {
     { label: 'Open in Browser', disabled: r.method !== 'GET', onClick: () => actions.openInBrowser(r) },
     { label: 'Copy URL', onClick: () => void actions.copyUrl(r) },
     { label: 'Copy as cURL', onClick: () => void actions.copyCurl(r) },
+    { label: 'Copy as Python (requests)', onClick: () => void actions.copyPython(r) },
+    { label: 'Copy as fetch', onClick: () => void actions.copyFetch(r) },
+    { label: 'Copy as ffuf', onClick: () => void actions.copyFfuf(r) },
     { label: 'Copy Raw Request', onClick: () => void actions.copyRequest(r) },
     { separator: true },
     { label: 'Decode Authorization Token', disabled: !getHeader(r.headers, 'authorization'), onClick: () => actions.decodeAuthorization(r) },

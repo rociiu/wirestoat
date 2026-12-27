@@ -3,13 +3,17 @@ import { buildCookieHeader } from './http'
 import { compareResponses, snapshotToCompareInput } from './diff'
 
 /**
- * Replay As: re-send a request with another identity's credentials.
+ * Replay As & Auto-Authz: re-send a request with another identity's credentials.
  *
  * An identity's credentials come from two places:
  *  - its cookie jar (the Electron partition), read at send time for the target URL;
  *  - auth headers its own pages sent (Authorization, API keys, CSRF tokens…),
  *    which live in JS memory or localStorage and are invisible to the jar, so
- *    Tracebit remembers the last value seen per identity and host.
+ *    Tracebit remembers the last value seen per identity and origin.
+ *
+ * Projects may also configure custom auth header names, explicit cross-origin
+ * auth mappings (e.g. app.target.com → api.target.com), and body/query token
+ * replacement rules.
  */
 
 const AUTH_HEADERS = new Set([
@@ -31,15 +35,105 @@ const AUTH_HEADERS = new Set([
 /** Custom `x-` headers whose name says they carry a credential. */
 const AUTH_X_HEADER = /^x-(.+-)?(auth|token|csrf|xsrf|session|api-?key|jwt)(-.+)?$/
 
-export function isAuthHeader(name: string): boolean {
+/** Explicit rule to replace or strip a credential carried in query, JSON body, or form body. */
+export interface BodyQueryAuthRule {
+  id: string
+  location: 'query' | 'json' | 'form'
+  /** Parameter name, form key, or JSON dot-path (e.g. `auth.token`). */
+  key: string
+  /** Per-identity replacement values (`sessionId` -> value). Missing/empty strips the field. */
+  values: Record<string, string>
+}
+
+/** Explicit opt-in mapping to reuse captured auth headers from one origin onto another origin. */
+export interface CrossOriginAuthMap {
+  id: string
+  /** Origin where auth headers were observed, e.g. `https://app.example.com`. */
+  fromOrigin: string
+  /** Target origin where those headers should also apply, e.g. `https://api.example.com`. */
+  toOrigin: string
+}
+
+/** Per-project identity credential customization. */
+export interface IdentityConfig {
+  /** Extra header names (case-insensitive) treated as credentials in addition to defaults. */
+  customAuthHeaders: string[]
+  /** Explicit origin-to-origin auth header sharing rules. */
+  crossOriginMaps: CrossOriginAuthMap[]
+  /** Optional query/JSON/form credential substitution rules per identity. */
+  bodyQueryRules: BodyQueryAuthRule[]
+}
+
+export const DEFAULT_IDENTITY_CONFIG: IdentityConfig = {
+  customAuthHeaders: [],
+  crossOriginMaps: [],
+  bodyQueryRules: []
+}
+
+export function sanitizeIdentityConfig(raw: unknown): IdentityConfig {
+  if (!raw || typeof raw !== 'object') return { customAuthHeaders: [], crossOriginMaps: [], bodyQueryRules: [] }
+  const r = raw as Record<string, unknown>
+  const customAuthHeaders = Array.isArray(r.customAuthHeaders)
+    ? [...new Set(r.customAuthHeaders.filter((h): h is string => typeof h === 'string').map((h) => h.trim().toLowerCase()).filter(Boolean))].slice(0, 50)
+    : []
+  const crossOriginMaps: CrossOriginAuthMap[] = Array.isArray(r.crossOriginMaps)
+    ? r.crossOriginMaps
+        .filter((m): m is CrossOriginAuthMap => !!m && typeof m === 'object' && typeof (m as CrossOriginAuthMap).fromOrigin === 'string' && typeof (m as CrossOriginAuthMap).toOrigin === 'string')
+        .map((m, i) => ({
+          id: typeof m.id === 'string' && m.id ? m.id : `map-${i}`,
+          fromOrigin: normalizeOrigin(m.fromOrigin),
+          toOrigin: normalizeOrigin(m.toOrigin)
+        }))
+        .filter((m) => m.fromOrigin && m.toOrigin)
+        .slice(0, 50)
+    : []
+  const bodyQueryRules: BodyQueryAuthRule[] = Array.isArray(r.bodyQueryRules)
+    ? r.bodyQueryRules
+        .filter((b): b is BodyQueryAuthRule => !!b && typeof b === 'object' && typeof (b as BodyQueryAuthRule).key === 'string')
+        .map((b, i) => {
+          const loc: BodyQueryAuthRule['location'] = b.location === 'json' || b.location === 'form' ? b.location : 'query'
+          const values: Record<string, string> = {}
+          if (b.values && typeof b.values === 'object') {
+            for (const [k, v] of Object.entries(b.values)) {
+              if (typeof k === 'string' && typeof v === 'string') values[k] = v
+            }
+          }
+          return {
+            id: typeof b.id === 'string' && b.id ? b.id : `bq-${i}`,
+            location: loc,
+            key: b.key.trim(),
+            values
+          }
+        })
+        .filter((b) => b.key.length > 0)
+        .slice(0, 50)
+    : []
+  return { customAuthHeaders, crossOriginMaps, bodyQueryRules }
+}
+
+function normalizeOrigin(input: string): string {
+  const s = input.trim().replace(/\/+$/, '')
+  if (!s) return ''
+  try {
+    return new URL(s).origin.toLowerCase()
+  } catch {
+    return s.toLowerCase()
+  }
+}
+
+export function isAuthHeader(name: string, customHeaders?: string[]): boolean {
   const n = name.toLowerCase()
-  return AUTH_HEADERS.has(n) || AUTH_X_HEADER.test(n)
+  if (AUTH_HEADERS.has(n) || AUTH_X_HEADER.test(n)) return true
+  if (customHeaders?.length) {
+    for (const c of customHeaders) if (c.trim().toLowerCase() === n) return true
+  }
+  return false
 }
 
 /** Auth headers from a request, deduplicated by name (last wins). */
-export function authHeadersOf(headers: Header[]): Header[] {
+export function authHeadersOf(headers: Header[], customHeaders?: string[]): Header[] {
   const m = new Map<string, Header>()
-  for (const [k, v] of headers) if (isAuthHeader(k) && v) m.set(k.toLowerCase(), [k, v])
+  for (const [k, v] of headers) if (isAuthHeader(k, customHeaders) && v) m.set(k.toLowerCase(), [k, v])
   return [...m.values()]
 }
 
@@ -64,9 +158,22 @@ export function siteOf(host: string): string {
 /**
  * Credentials are bound to the exact origin, including scheme and port.
  * Legacy host-only records are never selected for an origin URL.
+ * When `crossOriginMaps` is provided, an explicit mapping `fromOrigin -> toOrigin`
+ * allows falling back to headers captured on `fromOrigin` when `toOrigin` matches `host`.
  */
-export function pickSeenHeaders(records: SeenAuth[], host: string): SeenAuth | undefined {
-  return records.find((r) => r.host.toLowerCase() === host.toLowerCase())
+export function pickSeenHeaders(records: SeenAuth[], host: string, crossOriginMaps?: CrossOriginAuthMap[]): SeenAuth | undefined {
+  const target = host.toLowerCase()
+  const exact = records.find((r) => r.host.toLowerCase() === target)
+  if (exact) return exact
+  if (crossOriginMaps?.length) {
+    for (const m of crossOriginMaps) {
+      if (m.toOrigin.toLowerCase() === target) {
+        const mapped = records.find((r) => r.host.toLowerCase() === m.fromOrigin.toLowerCase())
+        if (mapped) return mapped
+      }
+    }
+  }
+  return undefined
 }
 
 export interface Credentials {
@@ -81,16 +188,42 @@ export interface AppliedAuth {
   headers: string[]
 }
 
+export interface ApplyCredentialsOptions {
+  customAuthHeaders?: string[]
+  bodyQueryRules?: BodyQueryAuthRule[]
+  sessionId?: string | null
+}
+
+function applyJsonDotPath(obj: unknown, parts: string[], value: string | undefined): boolean {
+  if (!obj || typeof obj !== 'object' || !parts.length) return false
+  let cur = obj as Record<string, unknown>
+  for (let i = 0; i < parts.length - 1; i++) {
+    const next = cur[parts[i]]
+    if (!next || typeof next !== 'object') return false
+    cur = next as Record<string, unknown>
+  }
+  const leaf = parts[parts.length - 1]
+  if (!(leaf in cur)) return false
+  if (value === undefined) delete cur[leaf]
+  else cur[leaf] = value
+  return true
+}
+
 /**
- * Replace browser cookies, recognized auth headers and URL userinfo.
- * Body/query credential fields require explicit editing by the tester.
+ * Replace browser cookies, recognized (plus project-configured custom) auth headers, URL userinfo,
+ * and any explicit body/query credential rules configured for the project.
  */
-export function applyCredentials(req: ReplayRequestSnapshot, creds: Credentials | null): { request: ReplayRequestSnapshot; applied: AppliedAuth } {
+export function applyCredentials(
+  req: ReplayRequestSnapshot,
+  creds: Credentials | null,
+  opts?: ApplyCredentialsOptions
+): { request: ReplayRequestSnapshot; applied: AppliedAuth } {
+  const custom = opts?.customAuthHeaders
   const removed = new Set<string>()
   const headers: Header[] = []
   for (const h of req.headers) {
     const n = h[0].toLowerCase()
-    if (n === 'cookie' || isAuthHeader(n)) removed.add(h[0])
+    if (n === 'cookie' || isAuthHeader(n, custom)) removed.add(h[0])
     else headers.push(h)
   }
   const applied: AppliedAuth = { removed: [...removed], cookies: [], headers: [] }
@@ -107,7 +240,63 @@ export function applyCredentials(req: ReplayRequestSnapshot, creds: Credentials 
   const url = new URL(req.url)
   url.username = ''
   url.password = ''
-  return { request: { ...req, url: url.href, headers }, applied }
+  let body = req.body
+  let bodyModified = false
+
+  if (opts?.bodyQueryRules?.length) {
+    const sid = creds && opts.sessionId ? opts.sessionId : null
+    for (const rule of opts.bodyQueryRules) {
+      const replacement = sid ? rule.values[sid] : undefined
+      const effective = replacement !== undefined && replacement !== '' ? replacement : undefined
+      if (rule.location === 'query') {
+        if (url.searchParams.has(rule.key)) {
+          if (effective !== undefined) {
+            url.searchParams.set(rule.key, effective)
+            applied.headers.push(`query:${rule.key}`)
+          } else {
+            url.searchParams.delete(rule.key)
+            applied.removed.push(`query:${rule.key}`)
+          }
+        }
+      } else if (rule.location === 'form' && body) {
+        const params = new URLSearchParams(body)
+        if (params.has(rule.key)) {
+          if (effective !== undefined) {
+            params.set(rule.key, effective)
+            applied.headers.push(`form:${rule.key}`)
+          } else {
+            params.delete(rule.key)
+            applied.removed.push(`form:${rule.key}`)
+          }
+          body = params.toString()
+          bodyModified = true
+        }
+      } else if (rule.location === 'json' && body) {
+        try {
+          const parsed = JSON.parse(body)
+          if (applyJsonDotPath(parsed, rule.key.split('.').filter(Boolean), effective)) {
+            body = JSON.stringify(parsed)
+            bodyModified = true
+            if (effective !== undefined) applied.headers.push(`json:${rule.key}`)
+            else applied.removed.push(`json:${rule.key}`)
+          }
+        } catch {
+          /* body is not JSON */
+        }
+      }
+    }
+  }
+
+  return {
+    request: {
+      ...req,
+      url: url.href,
+      headers,
+      body,
+      ...(bodyModified ? { bodyBase64: undefined } : {})
+    },
+    applied
+  }
 }
 
 export function describeAuth(a: Pick<AppliedAuth, 'cookies' | 'headers'>): string {

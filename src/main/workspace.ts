@@ -1,5 +1,5 @@
 import type { BrowserSession, Project, ScopeRule } from '@shared/types'
-import { normalizePattern } from '@shared/scope'
+import { normalizeScopePattern } from '@shared/scope'
 import { TracebitDb } from './db/database'
 
 /** The currently open project and its sessions / scope. Thin layer over the DB. */
@@ -62,14 +62,14 @@ export class Workspace {
   }
 
   addScope(pattern: string, kind: 'include' | 'exclude'): void {
-    const p = normalizePattern(pattern)
+    const p = normalizeScopePattern(pattern)
     if (!p || this.scope.some((r) => r.pattern === p && r.kind === kind)) return
     this.db.addScopeRule(this.project.id, p, kind)
     this.scope = this.db.listScope(this.project.id)
   }
 
   updateScope(rule: ScopeRule): void {
-    const pattern = normalizePattern(rule.pattern)
+    const pattern = normalizeScopePattern(rule.pattern)
     if (!pattern) return
     this.db.updateScopeRule({ ...rule, pattern })
     this.scope = this.db.listScope(this.project.id)

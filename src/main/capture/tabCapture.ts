@@ -42,7 +42,7 @@ export class TabCapture {
   private stopped = false
   /** Attached child sessions (iframes, workers), so interception can follow them. */
   private children = new Set<string>()
-  private intercepting = false
+  private interceptMode: 'off' | 'request' | 'response' | 'both' = 'off'
 
   constructor(
     private cdp: CdpTransport,
@@ -142,7 +142,7 @@ export class TabCapture {
   private async instrumentChild(child: string): Promise<void> {
     try {
       await this.enableSession(child)
-      if (this.intercepting) await this.enableFetch(child)
+      if (this.interceptMode !== 'off') await this.enableFetch(child, this.interceptMode)
       await this.cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, child)
     } catch (error) {
       this.deps.onError?.(`Child capture: ${error instanceof Error ? error.message : String(error)}`)
@@ -211,22 +211,29 @@ export class TabCapture {
 
   // ---- interception -----------------------------------------------------
 
-  private enableFetch(sessionId: string | undefined): Promise<unknown> {
-    return this.cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }, sessionId)
+  private enableFetch(sessionId: string | undefined, mode: 'request' | 'response' | 'both'): Promise<unknown> {
+    const patterns =
+      mode === 'both'
+        ? [{ urlPattern: '*', requestStage: 'Request' }, { urlPattern: '*', requestStage: 'Response' }]
+        : mode === 'response'
+          ? [{ urlPattern: '*', requestStage: 'Response' }]
+          : [{ urlPattern: '*', requestStage: 'Request' }]
+    return this.cdp.send('Fetch.enable', { patterns }, sessionId)
   }
 
-  /** Pause every request at the request stage (the controller decides which ones to hold). */
-  async setIntercept(on: boolean): Promise<void> {
-    if (this.stopped || on === this.intercepting) return
+  /** Pause requests and/or responses at the CDP Fetch stage (the controller decides which ones to hold). */
+  async setIntercept(on: boolean | 'off' | 'request' | 'response' | 'both'): Promise<void> {
+    const nextMode: 'off' | 'request' | 'response' | 'both' = on === true ? 'request' : on === false ? 'off' : on
+    if (this.stopped || nextMode === this.interceptMode) return
     const sessions = [undefined, ...this.children]
     // Set before awaiting so children attached during the transition get the intended state.
-    const previous = this.intercepting
-    this.intercepting = on
+    const previous = this.interceptMode
+    this.interceptMode = nextMode
     try {
-      await Promise.all(sessions.map((s) => on ? this.enableFetch(s) : this.cdp.send('Fetch.disable', {}, s)))
+      await Promise.all(sessions.map((s) => (nextMode !== 'off' ? this.enableFetch(s, nextMode) : this.cdp.send('Fetch.disable', {}, s))))
     } catch (error) {
-      this.intercepting = previous
-      await Promise.allSettled(sessions.map((s) => previous ? this.enableFetch(s) : this.cdp.send('Fetch.disable', {}, s)))
+      this.interceptMode = previous
+      await Promise.allSettled(sessions.map((s) => (previous !== 'off' ? this.enableFetch(s, previous) : this.cdp.send('Fetch.disable', {}, s))))
       this.deps.onError?.(`Interception: ${error instanceof Error ? error.message : String(error)}`)
       throw error
     }
@@ -234,6 +241,22 @@ export class TabCapture {
 
   continuePaused(requestId: string, sessionId: string | undefined, overrides: Record<string, unknown> | null): Promise<unknown> {
     return this.cdp.send('Fetch.continueRequest', { requestId, ...(overrides ?? {}) }, sessionId)
+  }
+
+  continueResponse(requestId: string, sessionId: string | undefined): Promise<unknown> {
+    return this.cdp.send('Fetch.continueResponse', { requestId }, sessionId)
+  }
+
+  getPausedResponseBody(requestId: string, sessionId: string | undefined): Promise<{ body: string; base64Encoded: boolean }> {
+    return this.cdp.send<{ body: string; base64Encoded: boolean }>('Fetch.getResponseBody', { requestId }, sessionId)
+  }
+
+  fulfillPaused(
+    requestId: string,
+    sessionId: string | undefined,
+    params: { responseCode: number; responsePhrase?: string; responseHeaders: Array<{ name: string; value: string }>; body: string }
+  ): Promise<unknown> {
+    return this.cdp.send('Fetch.fulfillRequest', { requestId, ...params }, sessionId)
   }
 
   failPaused(requestId: string, sessionId: string | undefined): Promise<unknown> {

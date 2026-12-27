@@ -1,10 +1,13 @@
 import http from 'node:http'
 import https from 'node:https'
+import http2 from 'node:http2'
+import net from 'node:net'
+import tls from 'node:tls'
 import zlib from 'node:zlib'
 import { createHash } from 'node:crypto'
-import type { Header, ReplayRequestSnapshot, ReplayResponseSnapshot } from '@shared/types'
+import type { Header, RedirectHop, ReplayRequestSnapshot, ReplayResponseSnapshot } from '@shared/types'
 import { MAX_STORED_BODY_BYTES } from '@shared/types'
-import { HOP_BY_HOP } from '@shared/http'
+import { getHeader, HOP_BY_HOP } from '@shared/http'
 
 export interface SendOptions {
   timeoutMs?: number
@@ -14,8 +17,19 @@ export interface SendOptions {
   maxDecodedBytes?: number
   /** Cap on the body text kept on the snapshot (rest is dropped, `truncated` set). */
   maxBodyBytes?: number
-  /** Abort the request mid-flight (e.g. when an Intruder run is stopped). */
+  /** Abort the request mid-flight (e.g. when an Intruder run or Repeater send is stopped). */
   signal?: AbortSignal
+  /** Allow self-signed / expired / mismatched TLS certificates (e.g. staging targets). */
+  ignoreTlsErrors?: boolean
+  /** Follow 3xx redirects up to `maxRedirects`. */
+  followRedirects?: boolean
+  maxRedirects?: number
+  /** Prefer HTTP/2 over TLS (ALPN h2). */
+  http2?: boolean
+  /** Upstream proxy URL: http://host:port, https://host:port, or socks5://host:port. */
+  upstreamProxy?: string
+  /** Comma-separated hostnames that bypass `upstreamProxy`. */
+  proxyBypass?: string
 }
 
 export interface SendResult {
@@ -25,61 +39,459 @@ export interface SendResult {
 }
 
 const BINARY_MIME = /^(image|audio|video|font)\/|octet-stream|zip|pdf|wasm|protobuf/i
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 async function decompress(buf: Buffer, encoding: string | undefined, maxOutputLength: number): Promise<Buffer> {
   const enc = (encoding ?? '').toLowerCase().trim()
-  if (['gzip', 'x-gzip', 'deflate', 'br'].includes(enc)) return new Promise((resolve, reject) => {
-    const callback = (error: Error | null, output: Buffer) => error ? reject(error) : resolve(output)
-    if (enc === 'br') zlib.brotliDecompress(buf, { maxOutputLength }, callback)
-    else if (enc === 'deflate') zlib.inflate(buf, { maxOutputLength }, callback)
-    else zlib.gunzip(buf, { maxOutputLength }, callback)
-  })
+  if (['gzip', 'x-gzip', 'deflate', 'br'].includes(enc))
+    return new Promise((resolve, reject) => {
+      const callback = (error: Error | null, output: Buffer) => (error ? reject(error) : resolve(output))
+      if (enc === 'br') zlib.brotliDecompress(buf, { maxOutputLength }, callback)
+      else if (enc === 'deflate') zlib.inflate(buf, { maxOutputLength }, callback)
+      else zlib.gunzip(buf, { maxOutputLength }, callback)
+    })
   if (buf.length > maxOutputLength) throw new Error('Decoded response exceeds the byte limit')
   return buf
 }
 
-/**
- * Tracebit's own HTTP client for Replay. Deliberately low-level: it sends
- * exactly the headers it is given (no cookie jar, no redirect following, no
- * implicit headers except Content-Length) so tests are reproducible.
- * Speaks HTTP/1.1 only.
- */
-export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}): Promise<SendResult> {
-  const { timeoutMs = 30_000, maxReadBytes = 20 * 1024 * 1024, maxDecodedBytes = 20 * 1024 * 1024, maxBodyBytes = MAX_STORED_BODY_BYTES * 4, signal } = opts
+function shouldBypassProxy(host: string, bypassList: string | undefined): boolean {
+  if (!bypassList) return false
+  const h = host.toLowerCase()
+  for (const raw of bypassList.split(/[,\s;]+/)) {
+    const entry = raw.trim().toLowerCase()
+    if (!entry) continue
+    if (entry === '*' || entry === '<local>') {
+      if (entry === '*' || !h.includes('.')) return true
+      continue
+    }
+    if (entry.startsWith('*.') && (h === entry.slice(2) || h.endsWith(entry.slice(1)))) return true
+    if (h === entry) return true
+  }
+  return false
+}
+
+/** Establish a TCP tunnel through an HTTP CONNECT or SOCKS5 upstream proxy. */
+async function openProxyTunnel(
+  proxyUrl: URL,
+  destHost: string,
+  destPort: number,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<net.Socket> {
+  const proxyHost = proxyUrl.hostname
+  const proxyPort = proxyUrl.port ? Number(proxyUrl.port) : proxyUrl.protocol === 'https:' ? 443 : proxyUrl.protocol.startsWith('socks') ? 1080 : 8080
+
+  if (proxyUrl.protocol === 'socks5:' || proxyUrl.protocol === 'socks5h:') {
+    return new Promise((resolve, reject) => {
+      const socket = net.connect({ host: proxyHost, port: proxyPort })
+      let stage: 'greeting' | 'auth' | 'connect' = 'greeting'
+      let buf = Buffer.alloc(0)
+      const user = decodeURIComponent(proxyUrl.username || '')
+      const pass = decodeURIComponent(proxyUrl.password || '')
+      const hasAuth = user.length > 0 || pass.length > 0
+      const cleanup = () => {
+        socket.removeListener('data', onData)
+        socket.removeListener('error', onErr)
+        socket.removeListener('timeout', onTimeout)
+        signal?.removeEventListener('abort', onAbort)
+      }
+      const fail = (err: Error) => {
+        cleanup()
+        socket.destroy()
+        reject(err)
+      }
+      const onErr = (err: Error) => fail(err)
+      const onTimeout = () => fail(new Error('Upstream SOCKS5 proxy timed out'))
+      const onAbort = () => fail(new Error('Stopped'))
+      socket.setTimeout(timeoutMs)
+      socket.on('error', onErr)
+      socket.on('timeout', onTimeout)
+      signal?.addEventListener('abort', onAbort, { once: true })
+
+      const sendConnect = () => {
+        stage = 'connect'
+        const hostBuf = Buffer.from(destHost, 'utf8')
+        const req = Buffer.alloc(7 + hostBuf.length)
+        req[0] = 0x05
+        req[1] = 0x01 // CONNECT
+        req[2] = 0x00
+        req[3] = 0x03 // DOMAINNAME
+        req[4] = hostBuf.length
+        hostBuf.copy(req, 5)
+        req.writeUInt16BE(destPort, 5 + hostBuf.length)
+        socket.write(req)
+      }
+
+      const onData = (chunk: Buffer) => {
+        buf = Buffer.concat([buf, chunk])
+        if (stage === 'greeting') {
+          if (buf.length < 2) return
+          if (buf[0] !== 0x05) return fail(new Error('Invalid SOCKS5 proxy response'))
+          const method = buf[1]
+          buf = buf.subarray(2)
+          if (method === 0x00) {
+            sendConnect()
+          } else if (method === 0x02 && hasAuth) {
+            stage = 'auth'
+            const uBuf = Buffer.from(user, 'utf8')
+            const pBuf = Buffer.from(pass, 'utf8')
+            const authReq = Buffer.concat([Buffer.from([0x01, uBuf.length]), uBuf, Buffer.from([pBuf.length]), pBuf])
+            socket.write(authReq)
+          } else {
+            return fail(new Error('SOCKS5 proxy rejected authentication method'))
+          }
+        } else if (stage === 'auth') {
+          if (buf.length < 2) return
+          if (buf[1] !== 0x00) return fail(new Error('SOCKS5 proxy authentication failed'))
+          buf = buf.subarray(2)
+          sendConnect()
+        } else if (stage === 'connect') {
+          if (buf.length < 4) return
+          if (buf[0] !== 0x05 || buf[1] !== 0x00) return fail(new Error(`SOCKS5 CONNECT failed (code ${buf[1]})`))
+          const atyp = buf[3]
+          const need = atyp === 0x01 ? 10 : atyp === 0x04 ? 22 : atyp === 0x03 ? (buf.length < 5 ? Infinity : 7 + buf[4]) : Infinity
+          if (buf.length < need) return
+          cleanup()
+          socket.setTimeout(0)
+          resolve(socket)
+        }
+      }
+
+      socket.on('data', onData)
+      socket.once('connect', () => {
+        socket.write(hasAuth ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]))
+      })
+    })
+  }
+
+  // HTTP / HTTPS proxy CONNECT tunnel
+  return new Promise((resolve, reject) => {
+    const authHeader =
+      proxyUrl.username || proxyUrl.password
+        ? `Basic ${Buffer.from(`${decodeURIComponent(proxyUrl.username)}:${decodeURIComponent(proxyUrl.password)}`).toString('base64')}`
+        : undefined
+    const lib = proxyUrl.protocol === 'https:' ? https : http
+    const connectReq = lib.request({
+      host: proxyHost,
+      port: proxyPort,
+      method: 'CONNECT',
+      path: `${destHost}:${destPort}`,
+      headers: {
+        Host: `${destHost}:${destPort}`,
+        ...(authHeader ? { 'Proxy-Authorization': authHeader } : {})
+      },
+      timeout: timeoutMs
+    })
+    const onAbort = () => {
+      connectReq.destroy()
+      reject(new Error('Stopped'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    connectReq.on('connect', (res, socket) => {
+      signal?.removeEventListener('abort', onAbort)
+      if (res.statusCode !== 200) {
+        socket.destroy()
+        return reject(new Error(`Upstream proxy CONNECT failed (${res.statusCode})`))
+      }
+      resolve(socket)
+    })
+    connectReq.on('timeout', () => {
+      signal?.removeEventListener('abort', onAbort)
+      connectReq.destroy()
+      reject(new Error('Upstream proxy CONNECT timed out'))
+    })
+    connectReq.on('error', (err) => {
+      signal?.removeEventListener('abort', onAbort)
+      reject(err)
+    })
+    connectReq.end()
+  })
+}
+
+function resolveDestination(req: ReplayRequestSnapshot, url: URL): { protocol: 'http:' | 'https:'; host: string; port: number } {
+  const protocol = req.target?.protocol ?? (url.protocol as 'http:' | 'https:')
+  const host = (req.target?.host || url.hostname).replace(/^\[|\]$/g, '')
+  const port = req.target?.port ?? (url.port ? Number(url.port) : protocol === 'https:' ? 443 : 80)
+  return { protocol, host, port }
+}
+
+function buildBodyBuffer(req: ReplayRequestSnapshot): Buffer | undefined {
+  if (req.bodyBase64) return Buffer.from(req.bodyBase64, 'base64')
+  if (req.body) return Buffer.from(req.body, 'utf8')
+  return undefined
+}
+
+async function buildResponseSnapshot(
+  status: number,
+  statusText: string,
+  httpVersion: string,
+  respHeaders: Header[],
+  raw: Buffer,
+  cutOff: boolean,
+  maxDecodedBytes: number,
+  maxBodyBytes: number
+): Promise<{ response?: ReplayResponseSnapshot; error?: string }> {
+  const encoding = getHeader(respHeaders, 'content-encoding')
+  let decoded: Buffer
+  try {
+    decoded = await decompress(raw, encoding, maxDecodedBytes)
+  } catch (e) {
+    return { error: `Response decoding failed or exceeded the decoded-byte limit: ${e instanceof Error ? e.message : String(e)}` }
+  }
+  const mimeType = (getHeader(respHeaders, 'content-type') ?? '').split(';')[0].trim()
+  const isBinary = BINARY_MIME.test(mimeType)
+  let text = isBinary ? `[binary content, ${decoded.length} bytes]` : decoded.toString('utf8')
+  let truncated = cutOff
+  if (decoded.length > maxBodyBytes) {
+    if (!isBinary) text = decoded.subarray(0, maxBodyBytes).toString('utf8')
+    truncated = true
+  }
+  return {
+    response: {
+      status,
+      statusText,
+      httpVersion,
+      headers: respHeaders,
+      body: text,
+      ...(isBinary ? { bodyBase64: decoded.subarray(0, maxBodyBytes).toString('base64') } : {}),
+      ...(!cutOff ? { bodyHash: createHash('sha256').update(decoded).digest('hex') } : {}),
+      truncated,
+      size: decoded.length,
+      mimeType
+    }
+  }
+}
+
+async function sendHttp2Once(
+  req: ReplayRequestSnapshot,
+  url: URL,
+  dest: { protocol: 'http:' | 'https:'; host: string; port: number },
+  opts: {
+    timeoutMs: number
+    maxReadBytes: number
+    maxDecodedBytes: number
+    maxBodyBytes: number
+    ignoreTlsErrors: boolean
+    proxyUrl?: URL
+    signal?: AbortSignal
+  }
+): Promise<SendResult> {
   const started = performance.now()
   const elapsed = () => performance.now() - started
+  if (opts.signal?.aborted) return { error: 'Stopped', durationMs: 0 }
+
+  let tunneledSocket: net.Socket | undefined
+  if (opts.proxyUrl) {
+    try {
+      tunneledSocket = await openProxyTunnel(opts.proxyUrl, dest.host, dest.port, opts.timeoutMs, opts.signal)
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e), durationMs: elapsed() }
+    }
+  }
 
   return new Promise<SendResult>((resolve) => {
-    if (signal?.aborted) return resolve({ error: 'Stopped', durationMs: 0 })
-    let url: URL
-    try {
-      url = new URL(req.url)
-    } catch {
-      return resolve({ error: `Invalid URL: ${req.url}`, durationMs: 0 })
-    }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      return resolve({ error: `Unsupported protocol: ${url.protocol}`, durationMs: 0 })
+    let settled = false
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    const authority = getHeader(req.headers, 'host') || url.host
+    const body = buildBodyBuffer(req)
+    const connectOpts: http2.SecureClientSessionOptions = {
+      rejectUnauthorized: !opts.ignoreTlsErrors,
+      ...(net.isIP(dest.host) ? {} : { servername: dest.host }),
+      ...(tunneledSocket
+        ? {
+            createConnection: () =>
+              tls.connect({
+                socket: tunneledSocket!,
+                servername: net.isIP(dest.host) ? undefined : dest.host,
+                rejectUnauthorized: !opts.ignoreTlsErrors,
+                ALPNProtocols: ['h2']
+              })
+          }
+        : {})
     }
 
-    const body = req.body ? Buffer.from(req.body, 'utf8') : undefined
+    const client = http2.connect(`${dest.protocol}//${dest.host}:${dest.port}`, connectOpts)
+    const done = (r: Omit<SendResult, 'durationMs'>) => {
+      if (settled) return
+      settled = true
+      clearTimeout(deadline)
+      if (opts.signal) opts.signal.removeEventListener('abort', onAbort)
+      try {
+        client.close()
+      } catch {
+        /* ignore */
+      }
+      resolve({ ...r, durationMs: elapsed() })
+    }
+    const onAbort = () => {
+      client.destroy()
+      done({ error: 'Stopped' })
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
+    deadline = setTimeout(() => {
+      client.destroy()
+      done({ error: `Timed out after ${opts.timeoutMs / 1000}s` })
+    }, opts.timeoutMs)
+
+    client.on('error', (e: NodeJS.ErrnoException) => done({ error: e.code ? `${e.code}: ${e.message}` : e.message }))
+
+    const h2Headers: http2.OutgoingHttpHeaders = {
+      ':method': req.method.toUpperCase(),
+      ':path': `${url.pathname}${url.search}` || '/',
+      ':scheme': dest.protocol.replace(/:$/, ''),
+      ':authority': authority
+    }
+    for (const [k, v] of req.headers) {
+      const lower = k.toLowerCase()
+      if (!k || lower === 'host' || HOP_BY_HOP.has(lower) || lower === 'content-length' || lower.startsWith(':')) continue
+      const existing = h2Headers[lower]
+      h2Headers[lower] = existing === undefined ? v : Array.isArray(existing) ? [...existing, v] : [String(existing), v]
+    }
+    if (body) h2Headers['content-length'] = String(body.length)
+    else if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) h2Headers['content-length'] = '0'
+
+    const stream = client.request(h2Headers)
+    const respHeaders: Header[] = []
+    let status = 0
+    const chunks: Buffer[] = []
+    let read = 0
+    let cutOff = false
+
+    stream.on('response', (headers) => {
+      status = Number(headers[':status'] ?? 0)
+      for (const [k, v] of Object.entries(headers)) {
+        if (k.startsWith(':') || v === undefined) continue
+        if (Array.isArray(v)) for (const item of v) respHeaders.push([k, item])
+        else respHeaders.push([k, String(v)])
+      }
+    })
+    stream.on('data', (c: Buffer) => {
+      const remaining = Math.max(0, opts.maxReadBytes - read)
+      chunks.push(c.subarray(0, remaining))
+      read += c.length
+      if (read > opts.maxReadBytes) {
+        cutOff = true
+        stream.close()
+      }
+    })
+    let finishing = false
+    const finish = async () => {
+      if (finishing || settled) return
+      finishing = true
+      const built = await buildResponseSnapshot(status, '', 'HTTP/2', respHeaders, Buffer.concat(chunks), cutOff, opts.maxDecodedBytes, opts.maxBodyBytes)
+      done(built)
+    }
+    stream.on('end', finish)
+    stream.on('close', () => cutOff && finish())
+    stream.on('error', (e) => (cutOff ? finish() : done({ error: e.message })))
+    if (body) stream.write(body)
+    stream.end()
+  })
+}
+
+async function sendHttp1Once(
+  req: ReplayRequestSnapshot,
+  url: URL,
+  dest: { protocol: 'http:' | 'https:'; host: string; port: number },
+  opts: {
+    timeoutMs: number
+    maxReadBytes: number
+    maxDecodedBytes: number
+    maxBodyBytes: number
+    ignoreTlsErrors: boolean
+    proxyUrl?: URL
+    signal?: AbortSignal
+  }
+): Promise<SendResult> {
+  const started = performance.now()
+  const elapsed = () => performance.now() - started
+  if (opts.signal?.aborted) return { error: 'Stopped', durationMs: 0 }
+
+  let tunneledSocket: net.Socket | undefined
+  const usePlainHttpProxy = !!opts.proxyUrl && dest.protocol === 'http:' && (opts.proxyUrl.protocol === 'http:' || opts.proxyUrl.protocol === 'https:')
+  if (opts.proxyUrl && !usePlainHttpProxy) {
+    try {
+      tunneledSocket = await openProxyTunnel(opts.proxyUrl, dest.host, dest.port, opts.timeoutMs, opts.signal)
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e), durationMs: elapsed() }
+    }
+  }
+
+  return new Promise<SendResult>((resolve) => {
+    const body = buildBodyBuffer(req)
     const headers: Record<string, string | string[]> = Object.create(null)
+    let explicitHost: string | undefined
     for (const [k, v] of req.headers) {
       const lower = k.toLowerCase()
       if (!k || HOP_BY_HOP.has(lower) || lower === 'content-length' || lower.startsWith(':')) continue
+      if (lower === 'host') explicitHost = v
       const existing = headers[lower]
       headers[lower] = existing === undefined ? v : Array.isArray(existing) ? [...existing, v] : [existing, v]
     }
+    if (!explicitHost) headers['host'] = url.host
     if (body) headers['Content-Length'] = String(body.length)
     else if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) headers['Content-Length'] = '0'
 
-    const lib = url.protocol === 'https:' ? https : http
+    if (usePlainHttpProxy && opts.proxyUrl && (opts.proxyUrl.username || opts.proxyUrl.password)) {
+      headers['Proxy-Authorization'] = `Basic ${Buffer.from(
+        `${decodeURIComponent(opts.proxyUrl.username)}:${decodeURIComponent(opts.proxyUrl.password)}`
+      ).toString('base64')}`
+    }
+
+    const reqLib = usePlainHttpProxy
+      ? opts.proxyUrl!.protocol === 'https:'
+        ? https
+        : http
+      : dest.protocol === 'https:'
+        ? https
+        : http
+
+    const requestOptions: https.RequestOptions = usePlainHttpProxy
+      ? {
+          host: opts.proxyUrl!.hostname,
+          port: opts.proxyUrl!.port ? Number(opts.proxyUrl!.port) : opts.proxyUrl!.protocol === 'https:' ? 443 : 8080,
+          path: `${dest.protocol}//${dest.host}${dest.port === 80 ? '' : `:${dest.port}`}${url.pathname}${url.search}`,
+          method: req.method.toUpperCase(),
+          headers,
+          agent: false,
+          timeout: opts.timeoutMs,
+          ...(opts.proxyUrl!.protocol === 'https:' ? { rejectUnauthorized: !opts.ignoreTlsErrors } : {})
+        }
+      : {
+          host: dest.host,
+          port: dest.port,
+          path: `${url.pathname}${url.search}` || '/',
+          method: req.method.toUpperCase(),
+          headers,
+          agent: false,
+          timeout: opts.timeoutMs,
+          ...(dest.protocol === 'https:'
+            ? {
+                rejectUnauthorized: !opts.ignoreTlsErrors,
+                ...(net.isIP(dest.host) ? {} : { servername: dest.host })
+              }
+            : {}),
+          ...(tunneledSocket
+            ? {
+                createConnection: () =>
+                  dest.protocol === 'https:'
+                    ? tls.connect({
+                        socket: tunneledSocket!,
+                        servername: net.isIP(dest.host) ? undefined : dest.host,
+                        rejectUnauthorized: !opts.ignoreTlsErrors
+                      })
+                    : tunneledSocket!
+              }
+            : {})
+        }
+
     let settled = false
     let deadline: ReturnType<typeof setTimeout> | undefined
     const done = (r: Omit<SendResult, 'durationMs'>) => {
       if (settled) return
       settled = true
       clearTimeout(deadline)
-      if (signal) signal.removeEventListener('abort', onAbort)
+      if (opts.signal) opts.signal.removeEventListener('abort', onAbort)
       resolve({ ...r, durationMs: elapsed() })
     }
     const onAbort = () => {
@@ -87,72 +499,149 @@ export function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}):
       done({ error: 'Stopped' })
     }
 
-    const clientReq = lib.request(
-      url,
-      { method: req.method.toUpperCase(), headers, agent: false, timeout: timeoutMs },
-      (res) => {
-        const chunks: Buffer[] = []
-        let read = 0
-        let cutOff = false
-        res.on('data', (c: Buffer) => {
-          const remaining = Math.max(0, maxReadBytes - read)
-          chunks.push(c.subarray(0, remaining))
-          read += c.length
-          if (read > maxReadBytes) {
-            cutOff = true
-            res.destroy()
-          }
-        })
-        let finishing = false
-        const finish = async () => {
-          if (finishing || settled) return
-          finishing = true
-          const raw = Buffer.concat(chunks)
-          const respHeaders: Header[] = []
-          for (let i = 0; i < res.rawHeaders.length; i += 2) respHeaders.push([res.rawHeaders[i], res.rawHeaders[i + 1]])
-          const encoding = res.headers['content-encoding'] as string | undefined
-          let decoded: Buffer
-          try { decoded = await decompress(raw, encoding, maxDecodedBytes) }
-          catch (e) { done({ error: `Response decoding failed or exceeded the decoded-byte limit: ${e instanceof Error ? e.message : String(e)}` }); return }
-          const mimeType = String(res.headers['content-type'] ?? '').split(';')[0].trim()
-          const isBinary = BINARY_MIME.test(mimeType)
-          let text = isBinary ? `[binary content, ${decoded.length} bytes]` : decoded.toString('utf8')
-          let truncated = cutOff
-          if (decoded.length > maxBodyBytes) {
-            if (!isBinary) text = decoded.subarray(0, maxBodyBytes).toString('utf8')
-            truncated = true
-          }
-          done({
-            response: {
-              status: res.statusCode ?? 0,
-              statusText: res.statusMessage ?? '',
-              httpVersion: `HTTP/${res.httpVersion}`,
-              headers: respHeaders,
-              body: text,
-              ...(isBinary ? { bodyBase64: decoded.subarray(0, maxBodyBytes).toString('base64') } : {}),
-              ...(!cutOff ? { bodyHash: createHash('sha256').update(decoded).digest('hex') } : {}),
-              truncated,
-              size: decoded.length,
-              mimeType
-            }
-          })
+    const clientReq = reqLib.request(requestOptions, (res) => {
+      const chunks: Buffer[] = []
+      let read = 0
+      let cutOff = false
+      res.on('data', (c: Buffer) => {
+        const remaining = Math.max(0, opts.maxReadBytes - read)
+        chunks.push(c.subarray(0, remaining))
+        read += c.length
+        if (read > opts.maxReadBytes) {
+          cutOff = true
+          res.destroy()
         }
-        res.on('end', finish)
-        res.on('close', () => cutOff && finish())
-        res.on('error', (e) => (cutOff ? finish() : done({ error: e.message })))
+      })
+      let finishing = false
+      const finish = async () => {
+        if (finishing || settled) return
+        finishing = true
+        const respHeaders: Header[] = []
+        for (let i = 0; i < res.rawHeaders.length; i += 2) respHeaders.push([res.rawHeaders[i], res.rawHeaders[i + 1]])
+        const built = await buildResponseSnapshot(
+          res.statusCode ?? 0,
+          res.statusMessage ?? '',
+          `HTTP/${res.httpVersion}`,
+          respHeaders,
+          Buffer.concat(chunks),
+          cutOff,
+          opts.maxDecodedBytes,
+          opts.maxBodyBytes
+        )
+        done(built)
       }
-    )
+      res.on('end', finish)
+      res.on('close', () => cutOff && finish())
+      res.on('error', (e) => (cutOff ? finish() : done({ error: e.message })))
+    })
     clientReq.on('timeout', () => {
       clientReq.destroy()
-      done({ error: `Timed out after ${timeoutMs / 1000}s` })
+      done({ error: `Timed out after ${opts.timeoutMs / 1000}s` })
     })
     clientReq.on('error', (e: NodeJS.ErrnoException) => done({ error: e.code ? `${e.code}: ${e.message}` : e.message }))
     deadline = setTimeout(() => {
       clientReq.destroy()
-      done({ error: `Timed out after ${timeoutMs / 1000}s` })
-    }, timeoutMs)
-    if (signal) signal.addEventListener('abort', onAbort, { once: true })
+      done({ error: `Timed out after ${opts.timeoutMs / 1000}s` })
+    }, opts.timeoutMs)
+    if (opts.signal) opts.signal.addEventListener('abort', onAbort, { once: true })
     if (body) clientReq.write(body)
     clientReq.end()
   })
+}
+
+/**
+ * Tracebit's own HTTP client for Replay, Replay As, Intruder, and Automate.
+ * Low-level and explicit: sends the exact headers given, supports decoupled
+ * target host/port (for Host-header / vhost testing), optional TLS bypass,
+ * optional redirect following, HTTP/2 over TLS, binary bodies, and HTTP/SOCKS5
+ * upstream proxies.
+ */
+export async function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions = {}): Promise<SendResult> {
+  const timeoutMs = req.options?.timeoutMs ?? opts.timeoutMs ?? 30_000
+  const maxReadBytes = opts.maxReadBytes ?? 20 * 1024 * 1024
+  const maxDecodedBytes = opts.maxDecodedBytes ?? 20 * 1024 * 1024
+  const maxBodyBytes = opts.maxBodyBytes ?? MAX_STORED_BODY_BYTES * 4
+  const ignoreTlsErrors = req.options?.ignoreTlsErrors ?? opts.ignoreTlsErrors ?? false
+  const followRedirects = req.options?.followRedirects ?? opts.followRedirects ?? false
+  const maxRedirects = Math.max(0, Math.min(20, req.options?.maxRedirects ?? opts.maxRedirects ?? 10))
+  const useHttp2 = req.options?.http2 ?? opts.http2 ?? false
+
+  let proxyUrl: URL | undefined
+  if (opts.upstreamProxy?.trim()) {
+    try {
+      proxyUrl = new URL(opts.upstreamProxy.trim())
+    } catch {
+      return { error: `Invalid upstream proxy URL: ${opts.upstreamProxy}`, durationMs: 0 }
+    }
+  }
+
+  const startedAll = performance.now()
+  let current = req
+  const hops: RedirectHop[] = []
+
+  for (let attempt = 0; attempt <= (followRedirects ? maxRedirects : 0); attempt++) {
+    if (opts.signal?.aborted) return { error: 'Stopped', durationMs: performance.now() - startedAll }
+    let url: URL
+    try {
+      url = new URL(current.url)
+    } catch {
+      return { error: `Invalid URL: ${current.url}`, durationMs: performance.now() - startedAll }
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return { error: `Unsupported protocol: ${url.protocol}`, durationMs: performance.now() - startedAll }
+    }
+    const dest = resolveDestination(current, url)
+    const activeProxy = proxyUrl && !shouldBypassProxy(dest.host, opts.proxyBypass) ? proxyUrl : undefined
+    const singleOpts = { timeoutMs, maxReadBytes, maxDecodedBytes, maxBodyBytes, ignoreTlsErrors, proxyUrl: activeProxy, signal: opts.signal }
+
+    const res =
+      useHttp2 && dest.protocol === 'https:'
+        ? await sendHttp2Once(current, url, dest, singleOpts)
+        : await sendHttp1Once(current, url, dest, singleOpts)
+
+    if (!res.response || !followRedirects || !REDIRECT_STATUSES.has(res.response.status)) {
+      if (res.response && hops.length) res.response.redirects = hops
+      return { ...res, durationMs: hops.length ? performance.now() - startedAll : res.durationMs }
+    }
+
+    const location = getHeader(res.response.headers, 'location')
+    if (!location) {
+      if (hops.length) res.response.redirects = hops
+      return { ...res, durationMs: hops.length ? performance.now() - startedAll : res.durationMs }
+    }
+
+    hops.push({ url: current.url, status: res.response.status, location, durationMs: res.durationMs })
+    if (attempt === maxRedirects) {
+      res.response.redirects = hops
+      return { ...res, durationMs: performance.now() - startedAll }
+    }
+
+    let nextUrl: URL
+    try {
+      nextUrl = new URL(location, url)
+    } catch {
+      res.response.redirects = hops
+      return { ...res, durationMs: performance.now() - startedAll }
+    }
+
+    const sameOrigin = nextUrl.origin === url.origin
+    const switchToGet = res.response.status === 303 || ((res.response.status === 301 || res.response.status === 302) && current.method.toUpperCase() === 'POST')
+    const nextHeaders = current.headers.filter(([k]) => {
+      const lower = k.toLowerCase()
+      if (lower === 'host' || lower === 'content-length') return false
+      if (switchToGet && lower === 'content-type') return false
+      if (!sameOrigin && (lower === 'authorization' || lower === 'cookie' || lower === 'proxy-authorization')) return false
+      return true
+    })
+    current = {
+      method: switchToGet ? 'GET' : current.method,
+      url: nextUrl.href,
+      headers: nextHeaders,
+      body: switchToGet ? '' : current.body,
+      ...(!switchToGet && current.bodyBase64 ? { bodyBase64: current.bodyBase64 } : {}),
+      options: current.options
+    }
+  }
+
+  return { error: 'Redirect loop', durationMs: performance.now() - startedAll }
 }

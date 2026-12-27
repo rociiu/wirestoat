@@ -5,6 +5,7 @@ import { useUi, type BrowserDock } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useNet } from '@/netStore'
 import { useIntercept } from '@/interceptStore'
+import { authzBypassCount, useAuthz } from '@/authzStore'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
 import { compactCount } from './Sidebar'
@@ -110,6 +111,26 @@ function InterceptToggle() {
   )
 }
 
+/** Live Auto-Authz status chip — shown only when enabled or when bypasses exist (zero clutter). */
+function AuthzChip() {
+  const { config, entries, activeCount } = useAuthz()
+  const showWorkspace = useUi((s) => s.showWorkspace)
+  const bypasses = authzBypassCount(entries)
+  if (!config.enabled && bypasses === 0) return null
+  return (
+    <button
+      className={`tb-state no-drag${bypasses > 0 ? ' az-warn' : config.enabled ? ' az-live' : ''}`}
+      onClick={() => showWorkspace('authz')}
+      title={config.enabled ? 'Auto-Authz is actively replaying in-scope requests in the background' : `${bypasses} potential authorization bypass(es) recorded`}
+    >
+      <span className={`dot${bypasses > 0 ? ' hold' : config.enabled ? ' live' : ' off'}`} />
+      Auto-Authz
+      {bypasses > 0 && <span className="num">{bypasses}</span>}
+      {activeCount > 0 && <span className="muted">({activeCount})</span>}
+    </button>
+  )
+}
+
 /** Persistent testing state and layout. Capture is state, not a destination. */
 export function TopBar() {
   const { workspaceTab, browserShown, browserDock, toggleBrowser, setLayout, showWorkspace, setPaletteOpen, browserDetached, toggleBrowserDetached } = useUi()
@@ -127,6 +148,7 @@ export function TopBar() {
         {visible !== total && <span className="muted">({compactCount(visible)} shown)</span>}
       </button>
       <InterceptToggle />
+      <AuthzChip />
       <ScopeFilter />
       <SiteFilter />
       <span className="grow" />

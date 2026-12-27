@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BaseWindow, dialog, session as electronSession, type BrowserWindow, type Session } from 'electron'
+import { BaseWindow, dialog, session as electronSession, type BrowserWindow, type Session, type WebContents } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import type {
   AppSnapshot,
@@ -10,6 +10,7 @@ import type {
   DomStorageSnapshot,
   EvidenceInput,
   NetworkRequest,
+  NetworkSettings,
   IdentityAuthPreview,
   IntruderConfig,
   IntruderResult,
@@ -21,18 +22,58 @@ import type {
 import { CH, type ShortcutName } from '@shared/ipc'
 import { hasScope, isInScope } from '@shared/scope'
 import type { SiteStatus, SiteStatusMap } from '@shared/sites'
-import { applyCredentials, pickSeenHeaders, type Credentials } from '@shared/identity'
+import { applyCredentials, DEFAULT_IDENTITY_CONFIG, pickSeenHeaders, type Credentials, type IdentityConfig } from '@shared/identity'
+import {
+  authzDedupKey,
+  DEFAULT_AUTHZ_CONFIG,
+  evaluateAuthzCell,
+  sanitizeAuthzConfig,
+  shouldAutoTestRequest,
+  summarizeAuthzVerdict,
+  type AuthzCell,
+  type AuthzConfig,
+  type AuthzEntry,
+  type AuthzState
+} from '@shared/authz'
 import { observe, type Observation } from '@shared/observations'
 import { replayFromCaptured, replayName } from '@shared/replay'
 import { parseRawRequest } from '@shared/http'
-import { continueOverrides, headersFromCdp, shouldPause, type InterceptedRequest, type InterceptState } from '@shared/intercept'
+import {
+  continueOverrides,
+  fulfillParams,
+  headersFromCdp,
+  headersFromCdpArray,
+  responseChanged,
+  shouldPause,
+  type InterceptedRequest,
+  type InterceptResponseSnapshot,
+  type InterceptStage,
+  type InterceptState
+} from '@shared/intercept'
 import { resolveRequest, substitute, type EnvVar } from '@shared/env'
-import { applyRules, hasLiveRules, liveRules, type Rule } from '@shared/rules'
+import { applyResponseRules, applyRules, hasLiveRequestRules, hasLiveResponseRules, liveRules, type Rule } from '@shared/rules'
+import { DEFAULT_NETWORK_SETTINGS, parseHar } from '@shared/importExport'
 import type { Note, NoteLinkInput } from '@shared/types'
-import { applyPayloads, countPositions, jobCount, jobLabel, markedSpans, planJobs, MARKER, MAX_DELAY_MS, MAX_PAYLOADS } from '@shared/intruder'
-import { applyExtractions } from '@shared/sequence'
+import {
+  applyPayloadProcessors,
+  applyPayloads,
+  countPositions,
+  evaluateGrepExtracts,
+  evaluateGrepMatches,
+  jobCount,
+  jobLabel,
+  markedSpans,
+  parsePayloads,
+  planJobs,
+  MARKER,
+  MAX_DELAY_MS,
+  MAX_PAYLOADS
+} from '@shared/intruder'
+import { applyCookieJar, applyExtractions, collectSetCookies, type SequenceCookieJar } from '@shared/sequence'
 import { buildEndpoints } from '@shared/endpoints'
-import type { Sequence, SequenceStepResult, SequenceRunProgress } from '@shared/types'
+import { buildCookieHeader } from '@shared/http'
+import type { Sequence, SequenceStepResult, SequenceRunProgress, WsClientConnection } from '@shared/types'
+import type { TransformOp } from '@shared/decode'
 import { partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
@@ -42,6 +83,8 @@ import { WsFrameStore } from './capture/wsStore'
 import { TrafficStore } from './capture/trafficStore'
 import { TracebitDb } from './db/database'
 import { NodeHttpEngine, type HttpEngine } from './replay/engine'
+import { WsClientManager } from './replay/wsClient'
+import { runDecoderStep, signJwtHs256, verifyJwtHs256 } from './decoder/crypto'
 import { ByteLru } from './util/lru'
 import { Workspace } from './workspace'
 
@@ -62,16 +105,24 @@ export class Controller {
   readonly traffic: TrafficStore
   readonly auth: AuthTracker
   readonly ws: WsFrameStore
+  readonly wsClient: WsClientManager
   private captures = new Map<string, TabCapture>()
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
   /** The one in-flight Intruder run, if any. Only one runs at a time. */
   private intruderRun: { id: string; cancel: boolean; abort: AbortController } | null = null
   private sequenceRun: { id: string; cancel: boolean; abort: AbortController } | null = null
-  private replaySends = new Set<AbortController>()
+  private replaySends = new Map<string, Set<AbortController>>()
   /** Intercept is global testing state: it applies to every tab, including ones opened later. */
-  private intercept = { enabled: false, onlyInScope: true }
+  private intercept: { enabled: boolean; onlyInScope: boolean; stage: InterceptStage } = { enabled: false, onlyInScope: true, stage: 'request' }
   private paused = new Map<string, { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined }>()
   private forwarding = new Set<string>()
+  /** Live background Auto-Authz state (entries persisted per project). */
+  private authzEntries: AuthzEntry[] = []
+  private authzSeenKeys = new Set<string>()
+  private authzTriggeredIds = new Set<string>()
+  private authzInFlight = new Set<AbortController>()
+  private authzQueue: Array<() => Promise<void>> = []
+  private authzRunning = 0
 
   constructor(
     readonly db: TracebitDb,
@@ -84,16 +135,30 @@ export class Controller {
       persist: (batch) => this.db.saveRequests(this.workspace.project.id, batch)
     })
     this.traffic.reset(restored(db.listRequests(this.workspace.project.id, RESTORE_LIMIT)))
-    this.ws = new WsFrameStore({ send: (batch) => this.send(CH.ws, batch) })
-    this.auth = new AuthTracker((sessionId, host, changed, at) => this.db.saveSeenAuth(sessionId, host, changed, at))
+    this.ws = new WsFrameStore({
+      send: (batch) => this.send(CH.ws, batch),
+      persist: (batch) => this.db.saveWsFrames(this.workspace.project.id, batch)
+    })
+    this.ws.reset(db.listWsFrames(this.workspace.project.id))
+    this.wsClient = new WsClientManager((ev) => this.send(CH.wsClient, ev))
+    this.auth = new AuthTracker(
+      (sessionId, host, changed, at) => this.db.saveSeenAuth(sessionId, host, changed, at),
+      () => this.identityConfig().customAuthHeaders
+    )
     this.auth.reset(db.listSeenAuth(this.workspace.project.id))
+    this.authzEntries = db.listAuthzEntries(this.workspace.project.id)
+    for (const e of this.authzEntries) this.authzSeenKeys.add(authzDedupKey(e.method, e.url))
     this.tabs = new TabManager(ui as unknown as BaseWindow, {
       getSession: (id) => this.workspace.session(id),
       attached: (tab) => this.onTabAttached(tab),
       detached: (tab) => this.onTabDetached(tab),
+      popupAttached: (popupId, tabId, sessionId, wc) => this.onPopupAttached(popupId, tabId, sessionId, wc),
+      popupDetached: (popupId) => this.onPopupDetached(popupId),
+      shouldIgnoreCertError: () => this.networkSettings().ignoreTlsErrors,
       changed: (state) => this.send(CH.tabs, state),
       sendToDecoder: (text) => this.send(CH.decoder, text)
     })
+    void this.syncSessionProxies()
   }
 
   // ---- messaging to the (trusted) UI --------------------------------------
@@ -132,6 +197,7 @@ export class Controller {
       onUpdate: (req) => {
         this.traffic.upsert(req)
         this.auth.observe(req)
+        this.maybeQueueAutoAuthz(req)
       },
       onWsFrame: (frame) => this.ws.add(frame),
       onError: (error) => this.tabs.setCaptureError(tab.id, error),
@@ -141,7 +207,8 @@ export class Controller {
     this.captures.set(tab.id, capture)
     try {
       await capture.start()
-      if (this.fetchOn()) await capture.setIntercept(true)
+      const mode = this.desiredFetchMode()
+      if (mode !== 'off') await capture.setIntercept(mode)
     } catch (error) {
       this.tabs.setCaptureError(tab.id, `Capture: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -156,14 +223,92 @@ export class Controller {
     if (changed) this.broadcastIntercept()
   }
 
-  // ---- environment -------------------------------------------------------------
+  private async onPopupAttached(popupId: string, tabId: string, sessionId: string, wc: WebContents): Promise<void> {
+    const capture = new TabCapture(new ElectronCdp(wc), {
+      tabId,
+      sessionId,
+      newId: randomUUID,
+      isInScope: this.inScope,
+      onUpdate: (req) => {
+        this.traffic.upsert(req)
+        this.auth.observe(req)
+        this.maybeQueueAutoAuthz(req)
+      },
+      onWsFrame: (frame) => this.ws.add(frame),
+      onPaused: (params, cdpSession) => this.onPaused({ id: popupId, sessionId }, capture, params, cdpSession),
+      bodies: this.bodies
+    })
+    this.captures.set(popupId, capture)
+    try {
+      await capture.start()
+      const mode = this.desiredFetchMode()
+      if (mode !== 'off') await capture.setIntercept(mode)
+    } catch {
+      /* popup capture is best-effort */
+    }
+  }
+
+  private onPopupDetached(popupId: string): void {
+    this.captures.get(popupId)?.stop()
+    this.captures.delete(popupId)
+    let changed = false
+    for (const [id, p] of this.paused) if (p.item.tabId === popupId) changed = this.paused.delete(id) || changed
+    if (changed) this.broadcastIntercept()
+  }
+
+  // ---- environment & network settings -----------------------------------------
 
   env(): EnvVar[] {
-    return this.db.getEnv(this.workspace.project.id)
+    return this.db?.getEnv?.(this.workspace.project.id) ?? []
   }
 
   rules(): Rule[] {
-    return this.db.getRules(this.workspace.project.id)
+    return this.db?.getRules?.(this.workspace.project.id) ?? []
+  }
+
+  networkSettings(): NetworkSettings {
+    return this.db?.getNetworkSettings?.(this.workspace.project.id) ?? { ...DEFAULT_NETWORK_SETTINGS }
+  }
+
+  identityConfig(): IdentityConfig {
+    return this.db?.getIdentityConfig?.(this.workspace.project.id) ?? { ...DEFAULT_IDENTITY_CONFIG }
+  }
+
+  setIdentityConfig(config: IdentityConfig): IdentityConfig {
+    return this.db.setIdentityConfig(this.workspace.project.id, config)
+  }
+
+  authzConfig(): AuthzConfig {
+    return this.db?.getAuthzConfig?.(this.workspace.project.id) ?? { ...DEFAULT_AUTHZ_CONFIG }
+  }
+
+  async setNetworkSettings(settings: NetworkSettings): Promise<NetworkSettings> {
+    const saved = this.db.setNetworkSettings(this.workspace.project.id, settings)
+    await this.syncSessionProxies()
+    return saved
+  }
+
+  private async syncSessionProxies(): Promise<void> {
+    if (!this.workspace?.sessions?.length || typeof electronSession?.fromPartition !== 'function') return
+    const net = this.networkSettings()
+    const proxyConfig = net.upstreamProxy
+      ? { proxyRules: net.upstreamProxy, proxyBypassRules: net.proxyBypass || 'localhost,127.0.0.1,::1' }
+      : { mode: 'system' as const }
+    await Promise.allSettled(
+      this.workspace.sessions.map((s) => electronSession.fromPartition(partitionFor(s)).setProxy(proxyConfig))
+    )
+  }
+
+  private transportOptions(extra?: import('./replay/httpClient').SendOptions): import('./replay/httpClient').SendOptions {
+    const net = this.networkSettings()
+    return {
+      ignoreTlsErrors: net.ignoreTlsErrors,
+      http2: net.defaultHttp2,
+      followRedirects: net.defaultFollowRedirects,
+      upstreamProxy: net.upstreamProxy || undefined,
+      proxyBypass: net.proxyBypass || undefined,
+      ...extra
+    }
   }
 
   // ---- site triage -------------------------------------------------------------
@@ -185,15 +330,21 @@ export class Controller {
     return { ...this.intercept, queue: [...this.paused.values()].map((p) => p.item) }
   }
 
-  /** Fetch must be enabled on every tab when Intercept is on, or when a rule targets live traffic. */
-  private fetchOn(): boolean {
-    return this.intercept.enabled || hasLiveRules(this.rules())
+  /** Compute which CDP Fetch stage(s) must be active across tabs. */
+  private desiredFetchMode(): 'off' | 'request' | 'response' | 'both' {
+    const rules = this.rules()
+    const wantReq = (this.intercept.enabled && (this.intercept.stage === 'request' || this.intercept.stage === 'both')) || hasLiveRequestRules(rules)
+    const wantRes = (this.intercept.enabled && (this.intercept.stage === 'response' || this.intercept.stage === 'both')) || hasLiveResponseRules(rules)
+    if (wantReq && wantRes) return 'both'
+    if (wantRes) return 'response'
+    if (wantReq) return 'request'
+    return 'off'
   }
 
-  /** Bring every tab's Fetch state in line with {@link fetchOn} (after a rules or Intercept change). */
+  /** Bring every tab's Fetch state in line with {@link desiredFetchMode} (after a rules or Intercept change). */
   private async syncFetch(): Promise<void> {
-    const on = this.fetchOn()
-    await Promise.all([...this.captures.values()].map((c) => c.setIntercept(on)))
+    const mode = this.desiredFetchMode()
+    await Promise.all([...this.captures.values()].map((c) => c.setIntercept(mode)))
   }
 
   private broadcastIntercept(): void {
@@ -201,11 +352,20 @@ export class Controller {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private onPaused(tab: ManagedTab, capture: TabCapture, params: any, cdpSession: string | undefined): void {
+  private onPaused(tab: Pick<ManagedTab, 'id' | 'sessionId'>, capture: TabCapture, params: any, cdpSession: string | undefined): void {
+    const isResponseStage = params.responseStatusCode !== undefined || params.responseErrorReason !== undefined
     const req = params.request ?? {}
     const url: string = req.url ?? ''
+    const original: ReplayRequestSnapshot = { method: req.method ?? 'GET', url, headers: headersFromCdp(req.headers), body: req.postData ?? '' }
+
+    if (isResponseStage) {
+      void this.onPausedResponse(tab, capture, params, cdpSession, original)
+      return
+    }
+
     const hold =
       this.intercept.enabled &&
+      (this.intercept.stage === 'request' || this.intercept.stage === 'both') &&
       shouldPause({
         resourceType: params.resourceType ?? 'Other',
         url,
@@ -214,15 +374,22 @@ export class Controller {
         onlyInScope: this.intercept.onlyInScope,
         queued: this.paused.size
       })
-    const original: ReplayRequestSnapshot = { method: req.method ?? 'GET', url, headers: headersFromCdp(req.headers), body: req.postData ?? '' }
     if (!hold) {
       // Live traffic still flows through here whenever Fetch is on; apply any live rules on the wire.
       const live = liveRules(this.rules())
-      const overrides = live.length ? continueOverrides(original, applyRules(original, live).request) : null
+      const overrides = live.length ? continueOverrides(original, applyRules(original, live, { env: this.env() }).request) : null
       void capture.continuePaused(params.requestId, cdpSession, overrides).catch((error) => {
         if (this.captures.get(tab.id) !== capture) return
         this.tabs.setCaptureError(tab.id, `Could not continue request: ${String(error)}`)
-        const item: InterceptedRequest = { id: randomUUID(), tabId: tab.id, sessionId: tab.sessionId, resourceType: params.resourceType ?? 'Other', request: original, pausedAt: Date.now() }
+        const item: InterceptedRequest = {
+          id: randomUUID(),
+          tabId: tab.id,
+          sessionId: tab.sessionId,
+          resourceType: params.resourceType ?? 'Other',
+          stage: 'request',
+          request: original,
+          pausedAt: Date.now()
+        }
         this.paused.set(item.id, { item, cdpId: params.requestId, cdpSession })
         this.broadcastIntercept()
       })
@@ -233,6 +400,7 @@ export class Controller {
       tabId: tab.id,
       sessionId: tab.sessionId,
       resourceType: params.resourceType ?? 'Other',
+      stage: 'request',
       request: original,
       pausedAt: Date.now()
     }
@@ -240,17 +408,106 @@ export class Controller {
     this.broadcastIntercept()
   }
 
-  async setIntercept(patch: { enabled?: boolean; onlyInScope?: boolean }): Promise<InterceptState> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private async onPausedResponse(tab: Pick<ManagedTab, 'id' | 'sessionId'>, capture: TabCapture, params: any, cdpSession: string | undefined, original: ReplayRequestSnapshot): Promise<void> {
+    if (params.responseErrorReason) {
+      await capture.continueResponse(params.requestId, cdpSession).catch(() => {})
+      return
+    }
+    const hold =
+      this.intercept.enabled &&
+      (this.intercept.stage === 'response' || this.intercept.stage === 'both') &&
+      shouldPause({
+        resourceType: params.resourceType ?? 'Other',
+        url: original.url,
+        inScope: this.inScope(original.url),
+        scoped: hasScope(this.workspace.scope),
+        onlyInScope: this.intercept.onlyInScope,
+        queued: this.paused.size
+      })
+    const live = liveRules(this.rules())
+    const hasRespRules = hasLiveResponseRules(live)
+    if (!hold && !hasRespRules) {
+      await capture.continueResponse(params.requestId, cdpSession).catch(() => {})
+      return
+    }
+
+    const headers = headersFromCdpArray(params.responseHeaders)
+    const status = typeof params.responseStatusCode === 'number' ? params.responseStatusCode : 200
+    const statusText = typeof params.responseStatusText === 'string' ? params.responseStatusText : ''
+    const ct = headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
+    const isTextual = !ct || /json|xml|html|text\/|javascript|ecmascript|css|x-www-form-urlencoded|graphql|svg/i.test(ct)
+
+    let body = ''
+    let base64Encoded = false
+    try {
+      const raw = await capture.getPausedResponseBody(params.requestId, cdpSession)
+      if (raw.base64Encoded) {
+        if (isTextual) {
+          body = Buffer.from(raw.body, 'base64').toString('utf8')
+          base64Encoded = false
+        } else {
+          body = raw.body
+          base64Encoded = true
+        }
+      } else {
+        body = raw.body
+        base64Encoded = false
+      }
+    } catch {
+      /* 204 / 304 / empty body responses have no body buffer in CDP */
+    }
+
+    const responseSnap: InterceptResponseSnapshot = { status, statusText, headers, body, base64Encoded }
+    if (!hold) {
+      const { response: next, changed } = applyResponseRules(original, responseSnap, live, { env: this.env() })
+      try {
+        if (changed) await capture.fulfillPaused(params.requestId, cdpSession, fulfillParams(next))
+        else await capture.continueResponse(params.requestId, cdpSession)
+      } catch {
+        /* tab may have navigated or closed */
+      }
+      return
+    }
+
+    const item: InterceptedRequest = {
+      id: randomUUID(),
+      tabId: tab.id,
+      sessionId: tab.sessionId,
+      resourceType: params.resourceType ?? 'Other',
+      stage: 'response',
+      request: original,
+      response: responseSnap,
+      pausedAt: Date.now()
+    }
+    this.paused.set(item.id, { item, cdpId: params.requestId, cdpSession })
+    this.broadcastIntercept()
+  }
+
+  async setIntercept(patch: { enabled?: boolean; onlyInScope?: boolean; stage?: InterceptStage }): Promise<InterceptState> {
+    const prevStage = this.intercept.stage
     if (typeof patch.onlyInScope === 'boolean') this.intercept.onlyInScope = patch.onlyInScope
-    if (typeof patch.enabled === 'boolean' && patch.enabled !== this.intercept.enabled) {
+    if (patch.stage === 'request' || patch.stage === 'response' || patch.stage === 'both') this.intercept.stage = patch.stage
+    const enabledChanged = typeof patch.enabled === 'boolean' && patch.enabled !== this.intercept.enabled
+    if (enabledChanged) {
       const previous = this.intercept.enabled
-      this.intercept.enabled = patch.enabled
+      this.intercept.enabled = patch.enabled!
       // Turning Intercept off must never strand requests: release everything first.
       try {
         if (!patch.enabled) await this.forwardAll()
         await this.syncFetch()
       } catch (error) {
         this.intercept.enabled = previous
+        this.intercept.stage = prevStage
+        await this.syncFetch().catch(() => {})
+        this.broadcastIntercept()
+        throw error
+      }
+    } else if (this.intercept.stage !== prevStage) {
+      try {
+        await this.syncFetch()
+      } catch (error) {
+        this.intercept.stage = prevStage
         await this.syncFetch().catch(() => {})
         this.broadcastIntercept()
         throw error
@@ -260,14 +517,32 @@ export class Controller {
     return this.interceptState()
   }
 
-  async forwardIntercepted(id: string, edited?: ReplayRequestSnapshot): Promise<void> {
+  async forwardIntercepted(id: string, edited?: ReplayRequestSnapshot, editedResponse?: InterceptResponseSnapshot): Promise<void> {
     const p = this.paused.get(id)
     if (!p) return
     if (this.forwarding.has(id)) throw new Error('This request is already being forwarded')
-    const prepared = applyRules(edited ? checkSnapshot(edited) : p.item.request, liveRules(this.rules())).request
-    const overrides = continueOverrides(p.item.request, prepared)
     const capture = this.captures.get(p.item.tabId)
     if (!capture) throw new Error('The tab for this request is no longer available')
+
+    if (p.item.stage === 'response') {
+      const origRes = p.item.response ?? { status: 200, statusText: 'OK', headers: [], body: '' }
+      const baseRes = editedResponse ? checkResponseSnapshot(editedResponse) : origRes
+      const { response: prepared } = applyResponseRules(p.item.request, baseRes, liveRules(this.rules()), { env: this.env() })
+      const changed = responseChanged(origRes, prepared)
+      this.forwarding.add(id)
+      try {
+        if (changed) await capture.fulfillPaused(p.cdpId, p.cdpSession, fulfillParams(prepared))
+        else await capture.continueResponse(p.cdpId, p.cdpSession)
+        this.paused.delete(id)
+      } finally {
+        this.forwarding.delete(id)
+        this.broadcastIntercept()
+      }
+      return
+    }
+
+    const prepared = applyRules(edited ? checkSnapshot(edited) : p.item.request, liveRules(this.rules()), { env: this.env() }).request
+    const overrides = continueOverrides(p.item.request, prepared)
     this.forwarding.add(id)
     try {
       await capture.continuePaused(p.cdpId, p.cdpSession, overrides)
@@ -278,13 +553,18 @@ export class Controller {
     }
   }
 
-  async dropIntercepted(id: string): Promise<void> {
+  async dropIntercepted(id: string, mockResponse?: InterceptResponseSnapshot): Promise<void> {
     const p = this.paused.get(id)
     if (!p) return
     if (this.forwarding.has(id)) throw new Error('This request is already being forwarded')
     const capture = this.captures.get(p.item.tabId)
     if (!capture) throw new Error('The tab for this request is no longer available')
-    await capture.failPaused(p.cdpId, p.cdpSession)
+    if (mockResponse) {
+      const clean = checkResponseSnapshot(mockResponse)
+      await capture.fulfillPaused(p.cdpId, p.cdpSession, fulfillParams(clean))
+    } else {
+      await capture.failPaused(p.cdpId, p.cdpSession)
+    }
     this.paused.delete(id)
     this.broadcastIntercept()
   }
@@ -331,7 +611,9 @@ export class Controller {
   }
 
   createSession(name: string, ephemeral: boolean): BrowserSession {
-    return this.workspace.addSession(name, ephemeral)
+    const s = this.workspace.addSession(name, ephemeral)
+    void this.syncSessionProxies()
+    return s
   }
 
   /** Close a session's tabs, drop it, and erase its cookies / storage / cache. */
@@ -379,17 +661,57 @@ export class Controller {
     return this.switchProject(() => this.workspace.open(project.id))
   }
 
+  private trackReplaySend(replayId: string, abort: AbortController): void {
+    let set = this.replaySends.get(replayId)
+    if (!set) this.replaySends.set(replayId, (set = new Set()))
+    set.add(abort)
+  }
+
+  private untrackReplaySend(replayId: string, abort: AbortController): void {
+    const set = this.replaySends.get(replayId)
+    if (!set) return
+    set.delete(abort)
+    if (!set.size) this.replaySends.delete(replayId)
+  }
+
+  cancelReplay(replayId: string): void {
+    const set = this.replaySends.get(replayId)
+    if (!set) return
+    for (const a of set) a.abort()
+  }
+
+  private cancelAllReplays(): void {
+    if (!this.replaySends) return
+    for (const set of this.replaySends.values()) {
+      if (set instanceof AbortController) set.abort()
+      else for (const a of set) a.abort()
+    }
+    this.replaySends.clear()
+  }
+
   switchProject(action: () => void): AppSnapshot {
     if (this.intruderRun) this.cancelIntruder(this.intruderRun)
     if (this.sequenceRun) this.stopSequence(this.sequenceRun.id)
-    for (const send of this.replaySends) send.abort()
+    this.cancelAllReplays()
+    this.cancelAllAuthz?.()
     this.traffic.flushNow()
     this.tabs.closeAll()
+    this.tabs.clearAllowedCertHosts?.()
     this.bodies.clear()
     this.ws.clear()
+    this.wsClient?.closeAll()
     action()
     this.traffic.reset(restored(this.db.listRequests(this.workspace.project.id, RESTORE_LIMIT)))
+    this.ws.reset?.(this.db?.listWsFrames?.(this.workspace.project.id) ?? [])
     this.auth.reset(this.db.listSeenAuth(this.workspace.project.id))
+    if (this.authzEntries) {
+      this.authzEntries = this.db?.listAuthzEntries?.(this.workspace.project.id) ?? []
+      this.authzSeenKeys?.clear()
+      this.authzTriggeredIds?.clear()
+      for (const e of this.authzEntries) this.authzSeenKeys?.add(authzDedupKey(e.method, e.url))
+      this.broadcastAuthz?.()
+    }
+    void this.syncSessionProxies()
     this.ensureTab()
     return this.snapshot()
   }
@@ -451,6 +773,35 @@ export class Controller {
     this.bodies.clear()
     this.ws.clear((id) => !!this.traffic.get(id))
     this.db.clearRequests(this.workspace.project.id, tabId)
+    this.db.clearWsFrames(this.workspace.project.id, tabId ? new Set(this.traffic.all().map((r) => r.id)) : undefined)
+  }
+
+  /** Import a HAR 1.2 archive into the active project's Traffic history. */
+  async importHar(): Promise<{ count: number } | null> {
+    const res = await dialog.showOpenDialog(this.ui, {
+      title: 'Import HAR archive',
+      properties: ['openFile'],
+      filters: [{ name: 'HTTP Archive (HAR)', extensions: ['har', 'json'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    let raw: unknown
+    try {
+      raw = JSON.parse(await readFile(res.filePaths[0], 'utf8'))
+    } catch {
+      throw new Error('Could not read that file as JSON.')
+    }
+    const { requests, bodies } = parseHar(raw, {
+      sessionId: this.workspace.defaultSession().id,
+      isInScope: this.inScope,
+      newId: randomUUID
+    })
+    for (const [id, b] of bodies) this.bodies.set(id, b, Buffer.byteLength(b.body))
+    for (const r of requests) {
+      this.traffic.upsert(r)
+      this.auth.observe(r)
+    }
+    this.traffic.flushNow()
+    return { count: requests.length }
   }
 
   // ---- observations & body search ---------------------------------------------
@@ -501,7 +852,7 @@ export class Controller {
 
   private checkEvidence(e: unknown): EvidenceInput {
     const ev = e as EvidenceInput
-    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'screenshot', 'observation', 'session']
+    const kinds = ['request', 'attempt', 'identityRun', 'authz', 'endpoint', 'wsFrame', 'screenshot', 'observation', 'session']
     if (!ev || typeof ev !== 'object' || !kinds.includes(ev.kind) || typeof ev.summary !== 'string') throw new Error('Invalid evidence')
     if (ev.kind === 'screenshot' && (!/^data:image\/(jpeg|png);base64,/.test(ev.dataUrl) || ev.dataUrl.length > 4 * 1024 * 1024))
       throw new Error('Invalid screenshot')
@@ -542,6 +893,59 @@ export class Controller {
       snapshot.attempts = snapshot.attempts.map((a) => ({ ...a, response: this.db.fullAttemptResponse(a.id) ?? a.response }))
       if (!snapshot.attempts.length) throw new Error('The attempt is no longer available to save')
       if (snapshot.attempts.some((a) => !a.response || a.response.truncated)) snapshot.unavailable.push('Some responses are missing or partial; full-body hashes are retained when available')
+    } else if (ev.kind === 'authz') {
+      const entry = this.authzEntries.find((x) => x.id === ev.entryId) ?? this.db.listAuthzEntries(this.workspace.project.id).find((x) => x.id === ev.entryId)
+      if (!entry) throw new Error('Auto-Authz entry no longer available')
+      const baseSession = this.workspace.session(entry.baselineSessionId)
+      const attempts: ReplayAttempt[] = [
+        {
+          id: `${entry.id}:base`,
+          replayId: entry.id,
+          number: 1,
+          request: entry.baselineRequest,
+          response: entry.baselineResponse,
+          sentAt: entry.timestamp,
+          durationMs: 0,
+          identity: {
+            sessionId: entry.baselineSessionId,
+            name: `${entry.baselineSessionName} (baseline)`,
+            color: baseSession?.color ?? '#5b8def',
+            runId: entry.id,
+            cookies: [],
+            headers: []
+          }
+        },
+        ...entry.cells.map((c, idx): ReplayAttempt => ({
+          id: `${entry.id}:${idx + 2}`,
+          replayId: entry.id,
+          number: idx + 2,
+          request: c.request,
+          response: c.response,
+          error: c.error,
+          sentAt: entry.timestamp,
+          durationMs: c.durationMs,
+          identity: {
+            sessionId: c.targetId,
+            name: `${c.targetName} [${c.verdict}]`,
+            color: c.targetColor,
+            runId: entry.id,
+            cookies: [],
+            headers: []
+          }
+        }))
+      ]
+      snapshot.attempts = attempts
+      snapshot.details = JSON.stringify(
+        {
+          url: entry.url,
+          method: entry.method,
+          overall: entry.overall,
+          baseline: { session: entry.baselineSessionName, status: entry.baselineStatus, size: entry.baselineSize },
+          results: entry.cells.map((c) => ({ target: c.targetName, status: c.status, size: c.size, verdict: c.verdict, reason: c.reason }))
+        },
+        null,
+        2
+      )
     } else if (ev.kind === 'endpoint') {
       const endpoint = buildEndpoints(this.traffic.all()).find((e) => e.key === ev.endpointKey)
       if (!endpoint) throw new Error('Endpoint no longer available')
@@ -598,23 +1002,51 @@ export class Controller {
     if (!this.db.listReplays(projectId).some((r) => r.id === id)) throw new Error('Replay does not belong to this project')
     this.db.updateReplay(id, { request })
     // The tab keeps `{{vars}}`; the attempt records what actually went out (after vars and rules).
-    const resolved = applyRules(resolveRequest(request, this.env()), this.rules()).request
+    let env = this.env()
+    let { request: resolved, applied } = applyRules(resolveRequest(request, env), this.rules(), { env, strictVars: true })
     const sentAt = Date.now()
     const abort = new AbortController()
-    this.replaySends.add(abort)
+    this.trackReplaySend(id, abort)
     try {
-      const result = await this.engine.send(resolved, { signal: abort.signal, maxBodyBytes: 20 * 1024 * 1024 })
-      if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay cancelled by project change')
-      return this.db.addAttempt(id, { request: resolved, response: result.response, error: result.error, sentAt, durationMs: result.durationMs })
-    } finally { this.replaySends.delete(abort) }
+      let result = await this.engine.send(resolved, this.transportOptions({ signal: abort.signal, maxBodyBytes: 20 * 1024 * 1024 }))
+      if (this.workspace.project.id !== projectId) throw new Error('Replay cancelled by project change')
+      if (abort.signal.aborted && result.error === 'Stopped') throw new Error('Request cancelled')
+
+      // Optional session-refresh macro: on HTTP 401, run the configured sequence once, update env, and retry.
+      const refreshId = request.options?.refreshSequenceId
+      if (refreshId && result.response?.status === 401 && !abort.signal.aborted) {
+        const refreshed = await this.runRefreshSequence(projectId, refreshId, abort.signal)
+        if (refreshed && this.workspace.project.id === projectId && !abort.signal.aborted) {
+          env = this.env()
+          const next = applyRules(resolveRequest(request, env), this.rules(), { env, strictVars: true })
+          resolved = next.request
+          applied = [...next.applied, `Refresh macro: ${refreshed}`]
+          result = await this.engine.send(resolved, this.transportOptions({ signal: abort.signal, maxBodyBytes: 20 * 1024 * 1024 }))
+          if (this.workspace.project.id !== projectId) throw new Error('Replay cancelled by project change')
+          if (abort.signal.aborted && result.error === 'Stopped') throw new Error('Request cancelled')
+        }
+      }
+
+      return this.db.addAttempt(id, {
+        request: resolved,
+        response: result.response,
+        error: result.error,
+        sentAt,
+        durationMs: result.durationMs,
+        appliedRules: applied
+      })
+    } finally {
+      this.untrackReplaySend(id, abort)
+    }
   }
 
   // ---- replay as ---------------------------------------------------------------
 
-  /** An identity's credentials for `url`: its cookie jar plus the auth headers its pages last sent to that host. */
+  /** An identity's credentials for `url`: its cookie jar plus the auth headers its pages last sent to that host (or mapped origin). */
   private async credentialsFor(session: BrowserSession, url: URL): Promise<Credentials & { seenAt?: number }> {
     const jar = await electronSession.fromPartition(partitionFor(session)).cookies.get({ url: url.href })
-    const seen = pickSeenHeaders(this.auth.records(session.id), url.origin)
+    const cfg = this.identityConfig()
+    const seen = pickSeenHeaders(this.auth.records(session.id), url.origin, cfg.crossOriginMaps)
     return { cookies: jar.map((c): [string, string] => [c.name, c.value]), headers: seen?.headers ?? [], seenAt: seen?.updatedAt }
   }
 
@@ -642,7 +1074,8 @@ export class Controller {
   async replayAs(id: string, template: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]> {
     const projectId = this.workspace.project.id
     if (!this.db.listReplays(projectId).some((r) => r.id === id)) throw new Error('Replay does not belong to this project')
-    const request = applyRules(resolveRequest(template, this.env()), this.rules()).request
+    const env = this.env()
+    const { request, applied: appliedRules } = applyRules(resolveRequest(template, env), this.rules(), { env, strictVars: true })
     let url: URL
     try {
       url = new URL(request.url)
@@ -662,14 +1095,19 @@ export class Controller {
     // Sequential on purpose: predictable order and no burst against the target.
     const sessions = plan.map((target) => target ? { ...this.workspace.session(target)! } : null)
     const abort = new AbortController()
-    this.replaySends.add(abort)
+    this.trackReplaySend(id, abort)
     try { for (const session of sessions) {
       if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay As cancelled by project change')
       const creds = session ? await this.credentialsFor(session, url) : null
       if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay As cancelled by project change')
-      const { request: sent, applied } = applyCredentials(request, creds)
+      const idCfg = this.identityConfig()
+      const { request: sent, applied } = applyCredentials(request, creds, {
+        customAuthHeaders: idCfg.customAuthHeaders,
+        bodyQueryRules: idCfg.bodyQueryRules,
+        sessionId: session?.id ?? null
+      })
       const sentAt = Date.now()
-      const result = await this.engine.send(sent, { signal: abort.signal, maxBodyBytes: 20 * 1024 * 1024 })
+      const result = await this.engine.send(sent, this.transportOptions({ signal: abort.signal, maxBodyBytes: 20 * 1024 * 1024 }))
       if (abort.signal.aborted || this.workspace.project.id !== projectId) throw new Error('Replay As cancelled by project change')
       attempts.push(
         this.db.addAttempt(id, {
@@ -678,6 +1116,7 @@ export class Controller {
           error: result.error,
           sentAt,
           durationMs: result.durationMs,
+          appliedRules,
           identity: {
             sessionId: session?.id ?? null,
             name: session?.name ?? 'No credentials',
@@ -688,8 +1127,276 @@ export class Controller {
           }
         })
       )
-    } } finally { this.replaySends.delete(abort) }
+    } } finally { this.untrackReplaySend(id, abort) }
     return attempts
+  }
+
+  // ---- live background Auto-Authz ("Autorize") ------------------------------
+
+  authzState(): AuthzState {
+    return {
+      config: this.authzConfig(),
+      entries: this.authzEntries,
+      activeCount: this.authzRunning + this.authzQueue.length
+    }
+  }
+
+  private broadcastAuthz(): void {
+    this.send(CH.authz, this.authzState())
+  }
+
+  setAuthzConfig(patch: Partial<AuthzConfig>): AuthzState {
+    const cur = this.authzConfig()
+    const next = sanitizeAuthzConfig({
+      ...cur,
+      ...patch,
+      detector: patch.detector ? { ...cur.detector, ...patch.detector } : cur.detector
+    })
+    if (next.enabled && !hasScope(this.workspace.scope)) {
+      throw new Error('Set a project scope before enabling Auto-Authz.')
+    }
+    this.db.setAuthzConfig(this.workspace.project.id, next)
+    if (!next.enabled) this.cancelAllAuthz()
+    this.broadcastAuthz()
+    return this.authzState()
+  }
+
+  clearAuthz(): AuthzState {
+    this.cancelAllAuthz()
+    this.authzEntries = []
+    this.authzSeenKeys.clear()
+    this.authzTriggeredIds.clear()
+    this.db.clearAuthzEntries(this.workspace.project.id)
+    this.broadcastAuthz()
+    return this.authzState()
+  }
+
+  private cancelAllAuthz(): void {
+    if (this.authzQueue) this.authzQueue.length = 0
+    if (this.authzInFlight) {
+      for (const a of this.authzInFlight) a.abort()
+      this.authzInFlight.clear()
+    }
+  }
+
+  private maybeQueueAutoAuthz(req: NetworkRequest): void {
+    const cfg = this.authzConfig()
+    if (!cfg.enabled) return
+    if (this.authzTriggeredIds.has(req.id)) return
+    if (!shouldAutoTestRequest(req, cfg, { scoped: hasScope(this.workspace.scope) })) return
+    const dedup = authzDedupKey(req.method, req.url)
+    if (cfg.deduplicate && this.authzSeenKeys.has(dedup)) return
+    this.authzTriggeredIds.add(req.id)
+    if (cfg.deduplicate) this.authzSeenKeys.add(dedup)
+    const projectId = this.workspace.project.id
+    this.enqueueAuthz(() => this.runAuthzForRequest(projectId, req, cfg))
+  }
+
+  async testRequestInAuthz(requestId: string): Promise<void> {
+    const req = this.traffic.get(requestId)
+    if (!req) throw new Error('Request not found')
+    if (!req.response) throw new Error('Request has not received a response yet')
+    if (!hasScope(this.workspace.scope) || !isInScope(this.workspace.scope, req.url)) {
+      throw new Error('Request must be in project scope to test in Auto-Authz.')
+    }
+    const cfg = this.authzConfig()
+    const projectId = this.workspace.project.id
+    this.enqueueAuthz(() => this.runAuthzForRequest(projectId, req, cfg))
+  }
+
+  async retestAuthzEntry(entryId: string): Promise<void> {
+    const entry = this.authzEntries.find((e) => e.id === entryId)
+    if (!entry) throw new Error('Auto-Authz entry not found')
+    if (!hasScope(this.workspace.scope) || !isInScope(this.workspace.scope, entry.url)) {
+      throw new Error('Request is outside the current project scope.')
+    }
+    const cfg = this.authzConfig()
+    const projectId = this.workspace.project.id
+    this.enqueueAuthz(() =>
+      this.runAuthzSnapshot(
+        projectId,
+        {
+          entryId: entry.id,
+          sourceRequestId: entry.sourceRequestId,
+          method: entry.method,
+          url: entry.url,
+          host: entry.host,
+          path: entry.path,
+          baselineSessionId: entry.baselineSessionId,
+          baselineSessionName: entry.baselineSessionName,
+          baselineStatus: entry.baselineStatus,
+          baselineSize: entry.baselineSize,
+          baselineRequest: entry.baselineRequest,
+          baselineResponse: entry.baselineResponse
+        },
+        cfg
+      )
+    )
+  }
+
+  private enqueueAuthz(task: () => Promise<void>): void {
+    this.authzQueue.push(task)
+    this.broadcastAuthz()
+    this.drainAuthz()
+  }
+
+  private drainAuthz(): void {
+    const MAX_CONCURRENCY = 2
+    while (this.authzRunning < MAX_CONCURRENCY && this.authzQueue.length > 0) {
+      const task = this.authzQueue.shift()!
+      this.authzRunning++
+      this.broadcastAuthz()
+      void task()
+        .catch(() => {})
+        .finally(() => {
+          this.authzRunning = Math.max(0, this.authzRunning - 1)
+          this.broadcastAuthz()
+          this.drainAuthz()
+        })
+    }
+  }
+
+  private async runAuthzForRequest(projectId: string, req: NetworkRequest, cfg: AuthzConfig): Promise<void> {
+    if (this.workspace.project.id !== projectId || !req.response) return
+    const postData = req.hasPostData ? ((await this.getPostData(req.id)) ?? '') : ''
+    const baselineRequest = replayFromCaptured(req, postData)
+    let baselineResponse: import('@shared/types').ReplayResponseSnapshot | undefined
+    const bodyRes = await this.getBody(req.id)
+    if (!('error' in bodyRes)) {
+      baselineResponse = {
+        status: req.response.status,
+        statusText: req.response.statusText,
+        httpVersion: req.response.protocol || 'HTTP/1.1',
+        headers: req.response.headers,
+        body: bodyRes.base64Encoded ? '' : bodyRes.body,
+        bodyBase64: bodyRes.base64Encoded ? bodyRes.body : undefined,
+        truncated: bodyRes.truncated,
+        size: bodyRes.size,
+        mimeType: req.response.mimeType
+      }
+    }
+    const baseSession = this.workspace.session(req.sessionId)
+    await this.runAuthzSnapshot(
+      projectId,
+      {
+        entryId: randomUUID(),
+        sourceRequestId: req.id,
+        method: req.method,
+        url: req.url,
+        host: req.host,
+        path: `${req.path}${req.query ? `?${req.query}` : ''}`,
+        baselineSessionId: req.sessionId,
+        baselineSessionName: baseSession?.name ?? 'Default',
+        baselineStatus: req.response.status,
+        baselineSize: baselineResponse?.size ?? req.response.bodySize ?? req.response.size ?? 0,
+        baselineRequest,
+        baselineResponse
+      },
+      cfg
+    )
+  }
+
+  private async runAuthzSnapshot(
+    projectId: string,
+    base: {
+      entryId: string
+      sourceRequestId: string
+      method: string
+      url: string
+      host: string
+      path: string
+      baselineSessionId: string
+      baselineSessionName: string
+      baselineStatus: number
+      baselineSize: number
+      baselineRequest: ReplayRequestSnapshot
+      baselineResponse?: import('@shared/types').ReplayResponseSnapshot
+    },
+    cfg: AuthzConfig
+  ): Promise<void> {
+    if (this.workspace.project.id !== projectId) return
+    let url: URL
+    try {
+      url = new URL(base.url)
+    } catch {
+      return
+    }
+    const env = this.env()
+    const rules = this.rules()
+    const idCfg = this.identityConfig()
+    const baseReq = applyRules(base.baselineRequest, rules, { env }).request
+
+    const plan = cfg.testTargets.filter((t) => t === null || (t !== base.baselineSessionId && !!this.workspace.session(t)))
+    if (!plan.length) return
+
+    const abort = new AbortController()
+    this.authzInFlight.add(abort)
+    const cells: AuthzCell[] = []
+    try {
+      for (const target of plan) {
+        if (abort.signal.aborted || this.workspace.project.id !== projectId) return
+        const session = target ? this.workspace.session(target) : null
+        const creds = session ? await this.credentialsFor(session, url) : null
+        if (abort.signal.aborted || this.workspace.project.id !== projectId) return
+        const { request: sent } = applyCredentials(baseReq, creds, {
+          customAuthHeaders: idCfg.customAuthHeaders,
+          bodyQueryRules: idCfg.bodyQueryRules,
+          sessionId: session?.id ?? null
+        })
+        const result = await this.engine.send(sent, this.transportOptions({ signal: abort.signal, maxBodyBytes: 5 * 1024 * 1024 }))
+        if (abort.signal.aborted || this.workspace.project.id !== projectId) return
+        const evalRes = evaluateAuthzCell(
+          {
+            status: base.baselineStatus,
+            body: base.baselineResponse ? (base.baselineResponse.bodyBase64 ? undefined : base.baselineResponse.body) : undefined,
+            size: base.baselineSize,
+            mimeType: base.baselineResponse?.mimeType,
+            truncated: base.baselineResponse?.truncated
+          },
+          { response: result.response, error: result.error },
+          cfg.detector
+        )
+        cells.push({
+          targetId: session?.id ?? null,
+          targetName: session?.name ?? 'No credentials',
+          targetColor: session?.color ?? NO_CREDENTIALS_COLOR,
+          status: result.response?.status,
+          size: result.response?.size,
+          durationMs: result.durationMs,
+          verdict: evalRes.verdict,
+          reason: evalRes.reason,
+          error: result.error,
+          request: sent,
+          response: result.response
+        })
+      }
+
+      if (this.workspace.project.id !== projectId) return
+      const entry: AuthzEntry = {
+        id: base.entryId,
+        sourceRequestId: base.sourceRequestId,
+        timestamp: Date.now(),
+        method: base.method,
+        url: base.url,
+        host: base.host,
+        path: base.path,
+        baselineSessionId: base.baselineSessionId,
+        baselineSessionName: base.baselineSessionName,
+        baselineStatus: base.baselineStatus,
+        baselineSize: base.baselineSize,
+        baselineRequest: base.baselineRequest,
+        baselineResponse: base.baselineResponse,
+        cells,
+        overall: summarizeAuthzVerdict(cells)
+      }
+      this.db.saveAuthzEntry(projectId, entry)
+      const idx = this.authzEntries.findIndex((e) => e.id === entry.id)
+      if (idx >= 0) this.authzEntries = [entry, ...this.authzEntries.filter((e) => e.id !== entry.id)]
+      else this.authzEntries = [entry, ...this.authzEntries].slice(0, 500)
+      this.broadcastAuthz()
+    } finally {
+      this.authzInFlight.delete(abort)
+    }
   }
 
   // ---- intruder --------------------------------------------------------------
@@ -726,8 +1433,33 @@ export class Controller {
     const delayMs = Math.max(0, Math.min(MAX_DELAY_MS, Math.round(Number(config.delayMs) || 0)))
     const runId = randomUUID()
     this.intruderRun = { id: runId, cancel: false, abort: new AbortController() }
-    void this.runIntruder(runId, replayId, { rawTemplate: config.rawTemplate, baseUrl, mode, lists, encode: !!config.encode, delayMs })
+    void this.runIntruder(runId, replayId, {
+      rawTemplate: config.rawTemplate,
+      baseUrl,
+      mode,
+      lists,
+      encode: !!config.encode,
+      delayMs,
+      processors: Array.isArray(config.processors) ? config.processors : undefined,
+      grepMatch: Array.isArray(config.grepMatch) ? config.grepMatch : undefined,
+      grepExtract: Array.isArray(config.grepExtract) ? config.grepExtract : undefined
+    })
     return runId
+  }
+
+  /** Load a newline-separated `.txt` test-data file for parameterized runner lists. */
+  async loadIntruderListFile(): Promise<{ name: string; lines: string[] } | null> {
+    const res = await dialog.showOpenDialog(this.ui, {
+      title: 'Load test-data list',
+      properties: ['openFile'],
+      filters: [{ name: 'Text files', extensions: ['txt', 'list', 'csv'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    const filePath = res.filePaths[0]
+    const raw = await readFile(filePath, 'utf8')
+    const lines = parsePayloads(raw).slice(0, MAX_PAYLOADS)
+    const name = filePath.split(/[/\\]/).pop() ?? 'list.txt'
+    return { name, lines }
   }
 
   stopIntruder(runId: string): void {
@@ -776,19 +1508,39 @@ export class Controller {
           break
         }
         const job = jobs[i]
-        const payload = jobLabel(job.values, job.position)
+        const processedValues = config.processors?.length
+          ? job.values.map((v, pIdx) => {
+              const chain = config.mode === 'sniper' ? config.processors?.[0] : config.processors?.[pIdx]
+              return job.position === undefined || job.position === pIdx ? applyPayloadProcessors(v, chain) : v
+            })
+          : job.values
+        const payload = jobLabel(processedValues, job.position)
         const sentAt = Date.now()
         let result: IntruderResult
         try {
-          const request = applyRules(resolveRequest(parseRawRequest(applyPayloads(config.rawTemplate, job.values, config.encode), config.baseUrl), env), rules).request
+          const request = applyRules(resolveRequest(parseRawRequest(applyPayloads(config.rawTemplate, processedValues, config.encode), config.baseUrl), env), rules, { env, strictVars: true }).request
           if (!isInScope(scope, request.url)) {
-            result = { id: randomUUID(), index: i, payload, payloads: job.values, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
+            result = { id: randomUUID(), index: i, payload, payloads: processedValues, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
           } else {
-            const sent = await this.engine.send(request, { signal: this.intruderRun?.abort.signal })
-            result = { id: randomUUID(), index: i, payload, payloads: job.values, request, response: sent.response, error: sent.error, sentAt, durationMs: sent.durationMs }
+            const sent = await this.engine.send(request, this.transportOptions({ signal: this.intruderRun?.abort.signal }))
+            const grepMatches = sent.response && config.grepMatch?.length ? evaluateGrepMatches(sent.response, config.grepMatch) : undefined
+            const grepExtracts = sent.response && config.grepExtract?.length ? evaluateGrepExtracts(sent.response, config.grepExtract) : undefined
+            result = {
+              id: randomUUID(),
+              index: i,
+              payload,
+              payloads: processedValues,
+              request,
+              response: sent.response,
+              error: sent.error,
+              sentAt,
+              durationMs: sent.durationMs,
+              ...(grepMatches ? { grepMatches } : {}),
+              ...(grepExtracts ? { grepExtracts } : {})
+            }
           }
         } catch (e) {
-          result = { id: randomUUID(), index: i, payload, payloads: job.values, request: { method: '', url: config.baseUrl, headers: [], body: '' }, error: e instanceof Error ? e.message : 'Could not build request', sentAt, durationMs: 0 }
+          result = { id: randomUUID(), index: i, payload, payloads: processedValues, request: { method: '', url: config.baseUrl, headers: [], body: '' }, error: e instanceof Error ? e.message : 'Could not build request', sentAt, durationMs: 0 }
         }
         // Stopped mid-flight: drop the aborted request rather than record it as an error.
         if (this.intruderRun?.id !== runId || this.intruderRun.cancel) {
@@ -856,14 +1608,20 @@ export class Controller {
     const rules = structuredClone(this.rules())
     const total = seq.steps.length
     const scope = structuredClone(this.workspace.scope)
+    const useJar = seq.options?.cookieJar !== false
+    const followRedirects = seq.options?.followRedirects === true
+    const jar: SequenceCookieJar = new Map()
     // Start from the project environment; each step's extractions add to this scope.
     const vars = new Map<string, string>(this.env().filter((v) => v.enabled && v.name).map((v) => [v.name, v.value]))
+    const collected: SequenceStepResult[] = []
+    let finalStatus: 'complete' | 'stopped' | 'error' = 'complete'
     const emit = (p: Partial<SequenceRunProgress> & { stepIndex: number }): void => {
       if (this.workspace.project.id === projectId) this.send(CH.sequence, { runId, total, ...p })
     }
     try {
       for (let i = 0; i < total; i++) {
         if (this.sequenceRun?.id !== runId || this.sequenceRun.cancel) {
+          finalStatus = 'stopped'
           emit({ stepIndex: i, done: true, stopped: true })
           return
         }
@@ -872,12 +1630,18 @@ export class Controller {
         let result: SequenceStepResult
         try {
           const env = [...vars].map(([name, value]) => ({ name, value, enabled: true }))
-          const request = applyRules(resolveRequest(step.request, env), rules).request
+          let request = applyRules(resolveRequest(step.request, env), rules, { env, strictVars: true }).request
+          if (useJar) request = applyCookieJar(request, jar)
           if (!isInScope(scope, request.url)) {
             result = { stepId: step.id, request, error: 'Skipped: out of scope', extracted: {}, durationMs: 0 }
           } else {
-            const sent = await this.engine.send(request, { signal: abort.signal })
-            if (abort.signal.aborted) { emit({ stepIndex: i, done: true, stopped: true }); return }
+            const sent = await this.engine.send(request, this.transportOptions({ signal: abort.signal, followRedirects }))
+            if (abort.signal.aborted) {
+              finalStatus = 'stopped'
+              emit({ stepIndex: i, done: true, stopped: true })
+              return
+            }
+            if (sent.response && useJar) collectSetCookies(sent.response, request.url, jar)
             const extracted = sent.response ? applyExtractions(step, sent.response) : {}
             for (const [k, v] of Object.entries(extracted)) vars.set(k, v)
             result = { stepId: step.id, request, response: sent.response, error: sent.error, extracted, durationMs: sent.durationMs }
@@ -885,17 +1649,109 @@ export class Controller {
         } catch (e) {
           result = { stepId: step.id, request: step.request, error: e instanceof Error ? e.message : 'Could not build request', extracted: {}, durationMs: Date.now() - sentAt }
         }
+        collected.push(result)
         emit({ stepIndex: i, result, vars: Object.fromEntries(vars) })
         // A real failure (not an out-of-scope skip) aborts the chain: later steps likely depend on it.
         if (result.error && !result.error.startsWith('Skipped')) {
+          finalStatus = 'error'
           emit({ stepIndex: i, done: true, stopped: true, error: result.error })
           return
         }
       }
       emit({ stepIndex: total, done: true, vars: Object.fromEntries(vars) })
     } finally {
+      if (collected.length) {
+        try {
+          this.db?.saveSequenceRun?.({
+            id: runId,
+            sequenceId: seq.id,
+            projectId,
+            sequenceName: seq.name,
+            status: finalStatus,
+            results: collected,
+            vars: Object.fromEntries(vars)
+          })
+        } catch {
+          /* failed history save must not break execution */
+        }
+      }
       if (this.sequenceRun?.id === runId) this.sequenceRun = null
     }
+  }
+
+  /** Run a sequence inline as a session-refresh macro (e.g. on HTTP 401), updating project env vars. */
+  private async runRefreshSequence(projectId: string, sequenceId: string, signal: AbortSignal): Promise<string | null> {
+    const seq = this.db?.getSequence?.(sequenceId)
+    if (!seq || seq.projectId !== projectId || !seq.steps.length) return null
+    const scope = this.workspace.scope
+    if (!hasScope(scope)) return null
+    const rules = this.rules()
+    const useJar = seq.options?.cookieJar !== false
+    const followRedirects = seq.options?.followRedirects === true
+    const jar: SequenceCookieJar = new Map()
+    const vars = new Map<string, string>(this.env().filter((v) => v.enabled && v.name).map((v) => [v.name, v.value]))
+    const extractedAll: Record<string, string> = {}
+
+    for (const step of seq.steps) {
+      if (signal.aborted || this.workspace.project.id !== projectId) return null
+      const env = [...vars].map(([name, value]) => ({ name, value, enabled: true }))
+      let req = applyRules(resolveRequest(step.request, env), rules, { env, strictVars: true }).request
+      if (useJar) req = applyCookieJar(req, jar)
+      if (!isInScope(scope, req.url)) continue
+      const sent = await this.engine.send(req, this.transportOptions({ signal, followRedirects }))
+      if (signal.aborted || sent.error || !sent.response) return null
+      if (useJar) collectSetCookies(sent.response, req.url, jar)
+      const ex = applyExtractions(step, sent.response)
+      for (const [k, v] of Object.entries(ex)) {
+        vars.set(k, v)
+        extractedAll[k] = v
+      }
+    }
+    if (Object.keys(extractedAll).length) this.exportVarsToEnv(extractedAll)
+    return seq.name
+  }
+
+  /** Merge extracted sequence variables into the active project's Environment variables. */
+  exportVarsToEnv(vars: Record<string, string>): EnvVar[] {
+    const current = this.env()
+    const map = new Map(current.map((v) => [v.name, { ...v }]))
+    for (const [name, value] of Object.entries(vars)) {
+      const k = name.trim()
+      if (!k || typeof value !== 'string') continue
+      map.set(k, { name: k, value, enabled: true })
+    }
+    return this.db.setEnv(this.workspace.project.id, [...map.values()])
+  }
+
+  // ---- standalone WebSocket client ------------------------------------------
+
+  async connectWsClient(urlStr: string, opts?: { sessionId?: string; subprotocol?: string }): Promise<WsClientConnection> {
+    let parsed: URL
+    try {
+      parsed = new URL(urlStr)
+    } catch {
+      throw new Error('Enter a valid ws:// or wss:// URL.')
+    }
+    if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+      throw new Error('WebSocket URL must start with ws:// or wss://')
+    }
+    const httpEquivalent = `${parsed.protocol === 'wss:' ? 'https:' : 'http:'}//${parsed.host}${parsed.pathname}${parsed.search}`
+    if (!hasScope(this.workspace.scope)) throw new Error('Set a project scope before connecting with the WebSocket client.')
+    if (!isInScope(this.workspace.scope, httpEquivalent)) throw new Error(`${parsed.host} is outside the project scope.`)
+
+    let cookieHeader: string | undefined
+    if (opts?.sessionId) {
+      const session = this.workspace.session(opts.sessionId)
+      if (session) {
+        const cookies = await electronSession.fromPartition(partitionFor(session)).cookies.get({ url: httpEquivalent })
+        if (cookies.length) cookieHeader = buildCookieHeader(cookies.map((c): [string, string] => [c.name, c.value]))
+      }
+    }
+    return this.wsClient.connect(parsed.href, {
+      cookieHeader,
+      subprotocol: opts?.subprotocol,
+      ignoreTlsErrors: this.networkSettings().ignoreTlsErrors
+    })
   }
 
   // ---- storage ---------------------------------------------------------------
@@ -985,6 +1841,7 @@ export class Controller {
       'traffic.getBody': (id) => this.getBody(str(id, 'id')),
       'traffic.getPostData': (id) => this.getPostData(str(id, 'id')),
       'traffic.clear': (tabId) => this.clearTraffic(typeof tabId === 'string' ? tabId : undefined),
+      'traffic.importHar': () => this.importHar(),
 
       'replay.create': (opts) => this.createReplay(opts ?? {}),
       'replay.update': (id, patch) => this.db.updateReplay(str(id, 'id'), patch ?? {}),
@@ -997,31 +1854,54 @@ export class Controller {
         await this.syncFetch()
         return saved
       },
+      'network.get': () => this.networkSettings(),
+      'network.set': (settings) => this.setNetworkSettings(settings as NetworkSettings),
       'sites.get': () => this.db.getSiteStatus(this.workspace.project.id),
       'sites.set': (host, status, inScope) => this.setSiteStatus(str(host, 'host'), status as SiteStatus, inScope === true),
       'intercept.state': () => this.interceptState(),
       'intercept.set': (patch) => this.setIntercept(patch ?? {}),
-      'intercept.forward': (id, edited) => this.forwardIntercepted(str(id, 'id'), edited ?? undefined),
-      'intercept.drop': (id) => this.dropIntercepted(str(id, 'id')),
+      'intercept.forward': (id, edited, editedResponse) => this.forwardIntercepted(str(id, 'id'), edited ?? undefined, editedResponse ?? undefined),
+      'intercept.drop': (id, mockResponse) => this.dropIntercepted(str(id, 'id'), mockResponse ?? undefined),
       'intercept.forwardAll': () => this.forwardAll(),
       'replay.send': (id, request) => this.sendReplay(str(id, 'id'), request),
+      'replay.cancel': (id) => this.cancelReplay(str(id, 'id')),
       'replay.attempts': (id) => this.db.listAttempts(str(id, 'id')),
       'replay.sendAs': (id, request, targets) =>
         this.replayAs(str(id, 'id'), request, Array.isArray(targets) ? targets.map((t) => (typeof t === 'string' ? t : null)) : []),
       'identity.preview': (url) => this.identityPreview(str(url, 'url')),
+      'identity.getConfig': () => this.identityConfig(),
+      'identity.setConfig': (config) => this.setIdentityConfig(config as IdentityConfig),
+      'authz.state': () => this.authzState(),
+      'authz.setConfig': (patch) => this.setAuthzConfig((patch ?? {}) as Partial<AuthzConfig>),
+      'authz.clear': () => this.clearAuthz(),
+      'authz.retest': (entryId) => this.retestAuthzEntry(str(entryId, 'entryId')),
+      'authz.testRequest': (requestId) => this.testRequestInAuthz(str(requestId, 'requestId')),
 
       'browser.setDetached': (on) => this.tabs.setDetached(!!on),
+      'browser.allowCertHost': (host) => this.tabs.allowCertHost(str(host, 'host')),
       'sequence.list': () => this.db.listSequences(this.workspace.project.id),
       'sequence.create': (name) => this.db.createSequence(this.workspace.project.id, str(name, 'name')),
       'sequence.update': (id, patch) => this.db.updateSequence(str(id, 'id'), patch ?? {}),
       'sequence.remove': (id) => this.db.removeSequence(str(id, 'id')),
       'sequence.run': (id) => this.runSequence(str(id, 'id')),
       'sequence.stop': (runId) => this.stopSequence(str(runId, 'runId')),
+      'sequence.runs': (sequenceId) => this.db.listSequenceRuns(this.workspace.project.id, typeof sequenceId === 'string' ? sequenceId : undefined),
+      'sequence.deleteRun': (id) => this.db.removeSequenceRun(str(id, 'id')),
+      'sequence.exportVarsToEnv': (vars) => this.exportVarsToEnv((vars ?? {}) as Record<string, string>),
       'intruder.start': (id, config) => this.startIntruder(str(id, 'id'), config as IntruderConfig),
       'intruder.stop': (runId) => this.stopIntruder(str(runId, 'runId')),
       'intruder.runs': () => this.db.listIntruderRuns(this.workspace.project.id),
       'intruder.run': (id) => this.db.getIntruderRun(str(id, 'id')),
       'intruder.deleteRun': (id) => this.db.removeIntruderRun(str(id, 'id')),
+      'intruder.loadListFile': () => this.loadIntruderListFile(),
+      'decoder.runStep': (op, input, arg) => runDecoderStep(str(op, 'op') as TransformOp, str(input, 'input'), typeof arg === 'string' ? arg : ''),
+      'decoder.signJwtHs256': (headerJson, payloadJson, secret) => signJwtHs256(str(headerJson, 'header'), str(payloadJson, 'payload'), str(secret, 'secret')),
+      'decoder.verifyJwtHs256': (token, secret) => verifyJwtHs256(str(token, 'token'), str(secret, 'secret')),
+      'wsClient.list': () => this.wsClient.list(),
+      'wsClient.frames': (id) => this.wsClient.frames(str(id, 'id')),
+      'wsClient.connect': (url, opts) => this.connectWsClient(str(url, 'url'), opts ?? undefined),
+      'wsClient.send': (id, data, binary) => this.wsClient.send(str(id, 'id'), str(data, 'data'), !!binary),
+      'wsClient.close': (id) => this.wsClient.close(str(id, 'id')),
       'traffic.wsFrames': (id) => this.ws.get(str(id, 'id')),
       'traffic.observations': () => this.observations(),
       'traffic.searchBodies': (query) => this.searchBodies(str(query, 'query')),
@@ -1054,7 +1934,9 @@ export class Controller {
   dispose(): void {
     if (this.intruderRun) this.cancelIntruder(this.intruderRun)
     if (this.sequenceRun) this.stopSequence(this.sequenceRun.id)
-    for (const send of this.replaySends) send.abort()
+    this.cancelAllReplays()
+    this.cancelAllAuthz()
+    this.wsClient.closeAll()
     this.traffic.flushNow()
     this.ws.flushNow()
     this.tabs.closeAll()
@@ -1084,6 +1966,20 @@ function checkSnapshot(v: unknown): ReplayRequestSnapshot {
     method: r.method,
     url: r.url,
     body: r.body,
+    headers: r.headers.filter((h) => Array.isArray(h) && typeof h[0] === 'string' && typeof h[1] === 'string').map(([n, v]) => [n, v])
+  }
+}
+
+/** Validates an intercepted or mock response snapshot coming from the renderer. */
+function checkResponseSnapshot(v: unknown): InterceptResponseSnapshot {
+  const r = v as InterceptResponseSnapshot
+  if (!r || typeof r.status !== 'number' || !Number.isFinite(r.status) || r.status < 100 || r.status > 599 || typeof r.body !== 'string' || !Array.isArray(r.headers))
+    throw new Error('Invalid response')
+  return {
+    status: Math.round(r.status),
+    statusText: typeof r.statusText === 'string' ? r.statusText : '',
+    body: r.body,
+    base64Encoded: r.base64Encoded === true,
     headers: r.headers.filter((h) => Array.isArray(h) && typeof h[0] === 'string' && typeof h[1] === 'string').map(([n, v]) => [n, v])
   }
 }

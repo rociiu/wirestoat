@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { InterceptState } from '@shared/intercept'
+import type { InterceptResponseSnapshot, InterceptStage, InterceptState } from '@shared/intercept'
 import { ipcMessage } from './replayStore'
 import { useUi } from './store'
 
@@ -18,6 +18,7 @@ const run = (p: Promise<unknown>) => p.catch((e) => useUi.getState().notify(ipcM
 export const useIntercept = create<InterceptUi>((set, get) => ({
   enabled: false,
   onlyInScope: true,
+  stage: 'request',
   queue: [],
   open: false,
   selectedId: null,
@@ -33,13 +34,19 @@ export const useIntercept = create<InterceptUi>((set, get) => ({
   toggle: async () => {
     const s = await window.tracebit.intercept.set({ enabled: !get().enabled })
     get()._apply(s)
-    useUi.getState().notify(s.enabled ? 'Intercept on: requests are held until you forward them' : 'Intercept off: held requests forwarded')
+    const stageLabel = s.stage === 'both' ? 'requests & responses' : s.stage === 'response' ? 'responses' : 'requests'
+    useUi.getState().notify(s.enabled ? `Intercept on: ${stageLabel} are held until you forward them` : 'Intercept off: held items forwarded')
   }
 }))
 
 export const interceptActions = {
-  forward: (id: string, edited?: Parameters<typeof window.tracebit.intercept.forward>[1]) => run(window.tracebit.intercept.forward(id, edited)),
-  drop: (id: string) => run(window.tracebit.intercept.drop(id)),
+  forward: (
+    id: string,
+    edited?: Parameters<typeof window.tracebit.intercept.forward>[1],
+    editedResponse?: InterceptResponseSnapshot
+  ) => run(window.tracebit.intercept.forward(id, edited, editedResponse)),
+  drop: (id: string, mockResponse?: InterceptResponseSnapshot) => run(window.tracebit.intercept.drop(id, mockResponse)),
   forwardAll: () => run(window.tracebit.intercept.forwardAll()),
-  setOnlyInScope: (onlyInScope: boolean) => run(window.tracebit.intercept.set({ onlyInScope }).then((s) => useIntercept.getState()._apply(s)))
+  setOnlyInScope: (onlyInScope: boolean) => run(window.tracebit.intercept.set({ onlyInScope }).then((s) => useIntercept.getState()._apply(s))),
+  setStage: (stage: InterceptStage) => run(window.tracebit.intercept.set({ stage }).then((s) => useIntercept.getState()._apply(s)))
 }

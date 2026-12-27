@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useUi } from '@/store'
 import { useOverlay } from './Menu'
 import { changeProject } from '@/lib/snapshot'
+import { parseCurl } from '@shared/importExport'
+import { createReplayFrom } from '@/replayStore'
+import { replayName } from '@shared/replay'
 import { Settings } from './Settings'
 import { ReplayAsDialog } from '../views/replay/ReplayAsDialog'
 import { SaveEvidenceDialog } from '../views/notebook/SaveEvidenceDialog'
@@ -73,6 +76,56 @@ function TextPrompt({
   )
 }
 
+function ImportCurlDialog({ onClose }: { onClose: () => void }) {
+  const [text, setText] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const notify = useUi((s) => s.notify)
+
+  const submit = async () => {
+    try {
+      const req = parseCurl(text)
+      await createReplayFrom(req, replayName({ request: req }))
+      notify('Imported cURL into Repeater')
+      onClose()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  return (
+    <Modal title="Import cURL into Repeater" onClose={onClose}>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Paste a <code>curl</code> command (from DevTools, docs, or CLI). Flags like <code>-X</code>, <code>-H</code>, <code>-b</code>, <code>-d</code>, <code>--json</code>, <code>-k</code>, <code>-L</code>, and <code>--http2</code> are parsed automatically.
+      </p>
+      <textarea
+        className="textarea mono full"
+        rows={7}
+        value={text}
+        spellCheck={false}
+        autoFocus
+        placeholder={"curl -X POST 'https://api.example.com/v1/orders' \\\n  -H 'Authorization: Bearer ...' \\\n  --json '{\"id\": 1001}'"}
+        onChange={(e) => {
+          setText(e.target.value)
+          if (err) setErr(null)
+        }}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && text.trim()) {
+            e.preventDefault()
+            void submit()
+          }
+        }}
+      />
+      {err && <div className="notice err" style={{ marginTop: 8 }}>{err}</div>}
+      <div className="actions">
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn primary" disabled={!text.trim()} onClick={() => void submit()}>
+          Import into Repeater
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
 export function Dialogs() {
   const { dialog, openDialog, project, setSessions, notify } = useUi()
   const api = window.tracebit
@@ -128,6 +181,8 @@ export function Dialogs() {
           </div>
         </Modal>
       )
+    case 'importCurl':
+      return <ImportCurlDialog onClose={close} />
     case 'settings':
       return <Settings section={dialog.section} />
     case 'replayAs':

@@ -5,6 +5,7 @@ const KIND_LABEL: Record<Evidence['kind'], string> = {
   request: 'Request',
   attempt: 'Replay attempt',
   identityRun: 'Replay As',
+  authz: 'Auto-Authz',
   endpoint: 'Endpoint',
   wsFrame: 'WebSocket message',
   screenshot: 'Screenshot',

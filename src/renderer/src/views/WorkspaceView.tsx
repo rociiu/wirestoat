@@ -4,6 +4,7 @@ import { NetworkView } from './network/NetworkView'
 import { ReplayView } from './replay/ReplayView'
 import { CompareView } from './compare/CompareView'
 import { IntruderView } from './replay/IntruderView'
+import { AuthzView } from './AuthzView'
 import { SequencesView } from './automate/SequencesView'
 import { SitemapView } from './traffic/SitemapView'
 import { DecoderView } from './DecoderView'
@@ -34,19 +35,9 @@ function ReplayModes() {
   )
 }
 
-/** True once any WebSocket connection was captured; the WebSockets view stays hidden until then. */
-function useHasWebSockets(): boolean {
-  return useTraffic((s) => {
-    void s.version
-    for (const r of s.map.values()) if (r.resourceType === 'WebSocket') return true
-    return false
-  })
-}
-
 function TrafficModes() {
   const mode = useUi((s) => s.subViews.traffic)
   const setSubView = useUi((s) => s.setSubView)
-  const hasWs = useHasWebSockets()
   return (
     <Toggle
       value={mode}
@@ -55,7 +46,7 @@ function TrafficModes() {
         { id: 'requests', label: 'Requests' },
         { id: 'actions', label: 'Actions' },
         { id: 'endpoints', label: 'Endpoints' },
-        ...(hasWs || mode === 'websockets' ? [{ id: 'websockets', label: 'WebSockets' }] : [])
+        { id: 'websockets', label: 'WebSockets' }
       ]}
     />
   )
@@ -100,6 +91,8 @@ export function WorkspaceView() {
       return <SitemapView />
     case 'intruder':
       return <IntruderView />
+    case 'authz':
+      return <AuthzView />
     case 'automate':
       return <SequencesView />
     case 'page':

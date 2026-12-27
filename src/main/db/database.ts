@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { randomUUID, createHash } from 'node:crypto'
-import type { SeenAuth } from '@shared/identity'
+import { sanitizeIdentityConfig, type IdentityConfig, type SeenAuth } from '@shared/identity'
+import { sanitizeAuthzConfig, type AuthzConfig, type AuthzEntry } from '@shared/authz'
 import type {
   AttemptIdentity,
   BrowserSession,
@@ -17,6 +18,7 @@ import type {
   IntruderRun,
   IntruderRunSummary,
   NetworkRequest,
+  NetworkSettings,
   Project,
   ProjectStats,
   ReplayAttempt,
@@ -28,9 +30,10 @@ import type {
 import { sanitizeEnv, type EnvVar } from '@shared/env'
 import { sanitizeRules, type Rule } from '@shared/rules'
 import { sanitizeSiteStatus, type SiteStatusMap } from '@shared/sites'
+import { sanitizeNetworkSettings } from '@shared/importExport'
 import { remapExport, sanitizeExport, EXPORT_VERSION, type ProjectExport } from '@shared/transfer'
 import { sanitizeSteps } from '@shared/sequence'
-import type { Sequence, SequenceStep } from '@shared/types'
+import type { Sequence, SequenceOptions, SequenceRunRecord, SequenceStep, WsFrame } from '@shared/types'
 import { FINDING_STATUSES, MAX_STORED_BODY_BYTES } from '@shared/types'
 
 const SCHEMA = `
@@ -89,12 +92,35 @@ CREATE TABLE IF NOT EXISTS identity_auth (
   host TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL,
   PRIMARY KEY (session_id, host, name)
 );
+CREATE TABLE IF NOT EXISTS authz_entries (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  timestamp INTEGER NOT NULL, data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_authz_project_ts ON authz_entries(project_id, timestamp);
+CREATE TABLE IF NOT EXISTS ws_frames (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL, seq INTEGER NOT NULL, timestamp INTEGER NOT NULL, data TEXT NOT NULL,
+  PRIMARY KEY (project_id, request_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_ws_project_ts ON ws_frames(project_id, timestamp);
+CREATE TABLE IF NOT EXISTS sequence_runs (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  sequence_id TEXT NOT NULL, sequence_name TEXT NOT NULL, status TEXT NOT NULL,
+  results TEXT NOT NULL, vars TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_seq_runs_project ON sequence_runs(project_id, created_at);
 `
 
 /** Keep at most this many captured requests per project; oldest are pruned. */
 export const MAX_REQUESTS_PER_PROJECT = 20_000
 /** Keep at most this many Intruder runs per project; oldest are pruned. */
 export const MAX_INTRUDER_RUNS = 50
+/** Keep at most this many Auto-Authz entries per project; oldest are pruned. */
+export const MAX_AUTHZ_ENTRIES = 500
+/** Keep at most this many WebSocket frames per project; oldest are pruned. */
+export const MAX_WS_FRAMES_PER_PROJECT = 5000
+/** Keep at most this many Sequence runs per project; oldest are pruned. */
+export const MAX_SEQUENCE_RUNS = 50
 
 export const SESSION_COLORS = ['#5b8def', '#e5a04b', '#4fb286', '#c678dd', '#e06c75', '#56b6c2']
 
@@ -117,6 +143,9 @@ export class TracebitDb {
     const cols = new Set(this.all('PRAGMA table_info(replay_attempts)').map((r) => r.name as string))
     if (!cols.has('identity')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN identity TEXT')
     if (!cols.has('full_response')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN full_response TEXT')
+    if (!cols.has('applied_rules')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN applied_rules TEXT')
+    const seqCols = new Set(this.all('PRAGMA table_info(sequences)').map((r) => r.name as string))
+    if (!seqCols.has('options')) this.db.exec('ALTER TABLE sequences ADD COLUMN options TEXT')
     if (!this.getMeta('complete-request-bodies')) {
       // Old bodies at the old limit may have been silently shortened. Fail closed.
       for (const row of this.all('SELECT id, data FROM requests')) {
@@ -214,6 +243,9 @@ export class TracebitDb {
     this.run('DELETE FROM meta WHERE key = ?', `env:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `rules:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `sites:${id}`)
+    this.run('DELETE FROM meta WHERE key = ?', `net:${id}`)
+    this.run('DELETE FROM meta WHERE key = ?', `idcfg:${id}`)
+    this.run('DELETE FROM meta WHERE key = ?', `authzcfg:${id}`)
   }
 
   // ---- sequences ------------------------------------------------------------
@@ -229,26 +261,104 @@ export class TracebitDb {
 
   createSequence(projectId: string, name: string): Sequence {
     const now = Date.now()
-    const seq: Sequence = { id: randomUUID(), projectId, name: name.trim() || 'New sequence', steps: [], createdAt: now, updatedAt: now }
-    this.run('INSERT INTO sequences (id, project_id, name, steps, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', seq.id, projectId, seq.name, '[]', now, now)
+    const options: SequenceOptions = { cookieJar: true, followRedirects: false }
+    const seq: Sequence = { id: randomUUID(), projectId, name: name.trim() || 'New sequence', steps: [], options, createdAt: now, updatedAt: now }
+    this.run('INSERT INTO sequences (id, project_id, name, steps, options, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', seq.id, projectId, seq.name, '[]', JSON.stringify(options), now, now)
     return seq
   }
 
-  updateSequence(id: string, patch: { name?: string; steps?: SequenceStep[] }): Sequence | undefined {
+  updateSequence(id: string, patch: { name?: string; steps?: SequenceStep[]; options?: SequenceOptions }): Sequence | undefined {
     const seq = this.getSequence(id)
     if (!seq) return undefined
+    const nextOpts: SequenceOptions | undefined =
+      patch.options !== undefined
+        ? { cookieJar: patch.options.cookieJar !== false, followRedirects: patch.options.followRedirects === true }
+        : seq.options
     const next: Sequence = {
       ...seq,
       name: patch.name !== undefined ? patch.name.trim() || seq.name : seq.name,
       steps: patch.steps !== undefined ? sanitizeSteps(patch.steps) : seq.steps,
+      options: nextOpts,
       updatedAt: Date.now()
     }
-    this.run('UPDATE sequences SET name = ?, steps = ?, updated_at = ? WHERE id = ?', next.name, JSON.stringify(next.steps), next.updatedAt, id)
+    this.run('UPDATE sequences SET name = ?, steps = ?, options = ?, updated_at = ? WHERE id = ?', next.name, JSON.stringify(next.steps), nextOpts ? JSON.stringify(nextOpts) : null, next.updatedAt, id)
     return next
   }
 
   removeSequence(id: string): void {
     this.run('DELETE FROM sequences WHERE id = ?', id)
+    this.run('DELETE FROM sequence_runs WHERE sequence_id = ?', id)
+  }
+
+  listSequenceRuns(projectId: string, sequenceId?: string): SequenceRunRecord[] {
+    const rows = sequenceId
+      ? this.all('SELECT * FROM sequence_runs WHERE project_id = ? AND sequence_id = ? ORDER BY created_at DESC', projectId, sequenceId)
+      : this.all('SELECT * FROM sequence_runs WHERE project_id = ? ORDER BY created_at DESC', projectId)
+    return rows.map((r) => ({
+      id: r.id as string,
+      sequenceId: r.sequence_id as string,
+      projectId: r.project_id as string,
+      sequenceName: r.sequence_name as string,
+      status: r.status as SequenceRunRecord['status'],
+      results: JSON.parse(r.results as string),
+      vars: JSON.parse(r.vars as string),
+      createdAt: Number(r.created_at)
+    }))
+  }
+
+  saveSequenceRun(rec: Omit<SequenceRunRecord, 'createdAt'> & { createdAt?: number }): SequenceRunRecord {
+    const createdAt = rec.createdAt ?? Date.now()
+    const cappedResults = rec.results.map((r) => ({ ...r, response: r.response ? capResponse(r.response) : undefined }))
+    this.run(
+      'INSERT INTO sequence_runs (id, project_id, sequence_id, sequence_name, status, results, vars, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      rec.id, rec.projectId, rec.sequenceId, rec.sequenceName, rec.status, JSON.stringify(cappedResults), JSON.stringify(rec.vars), createdAt
+    )
+    this.run(
+      `DELETE FROM sequence_runs WHERE project_id = ? AND id NOT IN (
+         SELECT id FROM sequence_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?
+       )`,
+      rec.projectId, rec.projectId, MAX_SEQUENCE_RUNS
+    )
+    return { ...rec, results: cappedResults, createdAt }
+  }
+
+  removeSequenceRun(id: string): void {
+    this.run('DELETE FROM sequence_runs WHERE id = ?', id)
+  }
+
+  // ---- persisted WebSocket frames -------------------------------------------
+
+  saveWsFrames(projectId: string, frames: WsFrame[]): void {
+    if (!frames.length) return
+    this.tx(() => {
+      const stmt = this.db.prepare('INSERT OR REPLACE INTO ws_frames (project_id, request_id, seq, timestamp, data) VALUES (?, ?, ?, ?, ?)')
+      for (const f of frames) stmt.run(projectId, f.requestId, f.seq, f.timestamp, JSON.stringify(f))
+      this.run(
+        `DELETE FROM ws_frames WHERE project_id = ? AND rowid IN (
+           SELECT rowid FROM ws_frames WHERE project_id = ? ORDER BY timestamp DESC LIMIT -1 OFFSET ?
+         )`,
+        projectId, projectId, MAX_WS_FRAMES_PER_PROJECT
+      )
+    })
+  }
+
+  listWsFrames(projectId: string, requestId?: string): WsFrame[] {
+    const rows = requestId
+      ? this.all('SELECT data FROM ws_frames WHERE project_id = ? AND request_id = ? ORDER BY seq', projectId, requestId)
+      : this.all('SELECT data FROM ws_frames WHERE project_id = ? ORDER BY timestamp, seq', projectId)
+    return rows.map((r) => JSON.parse(r.data as string) as WsFrame)
+  }
+
+  clearWsFrames(projectId: string, keepRequestIds?: Set<string>): void {
+    if (!keepRequestIds) {
+      this.run('DELETE FROM ws_frames WHERE project_id = ?', projectId)
+      return
+    }
+    const existing = this.all('SELECT DISTINCT request_id FROM ws_frames WHERE project_id = ?', projectId)
+    for (const row of existing) {
+      const rid = row.request_id as string
+      if (!keepRequestIds.has(rid)) this.run('DELETE FROM ws_frames WHERE project_id = ? AND request_id = ?', projectId, rid)
+    }
   }
 
   // ---- import / export ------------------------------------------------------
@@ -415,6 +525,79 @@ export class TracebitDb {
     return clean
   }
 
+  // ---- network settings (stored in meta; no schema change) ------------------
+
+  getNetworkSettings(projectId: string): NetworkSettings {
+    try {
+      return sanitizeNetworkSettings(JSON.parse(this.getMeta(`net:${projectId}`) ?? '{}'))
+    } catch {
+      return sanitizeNetworkSettings({})
+    }
+  }
+
+  setNetworkSettings(projectId: string, settings: NetworkSettings): NetworkSettings {
+    const clean = sanitizeNetworkSettings(settings)
+    this.setMeta(`net:${projectId}`, JSON.stringify(clean))
+    return clean
+  }
+
+  // ---- identity config & Auto-Authz -----------------------------------------
+
+  getIdentityConfig(projectId: string): IdentityConfig {
+    try {
+      return sanitizeIdentityConfig(JSON.parse(this.getMeta(`idcfg:${projectId}`) ?? '{}'))
+    } catch {
+      return sanitizeIdentityConfig({})
+    }
+  }
+
+  setIdentityConfig(projectId: string, config: IdentityConfig): IdentityConfig {
+    const clean = sanitizeIdentityConfig(config)
+    this.setMeta(`idcfg:${projectId}`, JSON.stringify(clean))
+    return clean
+  }
+
+  getAuthzConfig(projectId: string): AuthzConfig {
+    try {
+      return sanitizeAuthzConfig(JSON.parse(this.getMeta(`authzcfg:${projectId}`) ?? '{}'))
+    } catch {
+      return sanitizeAuthzConfig({})
+    }
+  }
+
+  setAuthzConfig(projectId: string, config: AuthzConfig): AuthzConfig {
+    const clean = sanitizeAuthzConfig(config)
+    this.setMeta(`authzcfg:${projectId}`, JSON.stringify(clean))
+    return clean
+  }
+
+  listAuthzEntries(projectId: string, limit = MAX_AUTHZ_ENTRIES): AuthzEntry[] {
+    const rows = this.all('SELECT data FROM authz_entries WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?', projectId, limit)
+    return rows.map((r) => JSON.parse(r.data as string) as AuthzEntry)
+  }
+
+  saveAuthzEntry(projectId: string, entry: AuthzEntry): void {
+    const capped: AuthzEntry = {
+      ...entry,
+      baselineResponse: entry.baselineResponse ? capResponse(entry.baselineResponse) : undefined,
+      cells: entry.cells.map((c) => ({ ...c, response: c.response ? capResponse(c.response) : undefined }))
+    }
+    this.run(
+      'INSERT OR REPLACE INTO authz_entries (id, project_id, timestamp, data) VALUES (?, ?, ?, ?)',
+      capped.id, projectId, capped.timestamp, JSON.stringify(capped)
+    )
+    this.run(
+      `DELETE FROM authz_entries WHERE project_id = ? AND id NOT IN (
+         SELECT id FROM authz_entries WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?
+       )`,
+      projectId, projectId, MAX_AUTHZ_ENTRIES
+    )
+  }
+
+  clearAuthzEntries(projectId: string): void {
+    this.run('DELETE FROM authz_entries WHERE project_id = ?', projectId)
+  }
+
   // ---- sessions -----------------------------------------------------------
 
   listSessions(projectId: string): BrowserSession[] {
@@ -547,11 +730,20 @@ export class TracebitDb {
   /** Appends an attempt, assigning the next per-replay sequence number. Bodies are capped. */
   addAttempt(
     replayId: string,
-    data: { request: ReplayRequestSnapshot; response?: ReplayResponseSnapshot; error?: string; sentAt: number; durationMs: number; identity?: AttemptIdentity }
+    data: {
+      request: ReplayRequestSnapshot
+      response?: ReplayResponseSnapshot
+      error?: string
+      sentAt: number
+      durationMs: number
+      identity?: AttemptIdentity
+      appliedRules?: string[]
+    }
   ): ReplayAttempt {
     return this.tx(() => {
       const next = (this.all('SELECT MAX(number) AS n FROM replay_attempts WHERE replay_id = ?', replayId)[0].n as number | null) ?? 0
       const response = data.response ? capResponse(data.response) : undefined
+      const appliedRules = data.appliedRules?.length ? data.appliedRules : undefined
       const attempt: ReplayAttempt = {
         id: randomUUID(),
         replayId,
@@ -561,13 +753,15 @@ export class TracebitDb {
         error: data.error,
         sentAt: data.sentAt,
         durationMs: data.durationMs,
-        ...(data.identity ? { identity: data.identity } : {})
+        ...(data.identity ? { identity: data.identity } : {}),
+        ...(appliedRules ? { appliedRules } : {})
       }
       this.run(
-        'INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms, identity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms, identity, applied_rules) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         attempt.id, replayId, attempt.number, JSON.stringify(attempt.request),
         response ? JSON.stringify(response) : null, data.error ?? null, data.sentAt, data.durationMs,
-        data.identity ? JSON.stringify(data.identity) : null
+        data.identity ? JSON.stringify(data.identity) : null,
+        appliedRules ? JSON.stringify(appliedRules) : null
       )
       if (data.response) this.run('UPDATE replay_attempts SET full_response = ? WHERE id = ?', JSON.stringify(data.response), attempt.id)
       return attempt
@@ -590,7 +784,8 @@ export class TracebitDb {
       error: (r.error as string | null) ?? undefined,
       sentAt: r.sent_at as number,
       durationMs: r.duration_ms as number,
-      ...(r.identity ? { identity: JSON.parse(r.identity as string) as AttemptIdentity } : {})
+      ...(r.identity ? { identity: JSON.parse(r.identity as string) as AttemptIdentity } : {}),
+      ...(r.applied_rules ? { appliedRules: JSON.parse(r.applied_rules as string) as string[] } : {})
     }))
   }
 
@@ -776,11 +971,13 @@ function toNote(r: Row): Note {
 }
 
 function toSequence(r: Row): Sequence {
+  const options = typeof r.options === 'string' && r.options ? (JSON.parse(r.options) as SequenceOptions) : { cookieJar: true, followRedirects: false }
   return {
     id: r.id as string,
     projectId: r.project_id as string,
     name: r.name as string,
     steps: sanitizeSteps(JSON.parse(r.steps as string)),
+    options,
     createdAt: r.created_at as number,
     updatedAt: r.updated_at as number
   }

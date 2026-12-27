@@ -2,32 +2,45 @@ import type { WsFrame } from '@shared/types'
 
 export interface WsStoreOptions {
   send: (batch: WsFrame[]) => void
+  persist?: (batch: WsFrame[]) => void
   flushMs?: number
   /** Oldest frames of a connection are dropped beyond this. */
   maxPerConnection?: number
 }
 
 /**
- * WebSocket messages, per connection, in memory only (never persisted).
+ * WebSocket messages, per connection, optionally persisted per project.
  * Frames reach the UI in coalesced batches like HTTP traffic.
  */
 export class WsFrameStore {
   private frames = new Map<string, WsFrame[]>()
   private pending: WsFrame[] = []
   private timer: NodeJS.Timeout | null = null
-  private opts: Required<WsStoreOptions>
+  private flushMs: number
+  private maxPerConnection: number
 
-  constructor(opts: WsStoreOptions) {
-    this.opts = { flushMs: 100, maxPerConnection: 2000, ...opts }
+  constructor(private opts: WsStoreOptions) {
+    this.flushMs = opts.flushMs ?? 100
+    this.maxPerConnection = opts.maxPerConnection ?? 2000
+  }
+
+  reset(initial: WsFrame[]): void {
+    this.clear()
+    for (const frame of initial) {
+      const list = this.frames.get(frame.requestId) ?? []
+      list.push(frame)
+      if (list.length > this.maxPerConnection) list.splice(0, list.length - this.maxPerConnection)
+      this.frames.set(frame.requestId, list)
+    }
   }
 
   add(frame: WsFrame): void {
     const list = this.frames.get(frame.requestId) ?? []
     list.push(frame)
-    if (list.length > this.opts.maxPerConnection) list.splice(0, list.length - this.opts.maxPerConnection)
+    if (list.length > this.maxPerConnection) list.splice(0, list.length - this.maxPerConnection)
     this.frames.set(frame.requestId, list)
     this.pending.push(frame)
-    this.timer ??= setTimeout(() => this.flushNow(), this.opts.flushMs)
+    this.timer ??= setTimeout(() => this.flushNow(), this.flushMs)
   }
 
   get(requestId: string): WsFrame[] {
@@ -47,5 +60,10 @@ export class WsFrameStore {
     const batch = this.pending
     this.pending = []
     this.opts.send(batch)
+    try {
+      this.opts.persist?.(batch)
+    } catch {
+      /* persistence failures must not drop live WS frames */
+    }
   }
 }

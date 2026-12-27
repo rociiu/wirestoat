@@ -9,6 +9,7 @@ import { changeProject } from '@/lib/snapshot'
 import { saveRequest } from '@/lib/evidence'
 import { useNotebook } from '@/notebookStore'
 import { useNotes } from '@/notesStore'
+import { useAuthz } from '@/authzStore'
 import { statusText } from '@/lib/requests'
 import { buildEndpoints } from '@shared/endpoints'
 import { endpointLabel } from '@/lib/evidence'
@@ -39,6 +40,7 @@ function commands(): Command[] {
     { group: 'Go to', label: 'Endpoints', detail: 'API map (flat)', run: () => ui.showWorkspace('traffic', 'endpoints') },
     { group: 'Go to', label: 'WebSockets', detail: 'Connections and messages', run: () => ui.showWorkspace('traffic', 'websockets') },
     { group: 'Go to', label: 'Repeater', detail: 'Edit and resend requests', run: () => ui.showWorkspace('replay', 'requests') },
+    { group: 'Go to', label: 'Authz', detail: 'Live Auto-Authz authorization matrix', run: () => ui.showWorkspace('authz') },
     { group: 'Go to', label: 'Compare', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
     { group: 'Go to', label: 'Page overview', detail: 'Security context of the current page', run: () => ui.showWorkspace('page', 'overview') },
     { group: 'Go to', label: 'Observations', detail: 'Passive checks on captured traffic', run: () => ui.showWorkspace('page', 'observations') },
@@ -77,6 +79,8 @@ function commands(): Command[] {
           }
         ]
       : []),
+    { group: 'Traffic', label: 'Import HAR archive…', detail: 'Load external traffic into this project', run: () => void actions.importHar() },
+    { group: 'Testing', label: useAuthz.getState().config.enabled ? 'Pause Auto-Authz' : 'Enable Auto-Authz', detail: 'Background access-control testing', run: () => void useAuthz.getState().toggle() },
     { group: 'Traffic', label: 'Clear captured requests', run: actions.clearTraffic },
     {
       group: 'Notebook',
@@ -84,6 +88,7 @@ function commands(): Command[] {
       run: () => void useNotebook.getState().create('Untitled finding').then(() => ui.showWorkspace('notebook'))
     },
     { group: 'Repeater', label: 'New blank Repeater request', run: () => void newBlankReplay() },
+    { group: 'Repeater', label: 'Import cURL into Repeater…', run: () => ui.openDialog({ kind: 'importCurl' }) },
     ...(useReplay.getState().activeId
       ? [{ group: 'Repeater', label: 'Replay As…', detail: 'Current Repeater tab, once per identity', run: () => openReplayAs(useReplay.getState().activeId!) }]
       : []),
@@ -94,6 +99,7 @@ function commands(): Command[] {
     { group: 'Scope', label: 'Edit scope…', run: () => ui.openSettings('scope') },
     { group: 'Project', label: 'Environment variables…', run: () => ui.openSettings('environment') },
     { group: 'Project', label: 'Rules…', detail: 'Rewrite outgoing requests', run: () => ui.openSettings('rules') },
+    { group: 'Project', label: 'Network & Proxy…', detail: 'Upstream proxy, TLS, HTTP/2', run: () => ui.openSettings('network') },
 
     ...ui.sessions
       .filter((s) => s.id !== identity?.id)

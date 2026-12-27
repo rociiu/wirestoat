@@ -17,6 +17,7 @@ import { sendToReplay } from './replayStore'
 import { useIntruder } from './intruderStore'
 import { useSequences } from './sequenceStore'
 import { useIntercept } from './interceptStore'
+import { useAuthz } from './authzStore'
 import { InterceptQueue } from './components/InterceptQueue'
 import { DecodePopover } from './components/DecodePopover'
 import { useOverlay } from './components/Menu'
@@ -44,6 +45,7 @@ export function App() {
     const { setTabs, openDialog } = useUi.getState()
     void api.app.snapshot().then(applyAppSnapshot)
     void api.intercept.state().then((s) => useIntercept.getState()._apply(s))
+    void api.authz.state().then((s) => useAuthz.getState()._apply(s))
     const offs = [
       api.on.tabs(({ tabs, activeTabId, detached }) => {
         setTabs(tabs, activeTabId)
@@ -55,9 +57,11 @@ export function App() {
       api.on.traffic((batch) => useTraffic.getState().upsert(batch)),
       api.on.decoder((text) => sendToDecoder(text)),
       api.on.ws((batch) => useWs.getState().add(batch)),
+      api.on.wsClient((ev) => useWs.getState().ingestClient(ev)),
       api.on.intruder((p) => useIntruder.getState()._ingest(p)),
       api.on.intercept((s) => useIntercept.getState()._apply(s)),
       api.on.sequence((p) => useSequences.getState()._ingest(p)),
+      api.on.authz((s) => useAuthz.getState()._apply(s)),
       api.on.shortcut((name) => {
         // ⌘L reveals a hidden browser before its address bar takes focus.
         if (name === 'focusAddress' && !useUi.getState().browserShown && useUi.getState().workspaceTab !== 'browser') useUi.getState().toggleBrowser()

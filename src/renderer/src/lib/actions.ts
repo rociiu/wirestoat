@@ -1,7 +1,7 @@
 import type { NetworkRequest } from '@shared/types'
 import { clearBodyCaches } from './useBody'
 import { findJwt } from '@shared/jwt'
-import { getHeader, toCurl } from '@shared/http'
+import { getHeader, toCurl, toFetch, toFfuf, toPythonRequests } from '@shared/http'
 import { replayFromCaptured } from '@shared/replay'
 import { copyText } from './clipboard'
 import { requestText } from './message'
@@ -21,6 +21,28 @@ export async function copyUrl(req: NetworkRequest): Promise<void> {
 
 export async function copyCurl(req: NetworkRequest): Promise<void> {
   await copyText(toCurl(replayFromCaptured(req, await bodyOf(req))), 'cURL command copied')
+}
+
+export async function copyPython(req: NetworkRequest): Promise<void> {
+  await copyText(toPythonRequests(replayFromCaptured(req, await bodyOf(req))), 'Python requests snippet copied')
+}
+
+export async function copyFetch(req: NetworkRequest): Promise<void> {
+  await copyText(toFetch(replayFromCaptured(req, await bodyOf(req))), 'fetch snippet copied')
+}
+
+export async function copyFfuf(req: NetworkRequest): Promise<void> {
+  await copyText(toFfuf(replayFromCaptured(req, await bodyOf(req))), 'ffuf command copied')
+}
+
+export async function importHar(): Promise<void> {
+  try {
+    const res = await window.tracebit.traffic.importHar()
+    if (res) useUi.getState().notify(`Imported ${res.count} request${res.count === 1 ? '' : 's'} from HAR`)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    useUi.getState().notify(msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+  }
 }
 
 export async function copyRequest(req: NetworkRequest): Promise<void> {

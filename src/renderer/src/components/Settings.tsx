@@ -2,7 +2,10 @@ import { useEnv } from '@/envStore'
 import { VAR_NAME_RE, type EnvVar } from '@shared/env'
 import { useRules } from '@/rulesStore'
 import { randomId } from '@/lib/id'
-import type { Rule, RuleAction } from '@shared/rules'
+import { isResponseAction, RULE_PRESETS, type Rule, type RuleAction, type RuleActionType } from '@shared/rules'
+import { DEFAULT_IDENTITY_CONFIG, type BodyQueryAuthRule, type CrossOriginAuthMap, type IdentityConfig } from '@shared/identity'
+import type { NetworkSettings as NetworkSettingsModel } from '@shared/types'
+import { DEFAULT_NETWORK_SETTINGS } from '@shared/importExport'
 import { useEffect, useState } from 'react'
 import { useUi, type SettingsSection } from '@/store'
 import { isInScope } from '@shared/scope'
@@ -15,10 +18,11 @@ import { useOverlay } from './Menu'
 import { Icon } from './Icon'
 
 const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
-  { id: 'scope', label: 'Scope', hint: 'Hosts you are authorized to test' },
+  { id: 'scope', label: 'Scope', hint: 'Hosts, paths, and regex targets' },
   { id: 'identities', label: 'Identities', hint: 'Isolated browser profiles' },
   { id: 'environment', label: 'Environment', hint: '{{variables}} for requests' },
-  { id: 'rules', label: 'Rules', hint: 'Rewrite outgoing tool requests' },
+  { id: 'rules', label: 'Rules', hint: 'Rewrite outgoing & live requests' },
+  { id: 'network', label: 'Network', hint: 'Upstream proxy, TLS, HTTP/2' },
   { id: 'project', label: 'Project', hint: 'Name and local data' }
 ]
 
@@ -39,8 +43,9 @@ function ScopeSettings() {
   return (
     <>
       <p className="muted">
-        A request is <b>in scope</b> when its host matches an include rule and no exclude rule. <code>*.example.com</code> also matches{' '}
-        <code>example.com</code>; add a port (<code>example.com:8443</code>) to match only that port.
+        A request is <b>in scope</b> when its URL matches an include rule and no exclude rule. Supports hosts (<code>*.example.com</code>),
+        ports (<code>example.com:8443</code>), paths (<code>*.example.com/api/*</code>, <code>https://example.com/logout*</code>), and regex
+        (<code>re:^https://api\.example\.com/v[12]/</code>).
       </p>
       <div className="set-list">
         {scope.length === 0 && <div className="muted pad">No rules yet — every request is treated as unscoped.</div>}
@@ -66,14 +71,21 @@ function ScopeSettings() {
           <option value="include">Include</option>
           <option value="exclude">Exclude</option>
         </select>
-        <input className="input grow" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="*.example.com" spellCheck={false} autoFocus />
+        <input className="input grow" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="*.example.com  or  *.example.com/logout*  or  re:^https://..." spellCheck={false} autoFocus />
         <button className="btn primary sm" type="submit" disabled={!pattern.trim()}>Add rule</button>
       </form>
-      {suggest && (
-        <button className="btn sm suggest" onClick={() => add(suggest, 'include')}>
-          <Icon name="plus" size={11} /> Include current site <span className="mono">{suggest}</span>
-        </button>
-      )}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+        {suggest && (
+          <button className="btn sm suggest" style={{ marginTop: 0 }} onClick={() => add(suggest, 'include')}>
+            <Icon name="plus" size={11} /> Include current site <span className="mono">{suggest}</span>
+          </button>
+        )}
+        {host && (
+          <button className="btn sm ghost" onClick={() => add(`${host}/logout*`, 'exclude')} title="Keep logout routes out of active testing">
+            Exclude <span className="mono">{host}/logout*</span>
+          </button>
+        )}
+      </div>
     </>
   )
 }
@@ -82,7 +94,51 @@ function IdentitySettings() {
   const { sessions, tabs, setSessions, notify } = useUi()
   const [name, setName] = useState('')
   const [ephemeral, setEphemeral] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [savedCfg, setSavedCfg] = useState<IdentityConfig>(DEFAULT_IDENTITY_CONFIG)
+  const [cfg, setCfg] = useState<IdentityConfig>(DEFAULT_IDENTITY_CONFIG)
+  const [customHeadersText, setCustomHeadersText] = useState('')
   const api = window.tracebit
+
+  useEffect(() => {
+    let live = true
+    void api.identity.getConfig().then((c) => {
+      if (!live) return
+      setSavedCfg(c)
+      setCfg(c)
+      setCustomHeadersText(c.customAuthHeaders.join(', '))
+      if (c.customAuthHeaders.length || c.crossOriginMaps.length || c.bodyQueryRules.length) setShowAdvanced(true)
+    })
+    return () => {
+      live = false
+    }
+  }, [api])
+
+  const nextCfg: IdentityConfig = {
+    ...cfg,
+    customAuthHeaders: customHeadersText
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  }
+  const cfgDirty = JSON.stringify(nextCfg) !== JSON.stringify(savedCfg)
+
+  const saveCfg = async () => {
+    try {
+      const saved = await api.identity.setConfig(nextCfg)
+      setSavedCfg(saved)
+      setCfg(saved)
+      setCustomHeadersText(saved.customAuthHeaders.join(', '))
+      notify('Identity credential rules saved')
+    } catch (e) {
+      notify(ipcMessage(e))
+    }
+  }
+
+  const patchMap = (i: number, fn: (m: CrossOriginAuthMap) => CrossOriginAuthMap) =>
+    setCfg({ ...cfg, crossOriginMaps: cfg.crossOriginMaps.map((m, j) => (j === i ? fn(m) : m)) })
+  const patchBq = (i: number, fn: (r: BodyQueryAuthRule) => BodyQueryAuthRule) =>
+    setCfg({ ...cfg, bodyQueryRules: cfg.bodyQueryRules.map((r, j) => (j === i ? fn(r) : r)) })
 
   return (
     <>
@@ -130,6 +186,115 @@ function IdentitySettings() {
         </label>
         <button className="btn primary sm" type="submit" disabled={!name.trim()}>Create</button>
       </form>
+
+      <div className="id-adv-toggle">
+        <button className="btn sm ghost" onClick={() => setShowAdvanced((v) => !v)}>
+          <Icon name="chevron" size={11} /> {showAdvanced ? 'Hide' : 'Show'} custom auth headers, cross-origin mapping &amp; token rules
+        </button>
+      </div>
+      {showAdvanced && (
+        <div className="id-adv">
+          <label className="field-row">
+            <span>Auth headers</span>
+            <input
+              className="input mono grow"
+              value={customHeadersText}
+              placeholder="X-Tenant-Token, X-Org-Secret (comma-separated)"
+              spellCheck={false}
+              onChange={(e) => setCustomHeadersText(e.target.value)}
+            />
+          </label>
+          <div className="id-subhead">
+            <span className="muted small">Cross-origin auth header mapping (reuse headers captured on one origin for another)</span>
+            <button
+              className="btn xs ghost"
+              onClick={() => setCfg({ ...cfg, crossOriginMaps: [...cfg.crossOriginMaps, { id: randomId(), fromOrigin: '', toOrigin: '' }] })}
+            >
+              <Icon name="plus" size={10} /> Add map
+            </button>
+          </div>
+          {cfg.crossOriginMaps.map((m, i) => (
+            <div className="rule-action" key={m.id}>
+              <input
+                className="input mono"
+                value={m.fromOrigin}
+                placeholder="https://app.example.com"
+                spellCheck={false}
+                onChange={(e) => patchMap(i, (x) => ({ ...x, fromOrigin: e.target.value }))}
+              />
+              <span className="muted small" style={{ width: 'auto' }}>→</span>
+              <input
+                className="input mono"
+                value={m.toOrigin}
+                placeholder="https://api.example.com"
+                spellCheck={false}
+                onChange={(e) => patchMap(i, (x) => ({ ...x, toOrigin: e.target.value }))}
+              />
+              <button className="icon-btn sm" aria-label="Remove mapping" onClick={() => setCfg({ ...cfg, crossOriginMaps: cfg.crossOriginMaps.filter((_, j) => j !== i) })}>
+                <Icon name="close" size={11} />
+              </button>
+            </div>
+          ))}
+
+          <div className="id-subhead">
+            <span className="muted small">Body / query token replacement (replace or strip non-header credentials in Replay As &amp; Auto-Authz)</span>
+            <button
+              className="btn xs ghost"
+              onClick={() => setCfg({ ...cfg, bodyQueryRules: [...cfg.bodyQueryRules, { id: randomId(), location: 'query', key: '', values: {} }] })}
+            >
+              <Icon name="plus" size={10} /> Add token rule
+            </button>
+          </div>
+          {cfg.bodyQueryRules.map((r, i) => (
+            <div className="rule-card" key={r.id}>
+              <div className="rule-action">
+                <select
+                  className="select sm"
+                  value={r.location}
+                  onChange={(e) => patchBq(i, (x) => ({ ...x, location: e.target.value as BodyQueryAuthRule['location'] }))}
+                >
+                  <option value="query">Query param</option>
+                  <option value="json">JSON dot-path</option>
+                  <option value="form">Form field</option>
+                </select>
+                <input
+                  className="input mono grow"
+                  value={r.key}
+                  placeholder={r.location === 'json' ? 'auth.token' : 'access_token'}
+                  spellCheck={false}
+                  onChange={(e) => patchBq(i, (x) => ({ ...x, key: e.target.value }))}
+                />
+                <button className="icon-btn sm" aria-label="Remove token rule" onClick={() => setCfg({ ...cfg, bodyQueryRules: cfg.bodyQueryRules.filter((_, j) => j !== i) })}>
+                  <Icon name="close" size={11} />
+                </button>
+              </div>
+              <div className="id-bq-values">
+                {sessions.map((s) => (
+                  <label className="field-row" key={s.id}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <span className="dot" style={{ background: s.color }} />
+                      {s.name}
+                    </span>
+                    <input
+                      className="input mono grow"
+                      value={r.values[s.id] ?? ''}
+                      placeholder="Replacement value (blank = strip)"
+                      spellCheck={false}
+                      onChange={(e) => patchBq(i, (x) => ({ ...x, values: { ...x.values, [s.id]: e.target.value } }))}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div className="env-actions">
+            <span className="grow" />
+            <button className="btn sm primary" disabled={!cfgDirty} onClick={() => void saveCfg()}>
+              Save credential rules
+            </button>
+          </div>
+        </div>
+      )}
     </>
   )
 }
@@ -241,20 +406,29 @@ function RulesSettings() {
   const patch = (i: number, fn: (r: Rule) => Rule) => setList(list.map((r, j) => (j === i ? fn(r) : r)))
   const add = () =>
     setList([...list, { id: randomId(), name: `Rule ${list.length + 1}`, enabled: true, live: false, match: { host: '', pathContains: '', methods: [] }, actions: [{ type: 'setHeader', name: '', value: '' }] }])
+  const addPreset = (build: (id: string) => Rule) => setList([...list, build(randomId())])
 
   return (
     <>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Rules rewrite requests sent from <b>Repeater, Replay As and Intruder</b> before they go out — matched by host, path and method, modifying request
-        headers. Each sent request records which rules were applied. Enable <b>Live</b> on a rule to also rewrite the browser's own traffic as it leaves (via Fetch interception).
+        Rules rewrite requests sent from <b>Repeater, Replay As, Intruder, and Automate</b> (headers, URLs, request bodies). Enable <b>Live</b> to
+        also rewrite the browser's own traffic in flight — including response headers and response bodies.
       </p>
+      <div className="rule-presets">
+        <span className="muted small">Presets:</span>
+        {RULE_PRESETS.map((p) => (
+          <button key={p.id} className="btn xs ghost" title={p.description} onClick={() => addPreset(p.build)}>
+            <Icon name="plus" size={10} /> {p.label}
+          </button>
+        ))}
+      </div>
       <div className="rules-list">
         {list.map((r, i) => (
           <div className={`rule-card${r.enabled ? '' : ' off'}`} key={r.id}>
             <div className="rule-head">
               <input type="checkbox" checked={r.enabled} onChange={(e) => patch(i, (x) => ({ ...x, enabled: e.target.checked }))} aria-label="Enabled" />
               <input className="input" value={r.name} spellCheck={false} onChange={(e) => patch(i, (x) => ({ ...x, name: e.target.value }))} />
-              <label className="check-sm" title="Also apply this rule to the browser's own live traffic">
+              <label className="check-sm" title="Also apply this rule to the browser's own live traffic (required for response actions)">
                 <input type="checkbox" checked={r.live} onChange={(e) => patch(i, (x) => ({ ...x, live: e.target.checked }))} />
                 Live
               </label>
@@ -270,16 +444,56 @@ function RulesSettings() {
               </select>
             </div>
             {r.actions.map((a, ai) => {
-              const setAction = (fn: (x: RuleAction) => RuleAction) => patch(i, (x) => ({ ...x, actions: x.actions.map((y, k) => (k === ai ? fn(y) : y)) }))
+              const setAction = (fn: (x: RuleAction) => RuleAction) =>
+                patch(i, (x) => {
+                  const nextActions = x.actions.map((y, k) => (k === ai ? fn(y) : y))
+                  const needsLive = nextActions.some(isResponseAction)
+                  return { ...x, live: needsLive ? true : x.live, actions: nextActions }
+                })
+              const isReplace = a.type === 'rewriteUrl' || a.type === 'replaceRequestBody' || a.type === 'replaceResponseBody'
+              const isRemove = a.type === 'removeHeader' || a.type === 'removeResponseHeader'
               return (
                 <div className="rule-action" key={ai}>
                   <span className="muted small">then</span>
-                  <select className="select sm" value={a.type} onChange={(e) => setAction((x) => ({ ...x, type: e.target.value as RuleAction['type'] }))}>
-                    <option value="setHeader">Set header</option>
-                    <option value="removeHeader">Remove header</option>
+                  <select
+                    className="select sm"
+                    value={a.type}
+                    onChange={(e) => setAction((x) => ({ ...x, type: e.target.value as RuleActionType }))}
+                  >
+                    <optgroup label="Request">
+                      <option value="setHeader">Set req header</option>
+                      <option value="removeHeader">Remove req header</option>
+                      <option value="rewriteUrl">Rewrite URL</option>
+                      <option value="replaceRequestBody">Replace req body</option>
+                    </optgroup>
+                    <optgroup label="Response (Live)">
+                      <option value="setResponseHeader">Set res header</option>
+                      <option value="removeResponseHeader">Remove res header</option>
+                      <option value="replaceResponseBody">Replace res body</option>
+                    </optgroup>
                   </select>
-                  <input className="input mono" placeholder="Header" value={a.name} spellCheck={false} onChange={(e) => setAction((x) => ({ ...x, name: e.target.value }))} />
-                  {a.type === 'setHeader' && <input className="input mono" placeholder="Value  (supports {{vars}})" value={a.value} spellCheck={false} onChange={(e) => setAction((x) => ({ ...x, value: e.target.value }))} />}
+                  <input
+                    className="input mono"
+                    placeholder={isReplace ? (a.regex ? 'Regex pattern' : 'Find text') : 'Header'}
+                    value={a.name}
+                    spellCheck={false}
+                    onChange={(e) => setAction((x) => ({ ...x, name: e.target.value }))}
+                  />
+                  {!isRemove && (
+                    <input
+                      className="input mono"
+                      placeholder={isReplace ? 'Replace with ({{vars}})' : 'Value ({{vars}})'}
+                      value={a.value}
+                      spellCheck={false}
+                      onChange={(e) => setAction((x) => ({ ...x, value: e.target.value }))}
+                    />
+                  )}
+                  {isReplace && (
+                    <label className="check-sm" title="Use regular expression">
+                      <input type="checkbox" checked={!!a.regex} onChange={(e) => setAction((x) => ({ ...x, regex: e.target.checked || undefined }))} />
+                      Re
+                    </label>
+                  )}
                   <button className="icon-btn sm" aria-label="Remove action" onClick={() => patch(i, (x) => ({ ...x, actions: x.actions.filter((_, k) => k !== ai) }))}><Icon name="close" size={11} /></button>
                 </div>
               )
@@ -294,6 +508,101 @@ function RulesSettings() {
         <button className="btn sm ghost" onClick={add}><Icon name="plus" size={11} /> Add rule</button>
         <span className="grow" />
         <button className="btn sm primary" disabled={!dirty} onClick={() => void save(list)}>Save</button>
+      </div>
+    </>
+  )
+}
+
+function NetworkSettingsPanel() {
+  const notify = useUi((s) => s.notify)
+  const [saved, setSaved] = useState<NetworkSettingsModel>(DEFAULT_NETWORK_SETTINGS)
+  const [draft, setDraft] = useState<NetworkSettingsModel>(DEFAULT_NETWORK_SETTINGS)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let live = true
+    void window.tracebit.network.get().then((s) => {
+      if (!live) return
+      setSaved(s)
+      setDraft(s)
+      setLoading(false)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
+  const save = async () => {
+    try {
+      const next = await window.tracebit.network.set(draft)
+      setSaved(next)
+      setDraft(next)
+      notify('Network settings saved')
+    } catch (e) {
+      notify(ipcMessage(e))
+    }
+  }
+
+  if (loading) return <div className="muted pad">Loading network settings…</div>
+
+  return (
+    <>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Configure upstream proxy chaining (HTTP, HTTPS, or SOCKS5 — applied to both the built-in browser and Repeater/Intruder) and project-wide
+        transport defaults. Per-request overrides in Repeater take priority.
+      </p>
+      <div className="set-list" style={{ gap: 10 }}>
+        <label className="field-row">
+          <span>Upstream Proxy</span>
+          <input
+            className="input mono grow"
+            value={draft.upstreamProxy}
+            placeholder="http://127.0.0.1:8080  or  socks5://127.0.0.1:1080  (blank = direct)"
+            spellCheck={false}
+            onChange={(e) => setDraft({ ...draft, upstreamProxy: e.target.value })}
+          />
+        </label>
+        <label className="field-row">
+          <span>Proxy Bypass</span>
+          <input
+            className="input mono grow"
+            value={draft.proxyBypass}
+            placeholder="localhost,127.0.0.1,::1"
+            spellCheck={false}
+            onChange={(e) => setDraft({ ...draft, proxyBypass: e.target.value })}
+          />
+        </label>
+        <label className="check-sm" title="Allow self-signed, expired, or mismatched TLS certificates for staging and internal targets">
+          <input
+            type="checkbox"
+            checked={draft.ignoreTlsErrors}
+            onChange={(e) => setDraft({ ...draft, ignoreTlsErrors: e.target.checked })}
+          />
+          Ignore TLS certificate errors (Browser &amp; Repeater/Intruder)
+        </label>
+        <label className="check-sm" title="Prefer HTTP/2 over TLS (ALPN h2) by default in Repeater, Intruder, and Automate">
+          <input
+            type="checkbox"
+            checked={draft.defaultHttp2}
+            onChange={(e) => setDraft({ ...draft, defaultHttp2: e.target.checked })}
+          />
+          Prefer HTTP/2 by default
+        </label>
+        <label className="check-sm" title="Follow 3xx redirects by default (strip credentials on cross-origin hops)">
+          <input
+            type="checkbox"
+            checked={draft.defaultFollowRedirects}
+            onChange={(e) => setDraft({ ...draft, defaultFollowRedirects: e.target.checked })}
+          />
+          Follow redirects by default
+        </label>
+      </div>
+      <div className="env-actions" style={{ marginTop: 12 }}>
+        <span className="grow" />
+        <button className="btn sm primary" disabled={!dirty} onClick={() => void save()}>
+          Save
+        </button>
       </div>
     </>
   )
@@ -333,6 +642,7 @@ export function Settings({ section }: { section: SettingsSection }) {
           {section === 'identities' && <IdentitySettings />}
           {section === 'environment' && <EnvironmentSettings />}
           {section === 'rules' && <RulesSettings />}
+          {section === 'network' && <NetworkSettingsPanel />}
           {section === 'project' && <ProjectSettings />}
         </section>
       </div>

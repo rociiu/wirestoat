@@ -1,4 +1,4 @@
-import type { Header, ReplayRequestSnapshot } from './types'
+import type { Header, ReplayRequestSnapshot, RequestTarget } from './types'
 
 export function getHeader(headers: Header[], name: string): string | undefined {
   const n = name.toLowerCase()
@@ -144,9 +144,16 @@ export function formatRawRequest(req: ReplayRequestSnapshot, protocol = 'HTTP/1.
 
 /**
  * Parse text produced by {@link formatRawRequest} back into a request.
- * The scheme and host come from the Host header (falling back to `baseUrl`).
+ * By default the scheme and host come from the Host header (falling back to `baseUrl`).
+ * When `opts.preserveTarget` is provided (or `opts.keepBaseOrigin` is true), the connection
+ * destination stays pinned to that target/origin while the edited `Host` header is sent verbatim
+ * (enabling Host-header injection and virtual-host testing).
  */
-export function parseRawRequest(text: string, baseUrl: string): ReplayRequestSnapshot {
+export function parseRawRequest(
+  text: string,
+  baseUrl: string,
+  opts?: { preserveTarget?: RequestTarget; keepBaseOrigin?: boolean }
+): ReplayRequestSnapshot {
   const separator = /\r?\n\r?\n/.exec(text)
   const head = (separator ? text.slice(0, separator.index) : text).replace(/\r\n/g, '\n')
   const body = separator ? text.slice(separator.index + separator[0].length) : ''
@@ -169,11 +176,30 @@ export function parseRawRequest(text: string, baseUrl: string): ReplayRequestSna
   let url: string
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
     url = target
+  } else if (opts?.preserveTarget) {
+    const t = opts.preserveTarget
+    const portPart = t.port ? `:${t.port}` : ''
+    url = `${t.protocol}//${t.host}${portPart}${target.startsWith('/') ? target : `/${target}`}`
+  } else if (opts?.keepBaseOrigin) {
+    url = `${base.protocol}//${base.host}${target.startsWith('/') ? target : `/${target}`}`
   } else {
     const host = getHeader(headers, 'host') ?? base.host
     url = `${base.protocol}//${host}${target.startsWith('/') ? target : `/${target}`}`
   }
-  return { method, url, headers, body }
+  return { method, url, headers, body, ...(opts?.preserveTarget ? { target: opts.preserveTarget } : {}) }
+}
+
+/** Build the effective TCP/TLS destination URL for a request (honoring decoupled `target`). */
+export function effectiveTargetUrl(req: Pick<ReplayRequestSnapshot, 'url' | 'target'>): string {
+  if (!req.target) return req.url
+  try {
+    const u = new URL(req.url)
+    const portPart = req.target.port ? `:${req.target.port}` : ''
+    return `${req.target.protocol}//${req.target.host}${portPart}${u.pathname}${u.search}`
+  } catch {
+    const portPart = req.target.port ? `:${req.target.port}` : ''
+    return `${req.target.protocol}//${req.target.host}${portPart}/`
+  }
 }
 
 /** POSIX shell single-quote escaping. */
@@ -182,13 +208,68 @@ function shq(s: string): string {
 }
 
 export function toCurl(req: ReplayRequestSnapshot): string {
-  const lines = [`curl -i -s -X ${req.method} ${shq(req.url)}`]
+  const targetUrl = effectiveTargetUrl(req)
+  const lines = [`curl -i -s -X ${req.method} ${shq(targetUrl)}`]
+  if (req.options?.ignoreTlsErrors) lines[0] += ' -k'
+  if (req.options?.followRedirects) lines[0] += ' -L'
   for (const [k, v] of req.headers) {
     const lower = k.toLowerCase()
     if (lower === 'content-length' || lower.startsWith(':')) continue
     lines.push(`-H ${shq(`${k}: ${v}`)}`)
   }
   if (req.body) lines.push(`--data-raw ${shq(req.body)}`)
+  return lines.join(' \\\n  ')
+}
+
+/** Generate a standalone Python `requests` snippet for PoCs and scripts. */
+export function toPythonRequests(req: ReplayRequestSnapshot): string {
+  const url = effectiveTargetUrl(req)
+  const headers: Record<string, string> = {}
+  for (const [k, v] of req.headers) {
+    const lower = k.toLowerCase()
+    if (lower === 'content-length' || lower.startsWith(':')) continue
+    headers[k] = headers[k] ? `${headers[k]}, ${v}` : v
+  }
+  const lines = ['import requests', '', `url = ${JSON.stringify(url)}`, `headers = ${JSON.stringify(headers, null, 2)}`]
+  const args = [`${JSON.stringify(req.method)}`, 'url', 'headers=headers']
+  if (req.body) {
+    lines.push(`data = ${JSON.stringify(req.body)}`)
+    args.push('data=data')
+  }
+  if (req.options?.ignoreTlsErrors) args.push('verify=False')
+  args.push(`allow_redirects=${req.options?.followRedirects ? 'True' : 'False'}`)
+  lines.push('', `resp = requests.request(${args.join(', ')})`, 'print(resp.status_code, len(resp.content))', 'print(resp.text[:1000])')
+  return lines.join('\n')
+}
+
+/** Generate a browser/Node `fetch` snippet. */
+export function toFetch(req: ReplayRequestSnapshot): string {
+  const url = effectiveTargetUrl(req)
+  const headers: Record<string, string> = {}
+  for (const [k, v] of req.headers) {
+    const lower = k.toLowerCase()
+    if (lower === 'content-length' || lower.startsWith(':')) continue
+    headers[k] = v
+  }
+  const init: Record<string, unknown> = {
+    method: req.method,
+    headers,
+    ...(req.body ? { body: req.body } : {}),
+    redirect: req.options?.followRedirects ? 'follow' : 'manual'
+  }
+  return `fetch(${JSON.stringify(url)}, ${JSON.stringify(init, null, 2)})\n  .then(r => r.text())\n  .then(console.log);`
+}
+
+/** Generate an `ffuf` CLI command ready for fuzzing (user replaces a param value with FUZZ). */
+export function toFfuf(req: ReplayRequestSnapshot): string {
+  const url = effectiveTargetUrl(req)
+  const lines = [`ffuf -u ${shq(url)} -X ${req.method} -w wordlist.txt`]
+  for (const [k, v] of req.headers) {
+    const lower = k.toLowerCase()
+    if (lower === 'content-length' || lower.startsWith(':')) continue
+    lines.push(`-H ${shq(`${k}: ${v}`)}`)
+  }
+  if (req.body) lines.push(`-d ${shq(req.body)}`)
   return lines.join(' \\\n  ')
 }
 

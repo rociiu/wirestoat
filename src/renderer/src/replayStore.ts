@@ -23,6 +23,7 @@ interface ReplayState {
   setDraft(id: string, draft: ReplayRequestSnapshot): void
   rename(id: string, name: string): void
   send(id: string): Promise<void>
+  cancel(id: string): void
   /** Replay As: send once per identity (null = no credentials). Resolves true on success. */
   sendAs(id: string, targets: Array<string | null>): Promise<boolean>
   selectAttempt(id: string, attemptId: string): void
@@ -95,6 +96,10 @@ export const useReplay = create<ReplayState>((set, get) => ({
       set((s) => ({ items: patch(s.items, id, () => ({ sending: false })) }))
       useUi.getState().notify(`Send failed: ${ipcMessage(e)}`)
     }
+  },
+
+  cancel: (id) => {
+    void window.tracebit.replay.cancel(id)
   },
 
   sendAs: async (id, targets) => {

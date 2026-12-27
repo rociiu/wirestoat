@@ -32,9 +32,11 @@ api.on = {
   shortcut: subscribe(CH.shortcut) as Fn,
   decoder: subscribe(CH.decoder) as Fn,
   ws: subscribe(CH.ws) as Fn,
+  wsClient: subscribe(CH.wsClient) as Fn,
   intruder: subscribe(CH.intruder) as Fn,
   intercept: subscribe(CH.intercept) as Fn,
-  sequence: subscribe(CH.sequence) as Fn
+  sequence: subscribe(CH.sequence) as Fn,
+  authz: subscribe(CH.authz) as Fn
 }
 
 contextBridge.exposeInMainWorld('tracebit', api)

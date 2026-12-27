@@ -1,4 +1,5 @@
-import type { IntruderResult } from './types'
+import type { IntruderResult, ReplayResponseSnapshot } from './types'
+import { runSyncTransform } from './decode'
 
 /**
  * Intruder sends one request per payload, each with the payload spliced into a
@@ -239,4 +240,165 @@ export function summarizeResults(results: IntruderResult[]): ResultSummary {
     }
   }
   return { baselineStatus, baselineLength, medianMs, anomalies, reasons }
+}
+
+
+// ---- Generators, per-position processors, and Grep Match / Extract ---------
+
+export type ProcessorKind =
+  | 'urlEncode'
+  | 'doubleUrlEncode'
+  | 'base64Encode'
+  | 'base64UrlEncode'
+  | 'jsonEscape'
+  | 'prefix'
+  | 'suffix'
+  | 'lowercase'
+  | 'uppercase'
+
+export interface PayloadProcessor {
+  kind: ProcessorKind
+  /** Used by `prefix` and `suffix`. */
+  arg?: string
+}
+
+export const PROCESSOR_KINDS: Array<{ kind: ProcessorKind; label: string; needsArg?: string }> = [
+  { kind: 'urlEncode', label: 'URL Encode' },
+  { kind: 'doubleUrlEncode', label: 'Double URL Encode' },
+  { kind: 'base64Encode', label: 'Base64 Encode' },
+  { kind: 'base64UrlEncode', label: 'Base64URL Encode' },
+  { kind: 'jsonEscape', label: 'JSON Escape' },
+  { kind: 'prefix', label: 'Add Prefix', needsArg: 'Prefix' },
+  { kind: 'suffix', label: 'Add Suffix', needsArg: 'Suffix' },
+  { kind: 'lowercase', label: 'Lowercase' },
+  { kind: 'uppercase', label: 'Uppercase' }
+]
+
+/** Apply an ordered chain of text transforms to a single parameterized input value. */
+export function applyPayloadProcessors(value: string, processors?: PayloadProcessor[]): string {
+  if (!processors?.length) return value
+  let out = value
+  for (const p of processors) {
+    switch (p.kind) {
+      case 'urlEncode':
+      case 'doubleUrlEncode':
+      case 'base64Encode':
+      case 'base64UrlEncode':
+      case 'jsonEscape':
+        out = runSyncTransform(p.kind, out)
+        break
+      case 'prefix':
+        out = `${p.arg ?? ''}${out}`
+        break
+      case 'suffix':
+        out = `${out}${p.arg ?? ''}`
+        break
+      case 'lowercase':
+        out = out.toLowerCase()
+        break
+      case 'uppercase':
+        out = out.toUpperCase()
+        break
+    }
+  }
+  return out
+}
+
+/** Generate a numeric sequence (capped at `max`). */
+export function generateNumbers(from: number, to: number, step = 1, padWidth = 0, max = MAX_PAYLOADS): string[] {
+  const s = Math.max(1, Math.abs(Math.trunc(step) || 1))
+  const dir = to >= from ? 1 : -1
+  const out: string[] = []
+  for (let n = Math.trunc(from); dir > 0 ? n <= to : n >= to; n += dir * s) {
+    if (out.length >= max) break
+    const str = String(n)
+    out.push(padWidth > 0 && n >= 0 ? str.padStart(padWidth, '0') : str)
+  }
+  return out
+}
+
+/** Generate a hexadecimal sequence (capped at `max`). */
+export function generateHexRange(from: number, to: number, step = 1, padWidth = 0, max = MAX_PAYLOADS): string[] {
+  const s = Math.max(1, Math.abs(Math.trunc(step) || 1))
+  const start = Math.max(0, Math.trunc(from))
+  const end = Math.max(0, Math.trunc(to))
+  const dir = end >= start ? 1 : -1
+  const out: string[] = []
+  for (let n = start; dir > 0 ? n <= end : n >= end; n += dir * s) {
+    if (out.length >= max) break
+    const h = n.toString(16)
+    out.push(padWidth > 0 ? h.padStart(padWidth, '0') : h)
+  }
+  return out
+}
+
+/** Generate single characters between `fromChar` and `toChar` inclusive (capped at `max`). */
+export function generateCharRange(fromChar: string, toChar: string, max = 256): string[] {
+  if (!fromChar || !toChar) return []
+  const a = fromChar.charCodeAt(0)
+  const b = toChar.charCodeAt(0)
+  const dir = b >= a ? 1 : -1
+  const out: string[] = []
+  for (let c = a; dir > 0 ? c <= b : c >= b; c += dir) {
+    if (out.length >= max) break
+    out.push(String.fromCharCode(c))
+  }
+  return out
+}
+
+export interface GrepMatchRule {
+  id: string
+  label: string
+  pattern: string
+  regex?: boolean
+  ignoreCase?: boolean
+}
+
+export interface GrepExtractRule {
+  id: string
+  label: string
+  /** Regex pattern (uses capture group 1 when present, else full match). */
+  pattern: string
+}
+
+function responseSearchText(res: ReplayResponseSnapshot): string {
+  const head = res.headers.map(([k, v]) => `${k}: ${v}`).join('\n')
+  return `${res.status} ${res.statusText}\n${head}\n\n${res.body}`
+}
+
+/** Evaluate Grep Match rules against a response's headers + body. */
+export function evaluateGrepMatches(res: ReplayResponseSnapshot, rules?: GrepMatchRule[]): Record<string, boolean> {
+  if (!rules?.length) return {}
+  const text = responseSearchText(res)
+  const out: Record<string, boolean> = {}
+  for (const r of rules) {
+    if (!r.pattern) continue
+    if (r.regex) {
+      try {
+        out[r.id] = new RegExp(r.pattern, r.ignoreCase ? 'i' : '').test(text)
+      } catch {
+        out[r.id] = false
+      }
+    } else {
+      out[r.id] = r.ignoreCase ? text.toLowerCase().includes(r.pattern.toLowerCase()) : text.includes(r.pattern)
+    }
+  }
+  return out
+}
+
+/** Evaluate Grep Extract regex rules against a response's headers + body. */
+export function evaluateGrepExtracts(res: ReplayResponseSnapshot, rules?: GrepExtractRule[]): Record<string, string> {
+  if (!rules?.length) return {}
+  const text = responseSearchText(res)
+  const out: Record<string, string> = {}
+  for (const r of rules) {
+    if (!r.pattern) continue
+    try {
+      const m = new RegExp(r.pattern).exec(text)
+      if (m) out[r.id] = (m[1] ?? m[0]).slice(0, 200)
+    } catch {
+      /* invalid regex ignored */
+    }
+  }
+  return out
 }

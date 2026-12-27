@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { Header, ReplayAttempt, ReplayRequestSnapshot } from '@shared/types'
+import type { ReplayAttempt, ReplayRequestSnapshot, RequestTarget, TransportOptions } from '@shared/types'
 import { attemptSummary } from '@shared/replay'
 import { describeAuth, identityMatrix, type Verdict } from '@shared/identity'
 import { saveAttempt, saveIdentityRun } from '@/lib/evidence'
-import { formatRawRequest } from '@shared/http'
+import { formatRawRequest, toCurl, toFetch, toFfuf, toPythonRequests } from '@shared/http'
 import { RequestFields } from '@/components/request/RequestFields'
 import { useEnv } from '@/envStore'
+import { useSequences } from '@/sequenceStore'
 import { formatBytes, formatDuration } from '@shared/format'
 import { newBlankReplay, openReplayAs, useReplay, type ReplayItem } from '@/replayStore'
 import { openIntruder } from '@/intruderStore'
 import { useUi } from '@/store'
 import { hasScope, isInScope } from '@shared/scope'
 import { Icon } from '@/components/Icon'
+import { useMenu, type MenuItem } from '@/components/Menu'
 import { copyText } from '@/lib/clipboard'
 import { BodyView, HeadBlock, KeyValueTable } from '../network/parts'
 import { usePicker } from '../compare/pickerStore'
@@ -20,16 +22,63 @@ const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 type RespTab = 'body' | 'headers' | 'raw' | 'sent'
 
 function RequestEditor({ item }: { item: ReplayItem }) {
-  const { setDraft, send } = useReplay()
+  const { setDraft, send, cancel } = useReplay()
+  const sequences = useSequences((s) => s.sequences)
   const d = item.draft
   const id = item.replay.id
   const scope = useUi((s) => s.scope)
   const outOfScope = hasScope(scope) && !d.url.includes('{{') && !isInScope(scope, d.url)
   const update = (patch: Partial<ReplayRequestSnapshot>) => setDraft(id, { ...d, ...patch })
+  const [showTransport, setShowTransport] = useState(false)
+
+  const opts: TransportOptions = d.options ?? {}
+  const setOpt = (patch: Partial<TransportOptions>) => {
+    const next = { ...opts, ...patch }
+    const hasAny = next.followRedirects || next.ignoreTlsErrors || next.http2 || next.timeoutMs !== undefined || !!next.refreshSequenceId
+    update({ options: hasAny ? next : undefined })
+  }
+
+  const pinCurrentTarget = () => {
+    try {
+      const u = new URL(d.url)
+      const protocol = u.protocol === 'http:' ? 'http:' : 'https:'
+      const port = u.port ? Number(u.port) : undefined
+      update({ target: { protocol, host: u.hostname, ...(port ? { port } : {}) } })
+      setShowTransport(true)
+    } catch {
+      update({ target: { protocol: 'https:', host: '' } })
+      setShowTransport(true)
+    }
+  }
+
+  const setTarget = (patch: Partial<RequestTarget> | null) => {
+    if (!patch) return update({ target: undefined })
+    const cur: RequestTarget = d.target ?? { protocol: 'https:', host: '' }
+    update({ target: { ...cur, ...patch } })
+  }
+
+  const refreshSeq = sequences.find((s) => s.id === opts.refreshSequenceId)
+  const activeBadges = [
+    d.target?.host ? `Target: ${d.target.host}${d.target.port ? `:${d.target.port}` : ''}` : null,
+    opts.http2 ? 'HTTP/2' : null,
+    opts.followRedirects ? 'Redirects' : null,
+    opts.ignoreTlsErrors ? 'Ignore TLS' : null,
+    refreshSeq ? `401→${refreshSeq.name}` : null
+  ].filter(Boolean)
 
   return (
     <div className="rp-pane">
-      <div className="pane-title">Request</div>
+      <div className="pane-title">
+        Request
+        <span className="grow" />
+        <button
+          className={`btn xs ghost${showTransport || activeBadges.length ? ' active' : ''}`}
+          onClick={() => setShowTransport((v) => !v)}
+          title="Configure connection target (Host-header decoupling), HTTP/2, redirects, and TLS"
+        >
+          {activeBadges.length ? activeBadges.join(' · ') : 'Target & Transport'}
+        </button>
+      </div>
       <div className="rp-line">
         <input
           className="select mono method"
@@ -41,9 +90,15 @@ function RequestEditor({ item }: { item: ReplayItem }) {
         />
         <datalist id="http-methods">{METHODS.map((m) => <option key={m} value={m} />)}</datalist>
         <input className="input mono grow" value={d.url} spellCheck={false} onChange={(e) => update({ url: e.target.value })} aria-label="URL" />
-        <button className="btn primary" disabled={item.sending} onClick={() => void send(id)} title="Send (⌘↵)">
-          {item.sending ? 'Sending…' : <>Send <Icon name="send" size={12} /></>}
-        </button>
+        {item.sending ? (
+          <button className="btn danger" onClick={() => cancel(id)} title="Abort in-flight request">
+            <Icon name="stop" size={12} /> Stop
+          </button>
+        ) : (
+          <button className="btn primary" onClick={() => void send(id)} title="Send (⌘↵)">
+            Send <Icon name="send" size={12} />
+          </button>
+        )}
         <button className="btn" disabled={item.sending} onClick={() => openReplayAs(id)} title="Send this request once per identity and compare the responses">
           Replay As…
         </button>
@@ -51,6 +106,80 @@ function RequestEditor({ item }: { item: ReplayItem }) {
           Intruder…
         </button>
       </div>
+      {showTransport && (
+        <div className="rp-transport">
+          <div className="rp-transport-row">
+            <span className="muted small">Target:</span>
+            {d.target ? (
+              <>
+                <select
+                  className="select sm"
+                  value={d.target.protocol}
+                  onChange={(e) => setTarget({ protocol: e.target.value as 'http:' | 'https:' })}
+                  aria-label="Target protocol"
+                >
+                  <option value="https:">https</option>
+                  <option value="http:">http</option>
+                </select>
+                <input
+                  className="input sm mono"
+                  style={{ width: 170 }}
+                  placeholder="target.example.com"
+                  value={d.target.host}
+                  spellCheck={false}
+                  onChange={(e) => setTarget({ host: e.target.value.trim() })}
+                  aria-label="Target host"
+                />
+                <input
+                  className="input sm mono"
+                  style={{ width: 68 }}
+                  type="number"
+                  min={1}
+                  max={65535}
+                  placeholder={d.target.protocol === 'https:' ? '443' : '80'}
+                  value={d.target.port ?? ''}
+                  onChange={(e) => setTarget({ port: e.target.value ? Number(e.target.value) : undefined })}
+                  aria-label="Target port"
+                />
+                <button className="btn xs ghost" onClick={() => setTarget(null)} title="Use URL host as connection target">
+                  Unpin
+                </button>
+              </>
+            ) : (
+              <button className="btn xs" onClick={pinCurrentTarget} title="Pin TCP/TLS destination separately from the Host header (for Host-header injection & vhost fuzzing)">
+                Pin target (decouple Host header)
+              </button>
+            )}
+            <span className="grow" />
+            <label className="check-sm" title="Send over HTTP/2 (TLS ALPN h2)">
+              <input type="checkbox" checked={!!opts.http2} onChange={(e) => setOpt({ http2: e.target.checked })} /> HTTP/2
+            </label>
+            <label className="check-sm" title="Follow 3xx redirects (strips credentials on cross-origin hops)">
+              <input type="checkbox" checked={!!opts.followRedirects} onChange={(e) => setOpt({ followRedirects: e.target.checked })} /> Redirects
+            </label>
+            <label className="check-sm" title="Ignore self-signed / expired / mismatched TLS certificates">
+              <input type="checkbox" checked={!!opts.ignoreTlsErrors} onChange={(e) => setOpt({ ignoreTlsErrors: e.target.checked })} /> Ignore TLS
+            </label>
+            {sequences.length > 0 && (
+              <label className="check-sm" title="If this request returns HTTP 401, automatically run a sequence to refresh env variables and retry once">
+                On 401
+                <select
+                  className="select sm"
+                  value={opts.refreshSequenceId ?? ''}
+                  onChange={(e) => setOpt({ refreshSequenceId: e.target.value || undefined })}
+                >
+                  <option value="">No macro</option>
+                  {sequences.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      Run “{s.name}”
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        </div>
+      )}
       {outOfScope && (
         <div className="scope-warning">
           <span className="badge out">OUT OF SCOPE</span> This host is not in the project's scope. Only send requests to systems you are authorized to test.
@@ -157,12 +286,26 @@ function ResponseViewer({ item, attempt }: { item: ReplayItem; attempt: ReplayAt
           'Response'
         )}
         <span className={`insp-status ${cls}`}>{r.status} {r.statusText}</span>
-        <span className="muted mono">{formatBytes(r.size)} · {formatDuration(attempt.durationMs)}</span>
+        <span className="muted mono">{r.httpVersion} · {formatBytes(r.size)} · {formatDuration(attempt.durationMs)}</span>
         <span className="grow" />
         <button className="btn sm ghost" onClick={() => saveAttempt(item, attempt)} title="Save this attempt to the Notebook">
           Save…
         </button>
       </div>
+      {(r.redirects?.length || attempt.appliedRules?.length) ? (
+        <div className="rp-meta-banner">
+          {r.redirects?.length ? (
+            <span className="muted small mono" title={r.redirects.map((h) => `${h.status} ${h.url} → ${h.location ?? ''}`).join('\n')}>
+              Followed {r.redirects.length} redirect{r.redirects.length === 1 ? '' : 's'}: {r.redirects.map((h) => h.status).join(' → ')} → {r.status}
+            </span>
+          ) : null}
+          {attempt.appliedRules?.length ? (
+            <span className="tag" title={attempt.appliedRules.join('\n')}>
+              Rules: {attempt.appliedRules.join(', ')}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="insp-tabs">
         {(attempt.identity ? (['body', 'headers', 'raw', 'sent'] as RespTab[]) : (['body', 'headers', 'raw'] as RespTab[])).map((t) => (
           <button key={t} className={activeTab === t ? 'on' : ''} onClick={() => setTab(t)} title={t === 'sent' ? 'The exact request sent with this identity’s credentials' : undefined}>
@@ -256,9 +399,29 @@ function EnvChip() {
   )
 }
 
+function CopyRequestMenu({ req }: { req: ReplayRequestSnapshot }) {
+  const menu = useMenu()
+  const items: MenuItem[] = [
+    { label: 'Copy Raw Request', onClick: () => copyText(formatRawRequest(req), 'Request copied') },
+    { label: 'Copy as cURL', onClick: () => copyText(toCurl(req), 'cURL copied') },
+    { label: 'Copy as Python (requests)', onClick: () => copyText(toPythonRequests(req), 'Python snippet copied') },
+    { label: 'Copy as fetch', onClick: () => copyText(toFetch(req), 'fetch snippet copied') },
+    { label: 'Copy as ffuf', onClick: () => copyText(toFfuf(req), 'ffuf command copied') }
+  ]
+  return (
+    <>
+      <button className="btn sm ghost" onClick={(e) => menu.openBelow(e.currentTarget)}>
+        <Icon name="copy" size={11} /> Copy as…
+      </button>
+      {menu.node(items)}
+    </>
+  )
+}
+
 export function ReplayView({ lead }: { lead?: ReactNode }) {
   const { items, activeId, setActive, remove, rename, send } = useReplay()
   const workspaceTab = useUi((s) => s.workspaceTab)
+  const openDialog = useUi((s) => s.openDialog)
   const item = items.find((i) => i.replay.id === activeId)
 
   useEffect(() => {
@@ -281,7 +444,10 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
           <div>
             <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>Nothing to replay yet</p>
             <p className="muted" style={{ margin: '0 0 12px' }}>Right-click a request in Traffic and choose <b>Send to Repeater</b>, or press <span className="kbd">⇧⌘R</span> with one selected.</p>
-            <button className="btn" onClick={() => void newBlankReplay()}>New blank request</button>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+              <button className="btn" onClick={() => void newBlankReplay()}>New blank request</button>
+              <button className="btn" onClick={() => openDialog({ kind: 'importCurl' })}>Import cURL…</button>
+            </div>
           </div>
         </div>
       </div>
@@ -310,12 +476,11 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
         ))}
         <button className="icon-btn sm" onClick={() => void newBlankReplay()} aria-label="New replay tab"><Icon name="plus" size={12} /></button>
         <span className="grow" />
+        <button className="btn sm ghost" onClick={() => openDialog({ kind: 'importCurl' })} title="Import a cURL command as a new Repeater tab">
+          Import cURL…
+        </button>
         <EnvChip />
-        {item && (
-          <button className="btn sm ghost" onClick={() => copyText(formatRawRequest(item.draft), 'Request copied')}>
-            <Icon name="copy" size={11} /> Copy request
-          </button>
-        )}
+        {item && <CopyRequestMenu req={item.draft} />}
       </div>
       {item && (
         <div className="rp-body">

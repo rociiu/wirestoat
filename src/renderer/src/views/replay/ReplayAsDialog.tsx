@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import type { IdentityAuthPreview } from '@shared/types'
 import { describeAuth } from '@shared/identity'
 import { hasScope, isInScope } from '@shared/scope'
+import { substitute } from '@shared/env'
 import { formatAge } from '@shared/format'
 import { useUi } from '@/store'
+import { useEnv } from '@/envStore'
 import { useReplay } from '@/replayStore'
 import { useTraffic } from '@/traffic'
 import { addToScope } from '@/lib/actions'
@@ -18,13 +20,18 @@ const NONE = '__none__'
  */
 export function ReplayAsDialog({ replayId }: { replayId: string }) {
   const { sessions, scope, openDialog } = useUi()
+  const env = useEnv((s) => s.vars)
   const item = useReplay((s) => s.items.find((i) => i.replay.id === replayId))
   const sendAs = useReplay((s) => s.sendAs)
   const [preview, setPreview] = useState<IdentityAuthPreview[] | null>(null)
   const close = () => openDialog(null)
   useOverlay(true)
 
-  const url = item?.draft.url ?? ''
+  const rawUrl = item?.draft.url ?? ''
+  const url = useMemo(
+    () => substitute(rawUrl, new Map(env.filter((v) => v.enabled && v.name).map((v) => [v.name, v.value])), new Set()),
+    [rawUrl, env]
+  )
   const host = useMemo(() => {
     try {
       return new URL(url).host

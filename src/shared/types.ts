@@ -54,6 +54,8 @@ export interface BrowserTab {
   secure: boolean
   /** Human readable reason when the page failed to load. */
   error: string | null
+  /** Present when the active page hit a TLS certificate error (allows per-host bypass). */
+  certError?: { host: string; url: string; error: string } | null
   /** Capture/interception failures must remain visible while the page still browses. */
   captureError?: string | null
 }
@@ -175,12 +177,52 @@ export interface NetworkRequest {
   inScope: boolean
 }
 
+/** Explicit connection destination decoupled from the HTTP Host header. */
+export interface RequestTarget {
+  protocol: 'http:' | 'https:'
+  host: string
+  port?: number
+}
+
+/** Per-request transport behavior for Repeater / Automate / Replay As. */
+export interface TransportOptions {
+  followRedirects?: boolean
+  maxRedirects?: number
+  ignoreTlsErrors?: boolean
+  http2?: boolean
+  timeoutMs?: number
+  /** Optional Automate sequence id to run automatically if the response is HTTP 401, then retry once. */
+  refreshSequenceId?: string
+}
+
+export interface RedirectHop {
+  url: string
+  status: number
+  location?: string
+  durationMs: number
+}
+
+/** Per-project network & proxy settings. */
+export interface NetworkSettings {
+  upstreamProxy: string
+  proxyBypass: string
+  ignoreTlsErrors: boolean
+  defaultHttp2: boolean
+  defaultFollowRedirects: boolean
+}
+
 export interface ReplayRequestSnapshot {
   method: string
   url: string
   headers: Header[]
-  /** Text body. Binary bodies are not supported in the MVP. */
+  /** Text body (UTF-8). */
   body: string
+  /** Optional raw binary request body (base64), used when exact non-UTF8 bytes must be preserved. */
+  bodyBase64?: string
+  /** Optional explicit TCP/TLS destination decoupled from the Host header (for Host-header / vhost testing). */
+  target?: RequestTarget
+  /** Optional per-request transport overrides (redirects, TLS, HTTP/2, timeout). */
+  options?: TransportOptions
 }
 
 export interface ReplayResponseSnapshot {
@@ -199,6 +241,8 @@ export interface ReplayResponseSnapshot {
   /** Decoded size of the full body in bytes. */
   size: number
   mimeType: string
+  /** Redirect hops followed when followRedirects is enabled. */
+  redirects?: RedirectHop[]
 }
 
 /** Set on attempts sent by Replay As: whose credentials were used. */
@@ -225,6 +269,8 @@ export interface ReplayAttempt {
   sentAt: number
   durationMs: number
   identity?: AttemptIdentity
+  /** Human-readable summary of match/modify rules applied when this attempt was sent. */
+  appliedRules?: string[]
 }
 
 /** What Tracebit would send for an identity on a URL (names only, for the Replay As picker). */
@@ -252,6 +298,12 @@ export interface IntruderConfig {
   encode: boolean
   /** Pause between requests, in ms (politeness / rate limiting). */
   delayMs: number
+  /** Optional per-position transform chains applied before insertion. */
+  processors?: import('./intruder').PayloadProcessor[][]
+  /** Optional response grep-match rules evaluated on every result. */
+  grepMatch?: import('./intruder').GrepMatchRule[]
+  /** Optional response grep-extract regex rules evaluated on every result. */
+  grepExtract?: import('./intruder').GrepExtractRule[]
 }
 
 /** One sent request in a run. Results are streamed to the UI, then persisted with the run. */
@@ -268,6 +320,10 @@ export interface IntruderResult {
   error?: string
   sentAt: number
   durationMs: number
+  /** Grep match results keyed by rule id. */
+  grepMatches?: Record<string, boolean>
+  /** Grep extracted values keyed by rule id. */
+  grepExtracts?: Record<string, string>
 }
 
 /** A completed (or stopped) run, persisted per project so results survive a restart. */
@@ -309,8 +365,8 @@ export interface IntruderProgress {
 export interface Extraction {
   /** Variable name this sets. */
   name: string
-  source: 'header' | 'json' | 'regex' | 'status'
-  /** Header name, JSON dot path, or regex (first capture group). Unused for `status`. */
+  source: 'header' | 'cookie' | 'json' | 'regex' | 'status'
+  /** Header name, cookie name, JSON dot path, or regex (first capture group). Unused for `status`. */
   expr: string
 }
 
@@ -321,14 +377,50 @@ export interface SequenceStep {
   extractions: Extraction[]
 }
 
+export interface SequenceOptions {
+  /** Maintain a per-run cookie jar across steps (default true). */
+  cookieJar?: boolean
+  /** Follow HTTP 3xx redirects during each step (default false). */
+  followRedirects?: boolean
+}
+
 /** An ordered chain of requests, run in sequence, passing extracted values forward. */
 export interface Sequence {
   id: string
   projectId: string
   name: string
   steps: SequenceStep[]
+  options?: SequenceOptions
   createdAt: number
   updatedAt: number
+}
+
+/** A persisted execution record for a sequence. */
+export interface SequenceRunRecord {
+  id: string
+  sequenceId: string
+  projectId: string
+  sequenceName: string
+  status: 'complete' | 'stopped' | 'error'
+  results: SequenceStepResult[]
+  vars: Record<string, string>
+  createdAt: number
+}
+
+/** A standalone WebSocket client session created from the WebSockets workspace. */
+export interface WsClientConnection {
+  id: string
+  url: string
+  status: 'connecting' | 'open' | 'closed' | 'error'
+  error?: string
+  createdAt: number
+}
+
+/** Streamed event from the standalone WebSocket client manager. */
+export interface WsClientEvent {
+  connectionId: string
+  connection?: WsClientConnection
+  frame?: WsFrame
 }
 
 export interface SequenceStepResult {
@@ -408,6 +500,7 @@ export type Evidence = { id: string; addedAt: number; summary: string; snapshot?
   | { kind: 'request'; requestId: string; url: string }
   | { kind: 'attempt'; replayId: string; attemptId: string }
   | { kind: 'identityRun'; replayId: string; runId: string }
+  | { kind: 'authz'; entryId: string }
   | { kind: 'endpoint'; endpointKey: string }
   | { kind: 'wsFrame'; requestId: string; seq: number }
   | { kind: 'screenshot'; dataUrl: string; url: string }

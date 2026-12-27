@@ -1,4 +1,4 @@
-import { base64UrlDecode, looksLikeJwt } from './jwt'
+import { base64UrlDecode, base64UrlEncode, looksLikeJwt } from './jwt'
 
 export type DecodeKind = 'jwt' | 'base64' | 'url' | 'hex'
 
@@ -8,6 +8,96 @@ export interface DecodeResult {
   /** Decoded text, or null when the input is not valid for this kind. */
   output: string | null
 }
+
+/** Supported transform operations in the Decoder Pipeline. */
+export type TransformOp =
+  | 'urlEncode'
+  | 'urlDecode'
+  | 'doubleUrlEncode'
+  | 'doubleUrlDecode'
+  | 'base64Encode'
+  | 'base64Decode'
+  | 'base64UrlEncode'
+  | 'base64UrlDecode'
+  | 'htmlEncode'
+  | 'htmlDecode'
+  | 'hexEncode'
+  | 'hexDecode'
+  | 'unicodeEncode'
+  | 'unicodeDecode'
+  | 'jsonEscape'
+  | 'jsonUnescape'
+  | 'gzipBase64'
+  | 'gunzipBase64'
+  | 'deflateBase64'
+  | 'inflateBase64'
+  | 'md5'
+  | 'sha1'
+  | 'sha256'
+  | 'sha512'
+  | 'hmacSha256'
+
+export interface TransformStep {
+  id: string
+  op: TransformOp
+  /** Optional parameter (e.g. secret key for HMAC-SHA256). */
+  arg?: string
+}
+
+export const ASYNC_OPS = new Set<TransformOp>([
+  'gzipBase64',
+  'gunzipBase64',
+  'deflateBase64',
+  'inflateBase64',
+  'md5',
+  'sha1',
+  'sha256',
+  'sha512',
+  'hmacSha256'
+])
+
+export const TRANSFORM_GROUPS: Array<{ label: string; ops: Array<{ op: TransformOp; label: string; needsArg?: string }> }> = [
+  {
+    label: 'Encode / Decode',
+    ops: [
+      { op: 'urlEncode', label: 'URL Encode' },
+      { op: 'urlDecode', label: 'URL Decode' },
+      { op: 'doubleUrlEncode', label: 'Double URL Encode' },
+      { op: 'doubleUrlDecode', label: 'Double URL Decode' },
+      { op: 'base64Encode', label: 'Base64 Encode' },
+      { op: 'base64Decode', label: 'Base64 Decode' },
+      { op: 'base64UrlEncode', label: 'Base64URL Encode' },
+      { op: 'base64UrlDecode', label: 'Base64URL Decode' },
+      { op: 'htmlEncode', label: 'HTML Entities Encode' },
+      { op: 'htmlDecode', label: 'HTML Entities Decode' },
+      { op: 'hexEncode', label: 'Hex Encode' },
+      { op: 'hexDecode', label: 'Hex Decode' },
+      { op: 'unicodeEncode', label: 'Unicode \\uXXXX Encode' },
+      { op: 'unicodeDecode', label: 'Unicode \\uXXXX Decode' },
+      { op: 'jsonEscape', label: 'JSON Escape' },
+      { op: 'jsonUnescape', label: 'JSON Unescape' }
+    ]
+  },
+  {
+    label: 'Compression',
+    ops: [
+      { op: 'gzipBase64', label: 'Gzip → Base64' },
+      { op: 'gunzipBase64', label: 'Base64 → Gunzip' },
+      { op: 'deflateBase64', label: 'Deflate → Base64' },
+      { op: 'inflateBase64', label: 'Base64 → Inflate' }
+    ]
+  },
+  {
+    label: 'Hash / MAC',
+    ops: [
+      { op: 'sha256', label: 'SHA-256' },
+      { op: 'sha512', label: 'SHA-512' },
+      { op: 'sha1', label: 'SHA-1' },
+      { op: 'md5', label: 'MD5' },
+      { op: 'hmacSha256', label: 'HMAC-SHA256', needsArg: 'Secret key' }
+    ]
+  }
+]
 
 const printable = (s: string) => !/[\u0000-\u0008\u000e-\u001f]/.test(s)
 
@@ -70,4 +160,75 @@ export function isDecodable(text: string): boolean {
   const t = text.trim()
   if (t.length < 4 || t.length > 8192 || /\s{2,}|\n/.test(t)) return false
   return decodings(t).length > 0
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  return btoa(bin)
+}
+
+function htmlEncode(s: string): string {
+  return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch)
+}
+
+function htmlDecode(s: string): string {
+  const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' }
+  return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, ent: string) => {
+    if (ent.startsWith('#x') || ent.startsWith('#X')) {
+      const cp = parseInt(ent.slice(2), 16)
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full
+    }
+    if (ent.startsWith('#')) {
+      const cp = parseInt(ent.slice(1), 10)
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full
+    }
+    return named[ent] ?? full
+  })
+}
+
+/** Run a pure synchronous transform step. Throws with a clear message on invalid input. */
+export function runSyncTransform(op: TransformOp, input: string): string {
+  switch (op) {
+    case 'urlEncode':
+      return encodeURIComponent(input)
+    case 'urlDecode':
+      return decodeURIComponent(input.replace(/\+/g, ' '))
+    case 'doubleUrlEncode':
+      return encodeURIComponent(encodeURIComponent(input))
+    case 'doubleUrlDecode':
+      return decodeURIComponent(decodeURIComponent(input.replace(/\+/g, ' ')))
+    case 'base64Encode':
+      return bytesToBase64(new TextEncoder().encode(input))
+    case 'base64Decode':
+      return new TextDecoder('utf-8').decode(base64UrlDecode(input.trim().replace(/=+$/, '')))
+    case 'base64UrlEncode':
+      return base64UrlEncode(new TextEncoder().encode(input))
+    case 'base64UrlDecode':
+      return new TextDecoder('utf-8').decode(base64UrlDecode(input.trim().replace(/=+$/, '')))
+    case 'htmlEncode':
+      return htmlEncode(input)
+    case 'htmlDecode':
+      return htmlDecode(input)
+    case 'hexEncode':
+      return [...new TextEncoder().encode(input)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    case 'hexDecode': {
+      const clean = input.trim().replace(/\s+/g, '')
+      if (clean.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(clean)) throw new Error('Input is not valid hex')
+      const bytes = new Uint8Array(clean.length / 2)
+      for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16)
+      return new TextDecoder('utf-8').decode(bytes)
+    }
+    case 'unicodeEncode':
+      return [...input].map((ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')
+    case 'unicodeDecode':
+      return input.replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+    case 'jsonEscape':
+      return JSON.stringify(input).slice(1, -1)
+    case 'jsonUnescape':
+      return JSON.parse(`"${input.replace(/(?<!\\)"/g, '\\"')}"`)
+    default:
+      throw new Error(`Transform "${op}" requires async execution`)
+  }
 }

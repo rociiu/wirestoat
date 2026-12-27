@@ -9,14 +9,17 @@ import { authHeadersOf, type SeenAuth } from '@shared/identity'
 export class AuthTracker {
   private seen = new Map<string, Map<string, SeenAuth>>()
 
-  constructor(private persist: (sessionId: string, host: string, changed: Header[], at: number) => void) {}
+  constructor(
+    private persist: (sessionId: string, host: string, changed: Header[], at: number) => void,
+    private customHeaders: () => string[] = () => []
+  ) {}
 
   reset(data: Map<string, SeenAuth[]>): void {
     this.seen = new Map([...data].map(([sid, recs]) => [sid, new Map(recs.map((r) => [r.host, { ...r, headers: r.headers.map(([k, v]): Header => [k.toLowerCase(), v]) }]))]))
   }
 
   observe(req: Pick<NetworkRequest, 'sessionId' | 'host' | 'headers' | 'timestamp'> & { url?: string }): void {
-    const auth = authHeadersOf(req.headers)
+    const auth = authHeadersOf(req.headers, this.customHeaders())
     if (!auth.length || !req.host) return
     const origin = req.url ? new URL(req.url).origin : req.host
     let bySession = this.seen.get(req.sessionId)

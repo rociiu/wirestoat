@@ -80,6 +80,14 @@ function checkDocumentHeaders(r: NetworkRequest, res: Header[], emit: Emit): voi
     emit({ key: 'csp-weak', category: 'Headers', level: 'notice', title: 'Permissive Content-Security-Policy', detail: `The policy allows ${[/'unsafe-inline'/.test(csp) && "'unsafe-inline'", /'unsafe-eval'/.test(csp) && "'unsafe-eval'", /(^|\s)\*(\s|;|$)/.test(csp) && 'wildcard sources'].filter(Boolean).join(', ')}.` }, r)
 }
 
+function safeOriginHost(origin: string): string | null {
+  try {
+    return new URL(origin).host
+  } catch {
+    return null
+  }
+}
+
 function checkCors(r: NetworkRequest, res: Header[], emit: Emit): void {
   const acao = getHeader(res, 'access-control-allow-origin')
   if (!acao) return
@@ -89,9 +97,11 @@ function checkCors(r: NetworkRequest, res: Header[], emit: Emit): void {
     emit({ key: 'cors-null', category: 'CORS', level: 'notice', title: 'CORS allows the “null” origin', detail: 'Sandboxed iframes and local files send Origin: null, so any site can reach this API.' }, r)
   else if (acao === '*' && creds)
     emit({ key: 'cors-wildcard-creds', category: 'CORS', level: 'notice', title: 'CORS wildcard with credentials', detail: 'Access-Control-Allow-Origin: * together with Allow-Credentials: true (browsers reject it, but it shows intent).' }, r)
-  else if (origin && acao === origin && creds && siteOf(new URL(origin).host) !== siteOf(r.host))
-    emit({ key: 'cors-reflect', category: 'CORS', level: 'notice', title: 'CORS trusts a cross-site origin with credentials', detail: `${origin} may read authenticated responses. Check whether any origin is reflected.` }, r)
-  else if (acao === '*')
+  else if (origin && acao === origin && creds) {
+    const originHost = safeOriginHost(origin)
+    if (!originHost || siteOf(originHost) !== siteOf(r.host))
+      emit({ key: 'cors-reflect', category: 'CORS', level: 'notice', title: 'CORS trusts a cross-site origin with credentials', detail: `${origin} may read authenticated responses. Check whether any origin is reflected.` }, r)
+  } else if (acao === '*')
     emit({ key: 'cors-wildcard', category: 'CORS', level: 'info', title: 'CORS open to any origin', detail: 'Access-Control-Allow-Origin: * (without credentials): fine for public data.' }, r)
 }
 

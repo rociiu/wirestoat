@@ -3,6 +3,7 @@ import { useRules } from '@/rulesStore'
 import { useSites } from '@/sitesStore'
 import { useSequences } from '@/sequenceStore'
 import { useIntruder } from '@/intruderStore'
+import { useAuthz } from '@/authzStore'
 import { nextProjectGeneration } from './projectGeneration'
 import { clearBodyCaches } from './useBody'
 import type { AppSnapshot } from '@shared/types'
@@ -21,6 +22,7 @@ export function applyAppSnapshot(s: AppSnapshot): void {
   clearBodyCaches()
   useIntruder.getState().reset()
   useSequences.getState().reset()
+  useAuthz.getState().reset()
   useEnv.setState({ vars: [] })
   useRules.setState({ rules: [] })
   useUi.getState().applySnapshot(s)
@@ -37,6 +39,7 @@ export function applyAppSnapshot(s: AppSnapshot): void {
   useNotes.getState().init(s.notes)
   useSites.getState().init(s.siteStatus)
   void useSequences.getState().load()
+  void useAuthz.getState().load()
 }
 
 let changing = false

@@ -75,6 +75,9 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
           All tabs
         </label>
         <span className="muted count-label">{visible.length}{visible.length !== all.length ? ` / ${all.length}` : ''}</span>
+        <button className="btn xs ghost" title="Import HTTP Archive (.har) into this project" onClick={() => void actions.importHar()}>
+          Import HAR…
+        </button>
         <button className="icon-btn sm" title="Clear captured requests" onClick={actions.clearTraffic}>
           <Icon name="trash" size={13} />
         </button>

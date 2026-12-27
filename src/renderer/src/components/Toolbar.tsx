@@ -71,6 +71,16 @@ function AddressBar() {
           }
         }}
       />
+      {tab?.certError && (
+        <button
+          type="button"
+          className="badge scope-badge out"
+          title={`Certificate error (${tab.certError.error}) — click to trust ${tab.certError.host} for this session and reload`}
+          onClick={() => void window.tracebit.browser.allowCertHost(tab.certError!.host)}
+        >
+          Trust cert: {tab.certError.host}
+        </button>
+      )}
       {scoped !== null && (
         <button
           type="button"

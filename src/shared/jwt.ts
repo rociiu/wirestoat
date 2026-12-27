@@ -33,6 +33,41 @@ export function base64UrlDecode(input: string): Uint8Array {
   return out
 }
 
+export function base64UrlEncode(bytes: Uint8Array): string {
+  let bin = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/** Validate and base64url-encode header & payload JSON into a JWT signing input (`header.payload`). */
+export function encodeJwtParts(headerJson: string, payloadJson: string): { header: Record<string, unknown>; payload: Record<string, unknown>; headerB64: string; payloadB64: string; signingInput: string } {
+  let header: unknown
+  let payload: unknown
+  try {
+    header = JSON.parse(headerJson)
+  } catch {
+    throw new Error('Header is not valid JSON')
+  }
+  try {
+    payload = JSON.parse(payloadJson)
+  } catch {
+    throw new Error('Payload is not valid JSON')
+  }
+  if (!header || typeof header !== 'object' || Array.isArray(header)) throw new Error('Header must be a JSON object')
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Payload must be a JSON object')
+  const enc = new TextEncoder()
+  const headerB64 = base64UrlEncode(enc.encode(JSON.stringify(header)))
+  const payloadB64 = base64UrlEncode(enc.encode(JSON.stringify(payload)))
+  return {
+    header: header as Record<string, unknown>,
+    payload: payload as Record<string, unknown>,
+    headerB64,
+    payloadB64,
+    signingInput: `${headerB64}.${payloadB64}`
+  }
+}
+
 function decodeSegment(seg: string): { raw: string; value: unknown } {
   const raw = new TextDecoder('utf-8').decode(base64UrlDecode(seg))
   return { raw, value: JSON.parse(raw) }

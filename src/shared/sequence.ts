@@ -1,10 +1,12 @@
-import type { ReplayResponseSnapshot, Extraction, SequenceStep, Sequence } from './types'
+import type { ReplayRequestSnapshot, ReplayResponseSnapshot, Extraction, SequenceStep, Sequence } from './types'
+import { buildCookieHeader, parseCookieHeader, setHeader } from './http'
 
 /** How many steps a sequence may hold, so a stray import can't launch a runaway chain. */
 export const MAX_STEPS = 50
 
 export const EXTRACTION_SOURCES: { id: Extraction['source']; label: string; hint: string }[] = [
   { id: 'header', label: 'Response header', hint: 'Header name, e.g. location' },
+  { id: 'cookie', label: 'Set-Cookie', hint: 'Cookie name, e.g. session_id' },
   { id: 'json', label: 'JSON field', hint: 'Dot path, e.g. data.token or items.0.id' },
   { id: 'regex', label: 'Regex', hint: 'First capture group, e.g. csrf"\\s*:\\s*"([^"]+)' },
   { id: 'status', label: 'Status code', hint: 'No expression needed' }
@@ -15,6 +17,78 @@ function headerValue(response: ReplayResponseSnapshot, name: string): string | n
   const lower = name.trim().toLowerCase()
   for (const [k, v] of response.headers) if (k.toLowerCase() === lower) return v
   return null
+}
+
+/** Extract a named cookie value from any `Set-Cookie` response header. */
+export function extractSetCookie(response: ReplayResponseSnapshot, name: string): string | null {
+  const target = name.trim()
+  if (!target) return null
+  for (const [k, v] of response.headers) {
+    if (k.toLowerCase() !== 'set-cookie') continue
+    const first = v.split(';')[0]?.trim() ?? ''
+    const eq = first.indexOf('=')
+    if (eq <= 0) continue
+    if (first.slice(0, eq).trim() === target) return first.slice(eq + 1).trim()
+  }
+  return null
+}
+
+/** Simple per-run cookie jar keyed by `host -> cookieName -> value`. */
+export type SequenceCookieJar = Map<string, Map<string, string>>
+
+/** Record any `Set-Cookie` headers from `response` into `jar` for the request's host. */
+export function collectSetCookies(response: ReplayResponseSnapshot, requestUrl: string, jar: SequenceCookieJar): void {
+  let host: string
+  try {
+    host = new URL(requestUrl).hostname.toLowerCase()
+  } catch {
+    return
+  }
+  for (const [k, v] of response.headers) {
+    if (k.toLowerCase() !== 'set-cookie') continue
+    const parts = v.split(';').map((p) => p.trim())
+    const pair = parts[0] ?? ''
+    const eq = pair.indexOf('=')
+    if (eq <= 0) continue
+    const cname = pair.slice(0, eq).trim()
+    const cval = pair.slice(eq + 1).trim()
+    let domain = host
+    let expired = false
+    for (const attr of parts.slice(1)) {
+      const [ak, av = ''] = attr.split('=')
+      const lower = ak.trim().toLowerCase()
+      if (lower === 'domain' && av.trim()) domain = av.trim().replace(/^\./, '').toLowerCase()
+      if (lower === 'max-age' && Number(av.trim()) <= 0) expired = true
+    }
+    let bucket = jar.get(domain)
+    if (!bucket) jar.set(domain, (bucket = new Map()))
+    if (expired || cval === '') bucket.delete(cname)
+    else bucket.set(cname, cval)
+  }
+}
+
+/** Merge matching jar cookies into a step's request headers (step-explicit cookies override jar values). */
+export function applyCookieJar(req: ReplayRequestSnapshot, jar: SequenceCookieJar): ReplayRequestSnapshot {
+  let host: string
+  try {
+    host = new URL(req.url).hostname.toLowerCase()
+  } catch {
+    return req
+  }
+  const merged = new Map<string, string>()
+  for (const [domain, cookies] of jar.entries()) {
+    if (host === domain || host.endsWith(`.${domain}`)) {
+      for (const [k, v] of cookies) merged.set(k, v)
+    }
+  }
+  if (!merged.size) return req
+  // Preserve explicit cookies on the request, overriding jar values with the same name.
+  const existing = req.headers.find(([k]) => k.toLowerCase() === 'cookie')?.[1]
+  if (existing) {
+    for (const [k, v] of parseCookieHeader(existing)) merged.set(k, v)
+  }
+  const cookieHeader = buildCookieHeader([...merged.entries()])
+  return { ...req, headers: setHeader(req.headers, 'Cookie', cookieHeader) }
 }
 
 /** Walk a dot path (`a.b.0.c`) through parsed JSON; returns the leaf as a string, or null. */
@@ -41,6 +115,8 @@ export function extractValue(ex: Extraction, response: ReplayResponseSnapshot): 
       return String(response.status)
     case 'header':
       return headerValue(response, ex.expr)
+    case 'cookie':
+      return extractSetCookie(response, ex.expr)
     case 'json':
       return jsonPath(response.body, ex.expr)
     case 'regex':
@@ -67,7 +143,7 @@ export function applyExtractions(step: SequenceStep, response: ReplayResponseSna
 function sanitizeExtraction(v: unknown): Extraction | null {
   if (!v || typeof v !== 'object') return null
   const e = v as Extraction
-  const source = ['header', 'json', 'regex', 'status'].includes(e.source) ? e.source : 'header'
+  const source: Extraction['source'] = ['header', 'cookie', 'json', 'regex', 'status'].includes(e.source) ? e.source : 'header'
   if (typeof e.name !== 'string') return null
   return { name: e.name.slice(0, 80), source, expr: typeof e.expr === 'string' ? e.expr.slice(0, 500) : '' }
 }

@@ -3,6 +3,7 @@ import { useUi, type SubViews, type WorkspaceTab } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useReplay } from '@/replayStore'
 import { useIntruder, openIntruder } from '@/intruderStore'
+import { authzBypassCount, useAuthz } from '@/authzStore'
 import { useNotebook } from '@/notebookStore'
 import { useNotes } from '@/notesStore'
 import { changeProject } from '@/lib/snapshot'
@@ -117,6 +118,7 @@ export function Sidebar() {
   const { workspaceTab, subViews, showWorkspace, openSettings, sessions } = useUi()
   const requests = useTraffic((s) => s.version && s.map.size)
   const replays = useReplay((s) => s.items.length)
+  const authzBypasses = useAuthz((s) => authzBypassCount(s.entries))
   const findings = useNotebook((s) => s.findings.length)
   const notes = useNotes((s) => s.notes.length)
   const sites = useSiteCount()
@@ -138,6 +140,7 @@ export function Sidebar() {
       items: [
         { label: 'Repeater', icon: 'repeat', to: { tab: 'replay', sub: 'requests' }, count: replays },
         { label: 'Intruder', icon: 'target', to: { tab: 'intruder' }, run: goIntruder, hint: 'Send a request once per payload' },
+        { label: 'Authz', icon: 'shield', to: { tab: 'authz' }, count: authzBypasses, hint: 'Live background authorization testing (Auto-Authz)' },
         { label: 'Automate', icon: 'bolt', to: { tab: 'automate' }, hint: 'Chain requests, passing values forward' }
       ]
     },

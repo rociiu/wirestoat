@@ -19,7 +19,7 @@ export function varsIn(text: string): string[] {
 
 /** Variable names referenced anywhere in a request. */
 export function varsInRequest(r: ReplayRequestSnapshot): string[] {
-  const all = [r.method, r.url, r.body, ...r.headers.flat()].flatMap(varsIn)
+  const all = [r.method, r.url, r.body, ...(r.target ? [r.target.host] : []), ...r.headers.flat()].flatMap(varsIn)
   return [...new Set(all)]
 }
 
@@ -47,7 +47,10 @@ export function resolveRequest(r: ReplayRequestSnapshot, env: EnvVar[]): ReplayR
     method: substitute(r.method, vars, missing),
     url: substitute(r.url, vars, missing),
     body: substitute(r.body, vars, missing),
-    headers: r.headers.map(([k, v]) => [substitute(k, vars, missing), substitute(v, vars, missing)])
+    headers: r.headers.map(([k, v]) => [substitute(k, vars, missing), substitute(v, vars, missing)]),
+    ...(r.bodyBase64 ? { bodyBase64: r.bodyBase64 } : {}),
+    ...(r.target ? { target: { ...r.target, host: substitute(r.target.host, vars, missing) } } : {}),
+    ...(r.options ? { options: { ...r.options } } : {})
   }
   if (missing.size) throw new Error(`Undefined variable${missing.size > 1 ? 's' : ''}: ${[...missing].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
   return out

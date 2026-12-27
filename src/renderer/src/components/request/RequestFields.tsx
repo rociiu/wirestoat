@@ -175,7 +175,13 @@ export function RequestFields({
             spellCheck={false}
             onChange={(e) => {
               setRaw(e.target.value)
-              onChange(parseRawRequest(e.target.value, value.url))
+              const parsed = parseRawRequest(e.target.value, value.url, value.target ? { preserveTarget: value.target } : undefined)
+              onChange({
+                ...parsed,
+                ...(value.target ? { target: value.target } : {}),
+                ...(value.options ? { options: value.options } : {}),
+                ...(value.bodyBase64 && parsed.body === value.body ? { bodyBase64: value.bodyBase64 } : {})
+              })
             }}
           />
         )}

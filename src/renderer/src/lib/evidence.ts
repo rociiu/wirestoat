@@ -1,4 +1,5 @@
 import type { BrowserSession, Evidence, EvidenceInput, NetworkRequest, ReplayAttempt, WsFrame } from '@shared/types'
+import type { AuthzEntry } from '@shared/authz'
 import type { Endpoint } from '@shared/endpoints'
 import type { Observation } from '@shared/observations'
 import { identityMatrix } from '@shared/identity'
@@ -6,6 +7,7 @@ import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useReplay, type ReplayItem } from '@/replayStore'
 import { useNet } from '@/netStore'
+import { useAuthz } from '@/authzStore'
 import { saveToNotebook } from '@/notebookStore'
 import { revealRequest } from './actions'
 import { statusText } from './requests'
@@ -66,6 +68,14 @@ export function saveSession(s: BrowserSession): void {
   saveToNotebook({ kind: 'session', sessionId: s.id, summary: sessionSummary(s) }, `Found as ${s.name}`)
 }
 
+export function saveAuthzEntry(e: AuthzEntry): void {
+  const results = e.cells.map((c) => `${c.targetName} ${c.status ?? 'ERR'} (${c.verdict})`).join(' · ')
+  saveToNotebook(
+    { kind: 'authz', entryId: e.id, summary: `${e.method} ${e.path}: ${e.baselineSessionName} ${e.baselineStatus} vs ${results}` },
+    `Broken access control on ${e.method} ${e.path}`
+  )
+}
+
 function pathOf(url: string | undefined): string {
   try {
     return url ? new URL(url).pathname : ''
@@ -112,6 +122,13 @@ export function openEvidence(e: Evidence): boolean {
       if (!ui.sessions.some((s) => s.id === e.sessionId)) return false
       ui.openSettings('identities')
       return true
+    case 'authz': {
+      const authz = useAuthz.getState()
+      if (!authz.entries.some((x) => x.id === e.entryId)) return false
+      authz.select(e.entryId)
+      ui.showWorkspace('authz')
+      return true
+    }
     case 'screenshot':
       return true
   }

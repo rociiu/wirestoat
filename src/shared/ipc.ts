@@ -1,5 +1,8 @@
 import type { Observation } from './observations'
-import type { InterceptState } from './intercept'
+import type { TransformOp } from './decode'
+import type { InterceptResponseSnapshot, InterceptStage, InterceptState } from './intercept'
+import type { AuthzConfig, AuthzState } from './authz'
+import type { IdentityConfig } from './identity'
 import type { EnvVar } from './env'
 import type { Rule } from './rules'
 import type { SiteStatus, SiteStatusMap } from './sites'
@@ -21,15 +24,20 @@ import type {
   IntruderRun,
   IntruderRunSummary,
   NetworkRequest,
+  NetworkSettings,
   Project,
   ProjectStats,
   Sequence,
+  SequenceOptions,
+  SequenceRunRecord,
   SequenceStep,
   SequenceRunProgress,
   ReplayAttempt,
   ReplayRequest,
   ReplayRequestSnapshot,
   ScopeRule,
+  WsClientConnection,
+  WsClientEvent,
   WsFrame
 } from './types'
 
@@ -89,12 +97,15 @@ export interface TracebitApi {
     /** Passive observations over captured traffic (and cached bodies). */
     observations(): Promise<Observation[]>
     searchBodies(query: string): Promise<BodyMatch[]>
+    /** Import a HAR 1.2 archive via native file dialog. Returns count imported, or null if cancelled. */
+    importHar(): Promise<{ count: number } | null>
   }
   replay: {
     create(opts: { fromRequestId?: string; request?: ReplayRequestSnapshot; name?: string }): Promise<ReplayRequest>
     update(id: string, patch: { name?: string; request?: ReplayRequestSnapshot }): Promise<void>
     remove(id: string): Promise<void>
     send(id: string, request: ReplayRequestSnapshot): Promise<ReplayAttempt>
+    cancel(id: string): Promise<void>
     attempts(id: string): Promise<ReplayAttempt[]>
     /** Replay As: one attempt per identity (null = no credentials). */
     sendAs(id: string, request: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]>
@@ -108,6 +119,23 @@ export interface TracebitApi {
     /** A past run with its full results, or undefined if gone. */
     run(id: string): Promise<IntruderRun | undefined>
     deleteRun(id: string): Promise<void>
+    /** Load a newline-separated `.txt` test-data file via native file dialog. */
+    loadListFile(): Promise<{ name: string; lines: string[] } | null>
+  }
+  decoder: {
+    /** Run an async crypto/compression step (hash, HMAC, gzip/deflate) in main process. */
+    runStep(op: TransformOp, input: string, arg?: string): Promise<string>
+    /** Sign a JWT with standard HMAC-SHA256 (HS256) using a user-supplied secret. */
+    signJwtHs256(headerJson: string, payloadJson: string, secret: string): Promise<string>
+    /** Verify an HS256 JWT signature with a user-supplied secret. */
+    verifyJwtHs256(token: string, secret: string): Promise<{ valid: boolean; reason: string }>
+  }
+  wsClient: {
+    list(): Promise<WsClientConnection[]>
+    frames(connectionId: string): Promise<WsFrame[]>
+    connect(url: string, opts?: { sessionId?: string; subprotocol?: string }): Promise<WsClientConnection>
+    send(connectionId: string, data: string, binary?: boolean): Promise<WsFrame>
+    close(connectionId: string): Promise<void>
   }
   env: {
     get(): Promise<EnvVar[]>
@@ -125,26 +153,47 @@ export interface TracebitApi {
   browser: {
     /** Pop the persistent browser into its own window, or re-dock it. Page state is preserved. */
     setDetached(on: boolean): Promise<void>
+    /** Trust TLS certificate errors for `host` (e.g. staging/self-signed) and reload affected tabs. */
+    allowCertHost(host: string): Promise<void>
+  }
+  network: {
+    get(): Promise<NetworkSettings>
+    set(settings: NetworkSettings): Promise<NetworkSettings>
   }
   sequence: {
     list(): Promise<Sequence[]>
     create(name: string): Promise<Sequence>
-    update(id: string, patch: { name?: string; steps?: SequenceStep[] }): Promise<Sequence | undefined>
+    update(id: string, patch: { name?: string; steps?: SequenceStep[]; options?: SequenceOptions }): Promise<Sequence | undefined>
     remove(id: string): Promise<void>
     /** Run a sequence; steps stream back over `on.sequence`. Returns the run id. */
     run(id: string): Promise<string>
     stop(runId: string): Promise<void>
+    /** Past sequence runs for this project, newest first. */
+    runs(sequenceId?: string): Promise<SequenceRunRecord[]>
+    deleteRun(id: string): Promise<void>
+    /** Merge a map of extracted variables into the active project's Environment. */
+    exportVarsToEnv(vars: Record<string, string>): Promise<EnvVar[]>
   }
   intercept: {
     state(): Promise<InterceptState>
-    set(patch: { enabled?: boolean; onlyInScope?: boolean }): Promise<InterceptState>
-    /** Forward a held request, optionally edited. */
-    forward(id: string, edited?: ReplayRequestSnapshot): Promise<void>
-    drop(id: string): Promise<void>
+    set(patch: { enabled?: boolean; onlyInScope?: boolean; stage?: InterceptStage }): Promise<InterceptState>
+    /** Forward a held request or response, optionally edited. */
+    forward(id: string, edited?: ReplayRequestSnapshot, editedResponse?: InterceptResponseSnapshot): Promise<void>
+    /** Drop a held item, or fulfill it with a custom mock response. */
+    drop(id: string, mockResponse?: InterceptResponseSnapshot): Promise<void>
     forwardAll(): Promise<void>
   }
   identity: {
     preview(url: string): Promise<IdentityAuthPreview[]>
+    getConfig(): Promise<IdentityConfig>
+    setConfig(config: IdentityConfig): Promise<IdentityConfig>
+  }
+  authz: {
+    state(): Promise<AuthzState>
+    setConfig(patch: Partial<AuthzConfig>): Promise<AuthzState>
+    clear(): Promise<AuthzState>
+    retest(entryId: string): Promise<void>
+    testRequest(requestId: string): Promise<void>
   }
   notes: {
     list(): Promise<Note[]>
@@ -178,9 +227,11 @@ export interface TracebitApi {
     shortcut(cb: (name: ShortcutName) => void): () => void
     decoder(cb: (text: string) => void): () => void
     ws(cb: (batch: WsFrame[]) => void): () => void
+    wsClient(cb: (event: WsClientEvent) => void): () => void
     intruder(cb: (progress: IntruderProgress) => void): () => void
     intercept(cb: (state: InterceptState) => void): () => void
     sequence(cb: (progress: SequenceRunProgress) => void): () => void
+    authz(cb: (state: AuthzState) => void): () => void
   }
 }
 
@@ -204,9 +255,11 @@ export const CH = {
   shortcut: 'tracebit:shortcut',
   decoder: 'tracebit:decoder',
   ws: 'tracebit:ws',
+  wsClient: 'tracebit:wsClient',
   intruder: 'tracebit:intruder',
   intercept: 'tracebit:intercept',
-  sequence: 'tracebit:sequence'
+  sequence: 'tracebit:sequence',
+  authz: 'tracebit:authz'
 } as const
 
 /** Request/response methods exposed through the preload bridge (allow-list). */
@@ -217,16 +270,21 @@ export const INVOKE_METHODS = [
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
   'tab.reload', 'tab.stop', 'tab.setSession',
-  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.searchBodies',
-  'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.attempts', 'replay.sendAs',
-  'intruder.start', 'intruder.stop', 'intruder.runs', 'intruder.run', 'intruder.deleteRun',
+  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.searchBodies', 'traffic.importHar',
+  'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.cancel', 'replay.attempts', 'replay.sendAs',
+  'intruder.start', 'intruder.stop', 'intruder.runs', 'intruder.run', 'intruder.deleteRun', 'intruder.loadListFile',
+  'decoder.runStep', 'decoder.signJwtHs256', 'decoder.verifyJwtHs256',
+  'wsClient.list', 'wsClient.frames', 'wsClient.connect', 'wsClient.send', 'wsClient.close',
   'env.get', 'env.set',
   'rules.get', 'rules.set',
+  'network.get', 'network.set',
   'sites.get', 'sites.set',
-  'browser.setDetached',
+  'browser.setDetached', 'browser.allowCertHost',
   'sequence.list', 'sequence.create', 'sequence.update', 'sequence.remove', 'sequence.run', 'sequence.stop',
+  'sequence.runs', 'sequence.deleteRun', 'sequence.exportVarsToEnv',
   'intercept.state', 'intercept.set', 'intercept.forward', 'intercept.drop', 'intercept.forwardAll',
-  'identity.preview',
+  'identity.preview', 'identity.getConfig', 'identity.setConfig',
+  'authz.state', 'authz.setConfig', 'authz.clear', 'authz.retest', 'authz.testRequest',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
   'notebook.remove', 'notebook.screenshot',
   'notes.list', 'notes.create', 'notes.update', 'notes.addLink', 'notes.removeLink', 'notes.remove',

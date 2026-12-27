@@ -30,15 +30,20 @@ describe('Workspace', () => {
 
   it('normalises and de-duplicates scope rules', () => {
     const w = make()
-    w.addScope('https://API.Example.com/path', 'include')
+    w.addScope('  API.Example.com  ', 'include')
     w.addScope('api.example.com', 'include')
+    w.addScope('HTTPS://API.Example.com/path', 'include')
     w.addScope('   ', 'include')
     w.addScope('api.example.com', 'exclude')
-    expect(w.scope.map((r) => `${r.kind}:${r.pattern}`)).toEqual(['include:api.example.com', 'exclude:api.example.com'])
+    expect(w.scope.map((r) => `${r.kind}:${r.pattern}`)).toEqual([
+      'include:api.example.com',
+      'include:https://api.example.com/path',
+      'exclude:api.example.com'
+    ])
     w.updateScope({ ...w.scope[0], enabled: false })
     expect(w.scope[0].enabled).toBe(false)
     w.removeScope(w.scope[0].id)
-    expect(w.scope).toHaveLength(1)
+    expect(w.scope).toHaveLength(2)
   })
 
   it('never removes the last session and can delete a project', () => {

@@ -1,16 +1,198 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { base64UrlDecode, decodeJwt, findJwt } from '@shared/jwt'
+import { ASYNC_OPS, runSyncTransform, TRANSFORM_GROUPS, type TransformOp, type TransformStep } from '@shared/decode'
 import { prettyJson } from '@shared/pretty'
-import { CodeView } from '@/components/CodeView'
+import { setHeader } from '@shared/http'
 import { copyText } from '@/lib/clipboard'
 import { useDecoder } from '@/decoderStore'
+import { useReplay, ipcMessage } from '@/replayStore'
+import { useUi } from '@/store'
+import { randomId } from '@/lib/id'
+import { Icon } from '@/components/Icon'
 
-function hex(bytes: Uint8Array, max = 64): string {
+function hex(bytes: Uint8Array, max = 48): string {
   const shown = [...bytes.slice(0, max)].map((b) => b.toString(16).padStart(2, '0')).join(' ')
   return bytes.length > max ? `${shown} …` : shown
 }
 
-function JwtOutput({ token }: { token: string }) {
+function opLabel(op: TransformOp): string {
+  for (const g of TRANSFORM_GROUPS) {
+    const f = g.ops.find((o) => o.op === op)
+    if (f) return f.label
+  }
+  return op
+}
+
+function opArgLabel(op: TransformOp): string | undefined {
+  for (const g of TRANSFORM_GROUPS) {
+    const f = g.ops.find((o) => o.op === op)
+    if (f) return f.needsArg
+  }
+  return undefined
+}
+
+/** Step-by-step bidirectional encoding / decoding / compression / hashing pipeline. */
+function PipelineWorkbench({ input, onUseAsInput }: { input: string; onUseAsInput: (text: string) => void }) {
+  const [steps, setSteps] = useState<TransformStep[]>([{ id: randomId(), op: 'base64Decode' }])
+  const [outputs, setOutputs] = useState<Array<{ value: string; error?: string }>>([])
+
+  useEffect(() => {
+    let live = true
+    const runAll = async () => {
+      const next: Array<{ value: string; error?: string }> = []
+      let cur = input
+      for (const s of steps) {
+        try {
+          if (ASYNC_OPS.has(s.op)) cur = await window.tracebit.decoder.runStep(s.op, cur, s.arg ?? '')
+          else cur = runSyncTransform(s.op, cur)
+          next.push({ value: cur })
+        } catch (e) {
+          const msg = ipcMessage(e)
+          next.push({ value: '', error: msg })
+          break
+        }
+      }
+      if (live) setOutputs(next)
+    }
+    void runAll()
+    return () => {
+      live = false
+    }
+  }, [input, steps])
+
+  const addStep = (op: TransformOp) => setSteps((prev) => [...prev, { id: randomId(), op }])
+  const updateStep = (id: string, patch: Partial<TransformStep>) =>
+    setSteps((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
+  const removeStep = (id: string) => setSteps((prev) => prev.filter((s) => s.id !== id))
+  const moveStep = (i: number, dir: -1 | 1) => {
+    const j = i + dir
+    if (j < 0 || j >= steps.length) return
+    setSteps((prev) => {
+      const next = prev.slice()
+      ;[next[i], next[j]] = [next[j], next[i]]
+      return next
+    })
+  }
+
+  const final = outputs.length === steps.length ? outputs[outputs.length - 1] : outputs[outputs.length - 1]
+  const finalValue = final && !final.error ? final.value : ''
+
+  return (
+    <div className="dec-pipe">
+      <div className="dec-steps-bar">
+        <span className="muted small">Pipeline ({steps.length} step{steps.length === 1 ? '' : 's'})</span>
+        <select
+          className="select sm"
+          value=""
+          aria-label="Add transform step"
+          onChange={(e) => {
+            if (e.target.value) addStep(e.target.value as TransformOp)
+            e.target.value = ''
+          }}
+        >
+          <option value="">+ Add step…</option>
+          {TRANSFORM_GROUPS.map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              {g.ops.map((o) => (
+                <option key={o.op} value={o.op}>
+                  {o.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <span className="grow" />
+        <button className="btn xs ghost" disabled={!steps.length} onClick={() => setSteps([])}>
+          Clear steps
+        </button>
+      </div>
+
+      {steps.length === 0 ? (
+        <div className="muted pad">Add a transform step above (Base64, URL, Hex, HTML, Unicode, Gzip, SHA-256, HMAC…).</div>
+      ) : (
+        <div className="dec-step-list">
+          {steps.map((s, i) => {
+            const res = outputs[i]
+            const argPlaceholder = opArgLabel(s.op)
+            return (
+              <div className="dec-step-card" key={s.id}>
+                <div className="dec-step-head">
+                  <span className="seq-num">{i + 1}</span>
+                  <select
+                    className="select sm"
+                    value={s.op}
+                    onChange={(e) => updateStep(s.id, { op: e.target.value as TransformOp })}
+                    aria-label={`Step ${i + 1} operation`}
+                  >
+                    {TRANSFORM_GROUPS.map((g) => (
+                      <optgroup key={g.label} label={g.label}>
+                        {g.ops.map((o) => (
+                          <option key={o.op} value={o.op}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  {argPlaceholder && (
+                    <input
+                      className="input sm mono grow"
+                      value={s.arg ?? ''}
+                      placeholder={argPlaceholder}
+                      spellCheck={false}
+                      onChange={(e) => updateStep(s.id, { arg: e.target.value })}
+                    />
+                  )}
+                  <span className="grow" />
+                  <button className="icon-btn sm" disabled={i === 0} title="Move up" onClick={() => moveStep(i, -1)}>
+                    <Icon name="chevron" size={11} />
+                  </button>
+                  <button className="icon-btn sm seq-down" disabled={i === steps.length - 1} title="Move down" onClick={() => moveStep(i, 1)}>
+                    <Icon name="chevron" size={11} />
+                  </button>
+                  <button className="icon-btn sm" title="Remove step" onClick={() => removeStep(s.id)}>
+                    <Icon name="close" size={11} />
+                  </button>
+                </div>
+                {res?.error ? (
+                  <div className="notice err">{res.error}</div>
+                ) : res ? (
+                  <pre className="dec-step-out selectable" title={opLabel(s.op)}>
+                    {res.value || <span className="muted">(empty)</span>}
+                  </pre>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {steps.length > 0 && !final?.error && (
+        <div className="dec-final">
+          <div className="sec-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            Final Output ({finalValue.length} chars)
+            <span className="grow" />
+            <button className="btn xs" disabled={!finalValue} onClick={() => onUseAsInput(finalValue)}>
+              Use as Input
+            </button>
+            <button className="btn xs primary" disabled={!finalValue} onClick={() => copyText(finalValue, 'Output copied')}>
+              <Icon name="copy" size={11} /> Copy
+            </button>
+          </div>
+          <pre className="dec-step-out final selectable">{finalValue}</pre>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Standard JWT Inspector & HS256 Sign/Verify Editor. */
+function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: (next: string) => void }) {
+  const notify = useUi((s) => s.notify)
+  const activeReplay = useReplay((s) => s.items.find((i) => i.replay.id === s.activeId))
+  const setDraft = useReplay((s) => s.setDraft)
+  const showWorkspace = useUi((s) => s.showWorkspace)
+
   const decoded = useMemo(() => {
     try {
       return { ok: true as const, value: decodeJwt(token) }
@@ -19,26 +201,125 @@ function JwtOutput({ token }: { token: string }) {
     }
   }, [token])
 
+  const [headerText, setHeaderText] = useState('')
+  const [payloadText, setPayloadText] = useState('')
+  const [secret, setSecret] = useState('')
+  const [verifyResult, setVerifyResult] = useState<{ valid: boolean; reason: string } | null>(null)
+  const [signError, setSignError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (decoded.ok) {
+      setHeaderText(prettyJson(decoded.value.headerRaw))
+      setPayloadText(prettyJson(decoded.value.payloadRaw))
+      setVerifyResult(null)
+      setSignError(null)
+    }
+  }, [token]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSign = async () => {
+    setSignError(null)
+    try {
+      const signed = await window.tracebit.decoder.signJwtHs256(headerText, payloadText, secret)
+      onUpdateToken(signed)
+      setVerifyResult({ valid: true, reason: 'Signed with HS256' })
+      notify('JWT signed with HS256')
+    } catch (e) {
+      setSignError(ipcMessage(e))
+    }
+  }
+
+  const handleVerify = async () => {
+    setSignError(null)
+    try {
+      const res = await window.tracebit.decoder.verifyJwtHs256(token, secret)
+      setVerifyResult(res)
+    } catch (e) {
+      setVerifyResult({ valid: false, reason: ipcMessage(e) })
+    }
+  }
+
+  const applyToRepeater = () => {
+    if (!activeReplay) return notify('Open a Repeater tab first')
+    const draft = activeReplay.draft
+    const existingJwt = findJwt(draft.headers.map(([, v]) => v).join('\n'))
+    let nextDraft = draft
+    if (existingJwt) {
+      const headers = draft.headers.map(([k, v]): [string, string] => [k, v.includes(existingJwt) ? v.replace(existingJwt, token) : v])
+      nextDraft = { ...draft, headers }
+    } else if (findJwt(draft.body)) {
+      const bodyJwt = findJwt(draft.body)!
+      nextDraft = { ...draft, body: draft.body.replace(bodyJwt, token) }
+    } else {
+      nextDraft = { ...draft, headers: setHeader(draft.headers, 'Authorization', `Bearer ${token}`) }
+    }
+    setDraft(activeReplay.replay.id, nextDraft)
+    showWorkspace('replay', 'requests')
+    notify(`Applied JWT to Repeater “${activeReplay.replay.name}”`)
+  }
+
   if (!decoded.ok) return <div className="notice err">Not a valid JWT: {decoded.error}</div>
   const d = decoded.value
   const sigBytes = d.signature ? base64UrlDecode(d.signature) : new Uint8Array()
+
   return (
     <div className="jwt-out">
-      <div className="warn-banner">Decoding does <b>NOT</b> mean signature verification. Tracebit does not verify this token.</div>
-      {d.notes.map((n) => <div key={n} className="notice">{n}</div>)}
+      <div className="jwt-toolbar">
+        <input
+          className="input sm mono grow"
+          type="password"
+          value={secret}
+          placeholder="HS256 secret (for signing or verifying)"
+          spellCheck={false}
+          onChange={(e) => setSecret(e.target.value)}
+        />
+        <button className="btn sm" disabled={!secret} onClick={() => void handleVerify()}>
+          Verify HS256
+        </button>
+        <button className="btn sm primary" disabled={!secret} onClick={() => void handleSign()}>
+          Sign HS256
+        </button>
+        <button className="btn sm" disabled={!activeReplay} onClick={applyToRepeater} title={activeReplay ? `Update JWT in Repeater tab "${activeReplay.replay.name}"` : 'Open a Repeater tab first'}>
+          <Icon name="repeat" size={11} /> Apply to Repeater
+        </button>
+      </div>
 
-      <div className="sec-title">Header <button className="btn sm ghost" onClick={() => copyText(d.headerRaw, 'Header copied')}>Copy</button></div>
-      <CodeView text={prettyJson(d.headerRaw)} lang="json" />
+      {verifyResult && (
+        <div className={`notice${verifyResult.valid ? ' ok' : ' err'}`}>
+          {verifyResult.valid ? '✓ ' : '✗ '}
+          {verifyResult.reason}
+        </div>
+      )}
+      {signError && <div className="notice err">{signError}</div>}
+      {d.notes.map((n) => (
+        <div key={n} className="notice">
+          {n}
+        </div>
+      ))}
 
-      <div className="sec-title">Payload <button className="btn sm ghost" onClick={() => copyText(d.payloadRaw, 'Payload copied')}>Copy</button></div>
-      <CodeView text={prettyJson(d.payloadRaw)} lang="json" />
+      <div className="jwt-edit-grid">
+        <div>
+          <div className="sec-title">
+            Header (JSON) <button className="btn xs ghost" onClick={() => copyText(headerText, 'Header copied')}>Copy</button>
+          </div>
+          <textarea className="textarea jwt-json" value={headerText} spellCheck={false} onChange={(e) => setHeaderText(e.target.value)} />
+        </div>
+        <div>
+          <div className="sec-title">
+            Payload (JSON) <button className="btn xs ghost" onClick={() => copyText(payloadText, 'Payload copied')}>Copy</button>
+          </div>
+          <textarea className="textarea jwt-json" value={payloadText} spellCheck={false} onChange={(e) => setPayloadText(e.target.value)} />
+        </div>
+      </div>
+
       {d.times.length > 0 && (
         <table className="kv selectable times">
           <tbody>
             {d.times.map((t) => (
               <tr key={t.claim}>
                 <td className="k">{t.claim}</td>
-                <td className="v">{t.iso.replace('T', ' ').replace('.000Z', ' UTC')} <span className="muted">({t.relative})</span></td>
+                <td className="v">
+                  {t.iso.replace('T', ' ').replace('.000Z', ' UTC')} <span className="muted">({t.relative})</span>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -49,7 +330,9 @@ function JwtOutput({ token }: { token: string }) {
       {d.signature ? (
         <div className="sig selectable">
           <div className="mono">{d.signature}</div>
-          <div className="muted small">{d.signatureBytes} bytes · <span className="mono">{hex(sigBytes)}</span></div>
+          <div className="muted small">
+            {d.signatureBytes} bytes · <span className="mono">{hex(sigBytes)}</span>
+          </div>
         </div>
       ) : (
         <div className="muted pad">Empty signature (unsigned token).</div>
@@ -58,73 +341,66 @@ function JwtOutput({ token }: { token: string }) {
   )
 }
 
-function SimpleOutput({ input }: { input: string }) {
-  const b64 = useMemo(() => {
-    try {
-      const bytes = base64UrlDecode(input.trim())
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-      return text
-    } catch {
-      return null
-    }
-  }, [input])
-  const url = useMemo(() => {
-    try {
-      const out = decodeURIComponent(input.replace(/\+/g, ' '))
-      return out !== input ? out : null
-    } catch {
-      return null
-    }
-  }, [input])
-  return (
-    <div className="jwt-out">
-      <div className="sec-title">Base64 / Base64URL</div>
-      {b64 !== null ? <CodeView text={b64} lang="plain" /> : <div className="muted pad">Not valid base64 text.</div>}
-      <div className="sec-title">URL decoded</div>
-      {url !== null ? <CodeView text={url} lang="plain" /> : <div className="muted pad">Nothing to decode.</div>}
-    </div>
-  )
-}
-
 export function DecoderView() {
   const { input, setInput, autoDecode, setAutoDecode } = useDecoder()
-  const [decodedOnce, setDecodedOnce] = useState(false)
   const jwt = useMemo(() => findJwt(input), [input])
-  const show = jwt && (autoDecode || decodedOnce)
+  const [mode, setMode] = useState<'pipeline' | 'jwt'>(() => (jwt ? 'jwt' : 'pipeline'))
+
+  useEffect(() => {
+    if (autoDecode && jwt) {
+      setMode('jwt')
+      setAutoDecode(false)
+    }
+  }, [autoDecode, jwt, setAutoDecode])
+
+  const effectiveMode = mode === 'jwt' && jwt ? 'jwt' : mode
 
   return (
     <div className="decoder-view">
       <div className="dec-input">
         <div className="pane-title">
           Input
+          <div className="seg" style={{ marginLeft: 8 }}>
+            <button className={`btn xs${effectiveMode === 'pipeline' ? ' on' : ''}`} onClick={() => setMode('pipeline')}>
+              Pipeline
+            </button>
+            <button className={`btn xs${effectiveMode === 'jwt' ? ' on' : ''}`} onClick={() => setMode('jwt')}>
+              JWT Editor
+            </button>
+          </div>
           <span className="grow" />
           {jwt && <span className="badge in">JWT detected</span>}
-          <button className="btn sm" onClick={() => (setInput(''), setDecodedOnce(false), setAutoDecode(false))} disabled={!input}>Clear</button>
-          <button className="btn sm primary" disabled={!jwt} onClick={() => setDecodedOnce(true)} title={jwt ? '' : 'Paste a JWT to enable'}>
-            Decode JWT
+          <button className="btn sm" onClick={() => (setInput(''), setAutoDecode(false))} disabled={!input}>
+            Clear
           </button>
         </div>
         <textarea
           className="textarea"
           value={input}
           spellCheck={false}
-          placeholder="Paste a JWT (or text containing one — e.g. an Authorization header), or Base64 / URL-encoded text"
+          placeholder="Paste text to encode/decode/hash in the pipeline, or a JWT (e.g. an Authorization header) for the JWT Editor"
           onChange={(e) => {
             setInput(e.target.value)
-            setDecodedOnce(false)
             setAutoDecode(false)
           }}
         />
       </div>
       <div className="pane-scroll">
         {!input.trim() ? (
-          <div className="panel-empty">Send a value here from Storage, a request’s Cookies tab, the Authorization header, or selected text in the page.</div>
-        ) : show ? (
-          <JwtOutput token={jwt!} />
-        ) : jwt ? (
-          <div className="panel-empty"><div><p style={{ color: 'var(--text)' }}>JWT detected</p><button className="btn primary" onClick={() => setDecodedOnce(true)}>Decode JWT</button></div></div>
+          <div className="panel-empty">
+            Send a value here from Storage, a request’s Cookies tab, the Authorization header, or selected text in the page.
+          </div>
+        ) : effectiveMode === 'jwt' ? (
+          jwt ? (
+            <JwtWorkbench
+              token={jwt}
+              onUpdateToken={(next) => setInput(input.includes(jwt) ? input.replace(jwt, next) : next)}
+            />
+          ) : (
+            <div className="panel-empty">Paste a JWT into the Input box to inspect, verify, or sign it with HS256.</div>
+          )
         ) : (
-          <SimpleOutput input={input} />
+          <PipelineWorkbench input={input} onUseAsInput={setInput} />
         )}
       </div>
     </div>
