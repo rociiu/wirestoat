@@ -1,9 +1,8 @@
 # Tracebit
 
-**A security-first browser for authorized web application and API testing.**
+**A web application & API security testing workbench with a built-in Chromium browser.**
 
-Browse → observe → select request → inspect → replay → modify → compare — all inside one
-Chromium window, with no external proxy.
+Dashboard → Intercept → HTTP History → Sitemap → Repeater → Intruder → Auto-Authz → Comparer → Findings — all inside one local workspace, with an on-demand embedded browser (dockable beside any tool or popped out into its own window) and an optional local HTTP/HTTPS proxy.
 
 ![Tracebit: the page on the left, Traffic + Initiator on the right](docs/screenshots/network-initiator.png)
 

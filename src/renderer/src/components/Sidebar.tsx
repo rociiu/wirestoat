@@ -4,11 +4,14 @@ import { useTraffic } from '@/traffic'
 import { useReplay } from '@/replayStore'
 import { useIntruder, openIntruder } from '@/intruderStore'
 import { authzBypassCount, useAuthz } from '@/authzStore'
+import { useIntercept } from '@/interceptStore'
+import { activeRuleCount, useRules } from '@/rulesStore'
 import { useOast } from '@/oastStore'
 import { useNotebook } from '@/notebookStore'
 import { useNotes } from '@/notesStore'
+import { useSites } from '@/sitesStore'
 import { changeProject } from '@/lib/snapshot'
-import { siteOf } from '@shared/sites'
+import { buildSites, siteOf } from '@shared/sites'
 import { Icon, Logo } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
 
@@ -23,10 +26,22 @@ export function compactCount(n: number): string {
 
 const plural = (n: number, word: string) => `${compactCount(n)} ${word}${n === 1 ? '' : 's'}`
 
-/** Distinct sites in the current project's captured traffic. */
-function useSiteCount(): number {
+/** Distinct sites + untriaged site count in the current project's captured traffic. */
+function useSiteStats(): { total: number; discovered: number } {
   const version = useTraffic((s) => s.version)
+  const scope = useUi((s) => s.scope)
+  const status = useSites((s) => s.status)
   return useMemo(() => {
+    const sites = buildSites([...useTraffic.getState().map.values()], scope, status)
+    return { total: sites.length, discovered: sites.filter((s) => s.status === 'new').length }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version, scope, status])
+}
+
+function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
+  const { projects, project, projectStats, openDialog, openSettings, refreshProjectStats } = useUi()
+  const requests = useTraffic((s) => s.version && s.map.size)
+  const sites = useMemo(() => {
     const hosts = new Set<string>()
     for (const r of useTraffic.getState().map.values()) {
       const h = siteOf(r.url)
@@ -34,17 +49,10 @@ function useSiteCount(): number {
     }
     return hosts.size
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version])
-}
-
-function ProjectSwitcher() {
-  const { projects, project, projectStats, openDialog, openSettings, refreshProjectStats } = useUi()
-  const requests = useTraffic((s) => s.version && s.map.size)
-  const sites = useSiteCount()
+  }, [requests])
   const menu = useMenu()
   const api = window.tracebit
 
-  // Counts for the other projects come from the database; refresh whenever the menu opens.
   useEffect(() => {
     if (menu.isOpen) refreshProjectStats()
   }, [menu.isOpen, refreshProjectStats])
@@ -68,17 +76,25 @@ function ProjectSwitcher() {
 
   return (
     <>
-      <button className="project-switcher no-drag" onClick={(e) => menu.openBelow(e.currentTarget)} title="Switch project">
+      <button
+        className="project-switcher no-drag"
+        onClick={(e) => menu.openBelow(e.currentTarget)}
+        title={project ? `${project.name} — Switch project` : 'Switch project'}
+      >
         <span className="ps-icon">
-          <Icon name="globe" size={15} />
+          <Icon name="globe" size={14} />
         </span>
-        <span className="ps-text">
-          <span className="ps-name">{project?.name}</span>
-          <span className="ps-meta">
-            {plural(sites, 'site')} · {plural(requests, 'request')}
-          </span>
-        </span>
-        <Icon name="updown" size={12} />
+        {!collapsed && (
+          <>
+            <span className="ps-text">
+              <span className="ps-name">{project?.name}</span>
+              <span className="ps-meta">
+                {plural(sites, 'site')} · {plural(requests, 'request')}
+              </span>
+            </span>
+            <Icon name="updown" size={12} />
+          </>
+        )}
       </button>
       {menu.node(items)}
     </>
@@ -88,10 +104,11 @@ function ProjectSwitcher() {
 interface NavItem {
   label: string
   icon: IconName
-  /** Workspace (and sub-view) this item shows; omitted for items that run an action. */
   to?: { tab: WorkspaceTab; sub?: string }
   run?: () => void
   count?: number
+  badgeTone?: 'warn' | 'err' | 'ok' | 'accent'
+  dot?: 'live' | 'hold' | 'err'
   hint?: string
 }
 
@@ -99,8 +116,7 @@ function isActive(item: NavItem, tab: WorkspaceTab, subViews: SubViews): boolean
   if (!item.to || item.to.tab !== tab) return false
   if (!item.to.sub) return true
   const sub = subViews[tab] as string
-  // Traffic's Actions / WebSockets sub-views belong to the Traffic item.
-  if (tab === 'traffic' && item.to.sub === 'requests') return sub !== 'endpoints'
+  if (tab === 'traffic' && item.to.sub === 'requests') return true
   return sub === item.to.sub
 }
 
@@ -116,84 +132,224 @@ function goIntruder(): void {
 }
 
 export function Sidebar() {
-  const { workspaceTab, subViews, showWorkspace, openSettings, sessions } = useUi()
+  const {
+    workspaceTab,
+    subViews,
+    showWorkspace,
+    openSettings,
+    sessions,
+    tabs,
+    browserShown,
+    browserDetached,
+    sidebarCollapsed,
+    toggleSidebar
+  } = useUi()
   const requests = useTraffic((s) => s.version && s.map.size)
   const replays = useReplay((s) => s.items.length)
+  const authzEnabled = useAuthz((s) => s.config.enabled)
   const authzBypasses = useAuthz((s) => authzBypassCount(s.entries))
+  const intercept = useIntercept()
+  const activeRules = activeRuleCount(useRules((s) => s.rules))
   const oastHits = useOast((s) => s.callbacks.length)
   const findings = useNotebook((s) => s.findings.length)
   const notes = useNotes((s) => s.notes.length)
-  const sites = useSiteCount()
+  const siteStats = useSiteStats()
 
   const groups: Array<{ title: string; items: NavItem[] }> = [
     {
-      title: 'Workspace',
+      title: 'Overview',
       items: [
-        { label: 'Browser', icon: 'browser', to: { tab: 'browser' }, hint: 'Browser only (⌘\\)' },
-        { label: 'Traffic', icon: 'list', to: { tab: 'traffic', sub: 'requests' }, count: requests },
-        { label: 'Sitemap', icon: 'tree', to: { tab: 'sitemap' }, hint: 'Site → path → endpoint, inferred from traffic' },
-        { label: 'Findings', icon: 'flag', to: { tab: 'notebook' }, count: findings },
-        { label: 'Notes', icon: 'note', to: { tab: 'notes' }, count: notes },
-        { label: 'Page', icon: 'page', to: { tab: 'page' }, hint: 'Overview, observations and storage of the current page' }
+        { label: 'Dashboard', icon: 'dashboard', to: { tab: 'dashboard' }, hint: 'Engagement command center & live engine status' }
+      ]
+    },
+    {
+      title: 'Proxy',
+      items: [
+        {
+          label: 'Intercept',
+          icon: 'intercept',
+          to: { tab: 'intercept' },
+          count: intercept.queue.length || undefined,
+          badgeTone: intercept.queue.length ? 'warn' : undefined,
+          dot: intercept.enabled ? 'hold' : undefined,
+          hint: 'Pause, edit, mock, or drop live requests & responses (⌘I)'
+        },
+        {
+          label: 'HTTP History',
+          icon: 'list',
+          to: { tab: 'traffic', sub: 'requests' },
+          count: requests,
+          hint: 'Captured HTTP requests, Actions, Endpoints, WebSockets & JS Recon'
+        },
+        {
+          label: 'Match & Replace',
+          icon: 'sliders',
+          to: { tab: 'rules' },
+          count: activeRules || undefined,
+          badgeTone: activeRules ? 'accent' : undefined,
+          hint: 'Rewrite live browser and tool requests/responses'
+        }
+      ]
+    },
+    {
+      title: 'Target',
+      items: [
+        { label: 'Sitemap', icon: 'tree', to: { tab: 'sitemap' }, hint: 'Site → path → endpoint tree inferred from traffic' },
+        {
+          label: 'Sites',
+          icon: 'server',
+          to: { tab: 'sites' },
+          count: siteStats.total,
+          badgeTone: siteStats.discovered ? 'accent' : undefined,
+          hint: 'Discovered hosts, scope status, and triage'
+        }
       ]
     },
     {
       title: 'Testing',
       items: [
-        { label: 'Repeater', icon: 'repeat', to: { tab: 'replay', sub: 'requests' }, count: replays },
-        { label: 'Intruder', icon: 'target', to: { tab: 'intruder' }, run: goIntruder, hint: 'Send a request once per payload' },
-        { label: 'Authz', icon: 'shield', to: { tab: 'authz' }, count: authzBypasses, hint: 'Live background authorization testing (Auto-Authz)' },
-        { label: 'Automate', icon: 'bolt', to: { tab: 'automate' }, hint: 'Chain requests, passing values forward' }
+        { label: 'Repeater', icon: 'repeat', to: { tab: 'replay', sub: 'requests' }, count: replays, hint: 'Manually craft, modify, and resend requests' },
+        { label: 'Intruder', icon: 'target', to: { tab: 'intruder' }, run: goIntruder, hint: 'Parameterized fuzzing & payload runner' },
+        {
+          label: 'Authz',
+          icon: 'shield',
+          to: { tab: 'authz' },
+          count: authzBypasses || undefined,
+          badgeTone: authzBypasses ? 'err' : undefined,
+          dot: authzBypasses ? 'err' : authzEnabled ? 'live' : undefined,
+          hint: 'Live background authorization testing (Auto-Authz)'
+        },
+        { label: 'Automate', icon: 'bolt', to: { tab: 'automate' }, hint: 'Multi-step request sequences & login macros' }
       ]
     },
     {
-      title: 'Utilities',
+      title: 'Tools',
       items: [
-        { label: 'Decoder', icon: 'code', to: { tab: 'decoder' } },
-        { label: 'Comparer', icon: 'diff', to: { tab: 'replay', sub: 'compare' } },
-        { label: 'OAST', icon: 'radio', to: { tab: 'oast' }, count: oastHits, hint: 'BYO callback / webhook monitor' }
+        { label: 'Comparer', icon: 'diff', to: { tab: 'compare' }, hint: 'Visual & structural diff for HTTP responses' },
+        { label: 'Decoder', icon: 'code', to: { tab: 'decoder' }, hint: 'Chained encode/decode/hash pipeline & JWT workbench' },
+        {
+          label: 'OAST',
+          icon: 'radio',
+          to: { tab: 'oast' },
+          count: oastHits || undefined,
+          badgeTone: oastHits ? 'warn' : undefined,
+          hint: 'BYO out-of-band callback / webhook monitor'
+        }
       ]
     },
     {
-      title: 'Project',
+      title: 'Organize',
       items: [
-        { label: 'Sites', icon: 'server', to: { tab: 'sites' }, count: sites },
-        { label: 'Sessions', icon: 'users', run: () => openSettings('identities'), count: sessions.length, hint: 'Browser identities' },
-        { label: 'Settings', icon: 'settings', run: () => openSettings('scope'), hint: 'Scope, identities and project' }
+        { label: 'Findings', icon: 'flag', to: { tab: 'notebook' }, count: findings, hint: 'Structured vulnerability records & redacted report export' },
+        { label: 'Notes', icon: 'note', to: { tab: 'notes' }, count: notes, hint: 'Linked investigation notes' }
+      ]
+    },
+    {
+      title: 'Browser',
+      items: [
+        {
+          label: 'Browser',
+          icon: 'browser',
+          to: { tab: 'browser' },
+          count: tabs.length > 1 ? tabs.length : undefined,
+          dot: browserShown || browserDetached || workspaceTab === 'browser' ? 'live' : undefined,
+          hint: 'Embedded Chromium browser — full view (⌘\\) or dock beside tools (⌘B)'
+        },
+        {
+          label: 'Page Inspector',
+          icon: 'page',
+          to: { tab: 'page' },
+          hint: 'Overview, passive observations, storage, and DOM/postMessage of the active browser tab'
+        }
       ]
     }
   ]
 
   return (
-    <nav className="sidebar">
+    <nav className={`sidebar${sidebarCollapsed ? ' collapsed' : ''}`} aria-label="Workbench navigation">
       <div className="sb-brand drag">
-        <Logo size={20} />
-        <span>Tracebit</span>
+        {!sidebarCollapsed && (
+          <>
+            <Logo size={18} />
+            <span className="sb-brand-name">Tracebit</span>
+            <button
+              className="icon-btn sm sb-collapse no-drag"
+              onClick={toggleSidebar}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+            >
+              <Icon name="sidebar" size={13} />
+            </button>
+          </>
+        )}
       </div>
-      <ProjectSwitcher />
+      {sidebarCollapsed && (
+        <button
+          className="sb-expand-btn no-drag"
+          onClick={toggleSidebar}
+          aria-label="Expand sidebar"
+          title="Expand sidebar"
+        >
+          <Icon name="sidebar" size={14} />
+        </button>
+      )}
+      <ProjectSwitcher collapsed={sidebarCollapsed} />
       <div className="sb-scroll">
         {groups.map((g) => (
           <div className="sb-group" key={g.title}>
-            <div className="sb-title">{g.title}</div>
+            {!sidebarCollapsed && <div className="sb-title">{g.title}</div>}
             {g.items.map((item) => {
               const active = isActive(item, workspaceTab, subViews)
               return (
                 <button
                   key={item.label}
                   className={`sb-item${active ? ' on' : ''}`}
-                  title={item.hint}
+                  title={collapsedTitle(sidebarCollapsed, item.label, item.hint)}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => (item.run ? item.run() : item.to && showWorkspace(item.to.tab, item.to.sub as never))}
                 >
-                  <Icon name={item.icon} size={14} />
-                  <span className="label">{item.label}</span>
-                  {!!item.count && <span className="count">{compactCount(item.count)}</span>}
+                  <span className="sb-icon-wrap">
+                    <Icon name={item.icon} size={14} />
+                    {item.dot && <span className={`sb-dot ${item.dot}`} />}
+                  </span>
+                  {!sidebarCollapsed && <span className="label">{item.label}</span>}
+                  {!sidebarCollapsed && !!item.count && (
+                    <span className={`count${item.badgeTone ? ` tone-${item.badgeTone}` : ''}`}>{compactCount(item.count)}</span>
+                  )}
                 </button>
               )
             })}
           </div>
         ))}
       </div>
+      <div className="sb-foot">
+        <button
+          className="sb-item"
+          onClick={() => openSettings('identities')}
+          title={collapsedTitle(sidebarCollapsed, 'Identities', 'Isolated browser identities & auth rules')}
+        >
+          <span className="sb-icon-wrap">
+            <Icon name="users" size={14} />
+          </span>
+          {!sidebarCollapsed && <span className="label">Identities</span>}
+          {!sidebarCollapsed && sessions.length > 0 && <span className="count">{sessions.length}</span>}
+        </button>
+        <button
+          className="sb-item"
+          onClick={() => openSettings('scope')}
+          title={collapsedTitle(sidebarCollapsed, 'Settings', 'Scope, identities, environment, network & appearance')}
+        >
+          <span className="sb-icon-wrap">
+            <Icon name="settings" size={14} />
+          </span>
+          {!sidebarCollapsed && <span className="label">Settings</span>}
+        </button>
+      </div>
     </nav>
   )
+}
+
+function collapsedTitle(collapsed: boolean, label: string, hint?: string): string | undefined {
+  if (!collapsed) return hint
+  return hint ? `${label} — ${hint}` : label
 }

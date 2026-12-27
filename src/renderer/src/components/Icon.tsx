@@ -140,6 +140,46 @@ const paths: Record<string, ReactNode> = {
       <circle cx="8" cy="8" r="2" />
       <path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2" />
     </>
+  ),
+  dashboard: (
+    <>
+      <rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1" />
+      <rect x="9" y="2.2" width="4.8" height="4.8" rx="1" />
+      <rect x="2.2" y="9" width="4.8" height="4.8" rx="1" />
+      <rect x="9" y="9" width="4.8" height="4.8" rx="1" />
+    </>
+  ),
+  intercept: (
+    <>
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="M6.4 5.5v5M9.6 5.5v5" />
+    </>
+  ),
+  sliders: (
+    <>
+      <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+      <circle cx="5.5" cy="4.5" r="1.4" fill="var(--bg)" />
+      <circle cx="10.5" cy="8" r="1.4" fill="var(--bg)" />
+      <circle cx="6.5" cy="11.5" r="1.4" fill="var(--bg)" />
+    </>
+  ),
+  sidebar: (
+    <>
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <path d="M6 2.5v11" />
+    </>
+  ),
+  popout: (
+    <>
+      <path d="M9 2.5h4.5V7M13.5 2.5 7.8 8.2" />
+      <path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3" />
+    </>
+  ),
+  import: (
+    <>
+      <path d="M8 2.5v7.5M5 7.2 8 10.2l3-3" />
+      <path d="M3 11.5v1.2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1.2" />
+    </>
   )
 }
 

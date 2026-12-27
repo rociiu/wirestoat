@@ -35,8 +35,11 @@ function commands(): Command[] {
   const host = actions.currentHost()
   const api = window.tracebit
   const out: Command[] = [
-    { group: 'Go to', label: 'Requests', detail: 'Traffic', run: () => ui.showWorkspace('traffic', 'requests') },
+    { group: 'Go to', label: 'Dashboard', detail: 'Engagement command center & engines', run: () => ui.showWorkspace('dashboard') },
+    { group: 'Go to', label: 'Intercept', detail: 'Pause & tamper live requests/responses', hint: '⌘I', run: () => ui.showWorkspace('intercept') },
+    { group: 'Go to', label: 'HTTP History', detail: 'Captured traffic', run: () => ui.showWorkspace('traffic', 'requests') },
     { group: 'Go to', label: 'Actions', detail: 'Traffic grouped by what you did', run: () => ui.showWorkspace('traffic', 'actions') },
+    { group: 'Go to', label: 'Match & Replace', detail: 'Rewrite live & tool traffic', run: () => ui.showWorkspace('rules') },
     { group: 'Go to', label: 'Sitemap', detail: 'Site → path → endpoint', run: () => ui.showWorkspace('sitemap') },
     { group: 'Go to', label: 'Endpoints', detail: 'API map (flat)', run: () => ui.showWorkspace('traffic', 'endpoints') },
     { group: 'Go to', label: 'WebSockets', detail: 'Connections and messages', run: () => ui.showWorkspace('traffic', 'websockets') },
@@ -45,17 +48,17 @@ function commands(): Command[] {
     { group: 'Go to', label: 'Authz', detail: 'Live Auto-Authz authorization matrix', run: () => ui.showWorkspace('authz') },
     { group: 'Go to', label: 'OAST', detail: 'BYO callback / webhook inbox', run: () => ui.showWorkspace('oast') },
     { group: 'Go to', label: 'DOM & postMessage', detail: 'Opt-in per-tab DOM & postMessage inspector', run: () => ui.showWorkspace('page', 'dom') },
-    { group: 'Go to', label: 'Comparer', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
-    { group: 'Go to', label: 'Page overview', detail: 'Security context of the current page', run: () => ui.showWorkspace('page', 'overview') },
+    { group: 'Go to', label: 'Comparer', detail: 'Diff two responses', run: () => ui.showWorkspace('compare') },
+    { group: 'Go to', label: 'Page Inspector', detail: 'Security context of the active browser tab', run: () => ui.showWorkspace('page', 'overview') },
     { group: 'Go to', label: 'Observations', detail: 'Passive checks on captured traffic', run: () => ui.showWorkspace('page', 'observations') },
-    { group: 'Go to', label: 'Cookies', detail: 'Page', run: () => ui.showWorkspace('page', 'cookies') },
-    { group: 'Go to', label: 'Local Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'local') },
-    { group: 'Go to', label: 'Session Storage', detail: 'Page', run: () => ui.showWorkspace('page', 'session') },
-    { group: 'Go to', label: 'Findings', detail: 'Findings', run: () => ui.showWorkspace('notebook') },
+    { group: 'Go to', label: 'Cookies', detail: 'Page Inspector', run: () => ui.showWorkspace('page', 'cookies') },
+    { group: 'Go to', label: 'Local Storage', detail: 'Page Inspector', run: () => ui.showWorkspace('page', 'local') },
+    { group: 'Go to', label: 'Session Storage', detail: 'Page Inspector', run: () => ui.showWorkspace('page', 'session') },
+    { group: 'Go to', label: 'Findings', detail: 'Vulnerability records & report export', run: () => ui.showWorkspace('notebook') },
     { group: 'Go to', label: 'Notes', detail: 'Linked investigation notes', run: () => ui.showWorkspace('notes') },
-    { group: 'Go to', label: 'Decoder', detail: 'JWT, Base64, URL', run: () => ui.showWorkspace('decoder') },
+    { group: 'Go to', label: 'Decoder', detail: 'JWT, Base64, URL, HMAC', run: () => ui.showWorkspace('decoder') },
     { group: 'Go to', label: 'Sites', detail: 'Hosts seen in this project', run: () => ui.showWorkspace('sites') },
-    { group: 'Go to', label: 'Browser', detail: 'Browser only', run: () => ui.showWorkspace('browser') },
+    { group: 'Go to', label: 'Embedded Browser', detail: 'Full browser workspace', run: () => ui.showWorkspace('browser') },
 
     { group: 'Traffic', label: 'Filter traffic', hint: '⌘F', run: actions.focusTrafficFilter },
     {
@@ -134,13 +137,14 @@ function commands(): Command[] {
     { group: 'Browser', label: 'New tab', hint: '⌘T', run: () => void api.tab.create() },
     { group: 'Browser', label: 'Reload page', hint: '⌘R', run: () => tab && void api.tab.reload(tab.id) },
 
-    { group: 'Layout', label: ui.browserShown ? 'Hide browser' : 'Show browser', hint: '⌘B', run: ui.toggleBrowser },
-    { group: 'Layout', label: ui.workspaceTab === 'browser' ? 'Back to tool' : 'Browser only', hint: '⌘\\', run: ui.toggleBrowserOnly },
+    { group: 'Layout', label: ui.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar', run: ui.toggleSidebar },
+    { group: 'Layout', label: ui.browserShown ? 'Hide embedded browser' : 'Open embedded browser (docked)', hint: '⌘B', run: ui.toggleBrowser },
+    { group: 'Layout', label: ui.workspaceTab === 'browser' ? 'Back to workbench tool' : 'Embedded browser (full view)', hint: '⌘\\', run: ui.toggleBrowserOnly },
     { group: 'Layout', label: 'Focus mode (tool only)', hint: '⇧⌘\\', run: ui.toggleFocus },
     { group: 'Layout', label: 'Browser on top', run: () => ui.setLayout({ browserDock: 'top', browserShown: true }) },
     { group: 'Layout', label: 'Browser on the left', run: () => ui.setLayout({ browserDock: 'left', browserShown: true }) },
     { group: 'Layout', label: 'Browser on the right', run: () => ui.setLayout({ browserDock: 'right', browserShown: true }) },
-    { group: 'Layout', label: ui.browserDetached ? 'Re-dock browser window' : 'Detach browser into its own window', run: ui.toggleBrowserDetached },
+    { group: 'Layout', label: ui.browserDetached ? 'Re-dock browser window' : 'Pop out browser into its own window', run: ui.toggleBrowserDetached },
 
     ...ui.projects
       .filter((p) => p.id !== ui.project?.id)

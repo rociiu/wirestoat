@@ -1,5 +1,7 @@
 import { useUi, type SubViews } from '@/store'
-import { useTraffic } from '@/traffic'
+import { DashboardView } from './DashboardView'
+import { InterceptView } from './InterceptView'
+import { RulesView } from './RulesView'
 import { NetworkView } from './network/NetworkView'
 import { ReplayView } from './replay/ReplayView'
 import { CompareView } from './compare/CompareView'
@@ -21,22 +23,6 @@ import { ObservationsView } from './page/ObservationsView'
 import { DomMonitorView } from './page/DomMonitorView'
 import { OastView } from './OastView'
 import { SitesView } from './SitesView'
-
-/** Replay's sub-view switch; rendered at the start of the view's own toolbar row to save a row. */
-function ReplayModes() {
-  const mode = useUi((s) => s.subViews.replay)
-  const setSubView = useUi((s) => s.setSubView)
-  return (
-    <Toggle
-      value={mode}
-      onChange={(v) => setSubView('replay', v as 'requests' | 'compare')}
-      options={[
-        { id: 'requests', label: 'Requests' },
-        { id: 'compare', label: 'Comparer' }
-      ]}
-    />
-  )
-}
 
 function TrafficModes() {
   const mode = useUi((s) => s.subViews.traffic)
@@ -73,13 +59,16 @@ function PageModes() {
   )
 }
 
-/** Hosts the workspace selected in the panel header. */
+/** Hosts the active security workbench view selected from the sidebar. */
 export function WorkspaceView() {
   const tab = useUi((s) => s.workspaceTab)
-  const replayMode = useUi((s) => s.subViews.replay)
   const trafficMode = useUi((s) => s.subViews.traffic)
   const pageMode = useUi((s) => s.subViews.page)
   switch (tab) {
+    case 'dashboard':
+      return <DashboardView />
+    case 'intercept':
+      return <InterceptView />
     case 'traffic':
       return trafficMode === 'actions' ? (
         <ActionsView lead={<TrafficModes />} />
@@ -92,8 +81,12 @@ export function WorkspaceView() {
       ) : (
         <NetworkView lead={<TrafficModes />} />
       )
+    case 'rules':
+      return <RulesView />
     case 'replay':
-      return replayMode === 'compare' ? <CompareView lead={<ReplayModes />} /> : <ReplayView lead={<ReplayModes />} />
+      return <ReplayView />
+    case 'compare':
+      return <CompareView />
     case 'sitemap':
       return <SitemapView />
     case 'intruder':

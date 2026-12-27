@@ -23,7 +23,6 @@ import { useAuthz } from './authzStore'
 import { useOast } from './oastStore'
 import { useProxy } from './proxyStore'
 import { applyDensity, applyTheme, loadDensity, loadTheme } from './lib/theme'
-import { InterceptQueue } from './components/InterceptQueue'
 import { DecodePopover } from './components/DecodePopover'
 import { useOverlay } from './components/Menu'
 
@@ -44,6 +43,7 @@ export function App() {
   const ready = useUi((s) => s.ready)
   const toast = useUi((s) => s.toast)
   const busy = useUi((s) => s.busy)
+  const sidebarCollapsed = useUi((s) => s.sidebarCollapsed)
 
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -119,7 +119,7 @@ export function App() {
   }
   return (
     <>
-      <div className="app" inert={!!busy}>
+      <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`} inert={!!busy}>
         <Sidebar />
         <div className="main">
           <TopBar />
@@ -128,7 +128,6 @@ export function App() {
         </div>
         <Dialogs />
         <ComparePicker />
-        <InterceptQueue />
         <DecodePopover />
         <Palette />
         {toast && <div className="toast">{toast}</div>}

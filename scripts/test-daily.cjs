@@ -87,7 +87,22 @@ async function run(win) {
     throw new Error('Timed out waiting for ' + condition)
   }
   await once(wc, 'did-finish-load')
-  await waitFor("document.querySelector('.tab.active')")
+  await waitFor("document.querySelector('.dash-view') && document.querySelector('.browser-hidden')")
+  // Verify sidebar collapse rail and workbench-first Proxy views (Intercept, Match & Replace).
+  await evaluate("document.querySelector('[aria-label=\"Collapse sidebar\"]').click()")
+  await waitFor("document.querySelector('.app.sidebar-collapsed')")
+  await evaluate("document.querySelector('[aria-label=\"Expand sidebar\"]').click()")
+  await waitFor("!document.querySelector('.app.sidebar-collapsed')")
+  await evaluate("[...document.querySelectorAll('.sb-item')].find(b => b.querySelector('.label')?.textContent === 'Intercept').click()")
+  await waitFor("document.querySelector('.intercept-view')")
+  await evaluate("[...document.querySelectorAll('.sb-item')].find(b => b.querySelector('.label')?.textContent === 'Match & Replace').click()")
+  await waitFor("document.querySelector('.rules-view')")
+  await evaluate("[...document.querySelectorAll('.sb-item')].find(b => b.querySelector('.label')?.textContent === 'Dashboard').click()")
+  await waitFor("document.querySelector('.dash-view')")
+  // Summon the Embedded Browser feature pane before exercising browser tabs and navigation.
+  await evaluate("document.querySelector('.tb-toggle').click()")
+  await waitFor("!document.querySelector('.browser-hidden') && document.querySelector('.tab.active')")
+  console.log('PASS workbench-first dashboard, sidebar rail, Intercept, Match & Replace and browser toggle')
   win.setSize(960, 600)
   // Verify the first navigation of a previously blank tab still works.
   const page = 'data:text/plain,Tracebit-local-page'

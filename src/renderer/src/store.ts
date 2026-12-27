@@ -2,17 +2,40 @@ import { create } from 'zustand'
 import type { AppSnapshot, BrowserSession, BrowserTab, EvidenceInput, NoteLinkInput, Project, ProjectStats, ScopeRule } from '@shared/types'
 
 /**
- * Top-level workspaces, reached from the sidebar. 'browser' is the browser on its own (no tool);
- * every other workspace is a tool that the browser can be docked next to.
+ * Top-level workspaces, reached from the sidebar. Tracebit is a security workbench first;
+ * the embedded Chromium browser is a feature within it (dockable beside any tool, pop-out
+ * into its own OS window, or opened full-canvas via the Browser workspace).
  */
-export type WorkspaceTab = 'browser' | 'traffic' | 'sitemap' | 'replay' | 'intruder' | 'authz' | 'automate' | 'page' | 'notebook' | 'notes' | 'decoder' | 'oast' | 'sites'
+export type WorkspaceTab =
+  | 'dashboard'
+  | 'intercept'
+  | 'traffic'
+  | 'rules'
+  | 'sitemap'
+  | 'sites'
+  | 'replay'
+  | 'intruder'
+  | 'authz'
+  | 'automate'
+  | 'compare'
+  | 'decoder'
+  | 'oast'
+  | 'notebook'
+  | 'notes'
+  | 'browser'
+  | 'page'
 
 /** The sub-view shown inside each workspace. */
 export interface SubViews {
+  dashboard: 'dashboard'
+  intercept: 'intercept'
   browser: 'browser'
   traffic: 'requests' | 'actions' | 'endpoints' | 'websockets' | 'jsrecon'
+  rules: 'rules'
   sitemap: 'sitemap'
-  replay: 'requests' | 'compare'
+  sites: 'sites'
+  replay: 'requests'
+  compare: 'compare'
   intruder: 'intruder'
   authz: 'authz'
   automate: 'automate'
@@ -22,7 +45,6 @@ export interface SubViews {
   notes: 'notes'
   decoder: 'decoder'
   oast: 'oast'
-  sites: 'sites'
 }
 
 export type SettingsSection = 'scope' | 'identities' | 'environment' | 'rules' | 'network' | 'oast' | 'appearance' | 'project'
@@ -40,7 +62,7 @@ export type DialogState =
   | { kind: 'addToNote'; link: NoteLinkInput; suggestedTitle: string }
   | null
 
-const LAYOUT_KEY = 'tracebit.layout'
+const LAYOUT_KEY = 'tracebit.layout.v2'
 
 export interface WorkspaceLayout {
   /** Browser shown next to the tool (⌘B). Hiding it keeps its tabs and state alive. */
@@ -52,7 +74,8 @@ export interface WorkspaceLayout {
 }
 
 function loadLayout(): WorkspaceLayout {
-  const fallback: WorkspaceLayout = { browserShown: true, browserDock: 'top', browserFraction: 0.45, sidebarCollapsed: false }
+  // Workbench-first default: tools get the full canvas until the user summons the Embedded Browser.
+  const fallback: WorkspaceLayout = { browserShown: false, browserDock: 'right', browserFraction: 0.44, sidebarCollapsed: false }
   try {
     const v = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '')
     return {
@@ -99,8 +122,11 @@ interface UiState extends WorkspaceLayout {
   setProjects(projects: Project[]): void
   refreshProjectStats(): void
   setLayout(patch: Partial<WorkspaceLayout>): void
+  toggleSidebar(): void
   /** ⌘B: show or hide the browser next to the current tool. */
   toggleBrowser(): void
+  /** Summon the embedded browser (docked beside tools, full workspace, or detached window) with optional URL. */
+  openBrowser(mode?: 'dock' | 'tab' | 'detach', url?: string): void
   /** ⌘\\: switch between the browser-only workspace and the last tool. */
   toggleBrowserOnly(): void
   /** ⇧⌘\\: focus mode: the tool alone. */
@@ -133,10 +159,28 @@ export const useUi = create<UiState>((set, get) => ({
 
   ...initialLayout,
   projectStats: {},
-  workspaceTab: 'traffic',
+  workspaceTab: 'dashboard',
   browserDetached: false,
-  lastTool: 'traffic',
-  subViews: { browser: 'browser', traffic: 'requests', sitemap: 'sitemap', replay: 'requests', intruder: 'intruder', authz: 'authz', automate: 'automate', page: 'overview', notebook: 'findings', notes: 'notes', decoder: 'decoder', oast: 'oast', sites: 'sites' },
+  lastTool: 'dashboard',
+  subViews: {
+    dashboard: 'dashboard',
+    intercept: 'intercept',
+    browser: 'browser',
+    traffic: 'requests',
+    rules: 'rules',
+    sitemap: 'sitemap',
+    sites: 'sites',
+    replay: 'requests',
+    compare: 'compare',
+    intruder: 'intruder',
+    authz: 'authz',
+    automate: 'automate',
+    page: 'overview',
+    notebook: 'findings',
+    notes: 'notes',
+    decoder: 'decoder',
+    oast: 'oast'
+  },
   siteFilter: null,
   paletteOpen: false,
   overlays: 0,
@@ -171,11 +215,31 @@ export const useUi = create<UiState>((set, get) => ({
     }
     set(next)
   },
+  toggleSidebar: () => get().setLayout({ sidebarCollapsed: !get().sidebarCollapsed }),
   toggleBrowser: () => {
     const { workspaceTab, browserShown, lastTool, setLayout } = get()
     // In the browser-only workspace ⌘B means "back to the tool, browser hidden".
     if (workspaceTab === 'browser') return set({ workspaceTab: lastTool }), setLayout({ browserShown: false })
     setLayout({ browserShown: !browserShown })
+  },
+  openBrowser: (mode = 'dock', url) => {
+    const state = get()
+    const tab = activeTab(state)
+    if (url) {
+      if (tab && tab.url === 'about:blank') void window.tracebit.tab.navigate(tab.id, url)
+      else void window.tracebit.tab.create({ url })
+    }
+    if (mode === 'detach') {
+      if (!state.browserDetached) void window.tracebit.browser.setDetached(true)
+      return
+    }
+    if (state.browserDetached) void window.tracebit.browser.setDetached(false)
+    if (mode === 'tab') {
+      state.showWorkspace('browser')
+    } else {
+      if (state.workspaceTab === 'browser') return
+      state.setLayout({ browserShown: true })
+    }
   },
   toggleBrowserOnly: () => {
     const { workspaceTab, lastTool } = get()

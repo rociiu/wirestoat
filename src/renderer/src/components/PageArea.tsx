@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { activeTab, useUi } from '@/store'
+import { Icon } from './Icon'
 import { StartScreen } from './StartScreen'
 
 /**
@@ -12,7 +13,7 @@ export function PageArea({ hidden }: { hidden: boolean }) {
   const tab = useUi(activeTab)
   const overlays = useUi((s) => s.overlays)
   // Position can change without a size change (dock side, sidebar), so re-report on layout changes too.
-  const { browserDock, browserFraction, workspaceTab, sidebarCollapsed, browserDetached, toggleBrowserDetached } = useUi()
+  const { browserDock, browserFraction, workspaceTab, sidebarCollapsed, browserDetached, toggleBrowserDetached, toggleBrowser } = useUi()
 
   useEffect(() => {
     // While detached, the page lives in its own window; don't claim a rectangle in this one.
@@ -47,8 +48,18 @@ export function PageArea({ hidden }: { hidden: boolean }) {
     <div className="page-area" ref={ref}>
       {browserDetached ? (
         <div className="page-detached">
-          <div>The browser is in a separate window.</div>
-          <button className="btn sm" onClick={toggleBrowserDetached}>Re-dock browser</button>
+          <span className="bl-badge">
+            <Icon name="popout" size={13} />
+            Detached Browser Window
+          </span>
+          <div className="pd-title">{tab && tab.url !== 'about:blank' ? tab.title || tab.url : 'The embedded browser is open in a separate window.'}</div>
+          {tab && tab.url !== 'about:blank' && <div className="muted mono small pd-url">{tab.url}</div>}
+          <div className="welcome-actions" style={{ marginTop: 4 }}>
+            <button className="btn sm primary" onClick={toggleBrowserDetached}>Re-dock browser</button>
+            {workspaceTab !== 'browser' && (
+              <button className="btn sm" onClick={toggleBrowser}>Hide placeholder</button>
+            )}
+          </div>
         </div>
       ) : (
         blank && <StartScreen />

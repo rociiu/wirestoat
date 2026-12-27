@@ -12,6 +12,7 @@ function displayUrl(url: string): string {
 function AddressBar() {
   const tab = useUi(activeTab)
   const scope = useUi((s) => s.scope)
+  const browserVisible = useUi((s) => s.browserShown || s.workspaceTab === 'browser')
   const [value, setValue] = useState(() => displayUrl(tab?.url ?? ''))
   const [focused, setFocused] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -20,16 +21,26 @@ function AddressBar() {
     if (!focused) setValue(displayUrl(tab?.url ?? ''))
   }, [tab?.url, tab?.id, focused])
 
-  // A new blank tab starts with the address bar focused, like any browser.
+  // Sync programmatic navigation (e.g., from Dashboard or Sites) even if the address bar had focus while empty.
   useEffect(() => {
-    if (tab?.url === 'about:blank') input.current?.focus()
-  }, [tab?.id, tab?.url])
+    if (tab?.url && tab.url !== 'about:blank' && (!focused || value === '')) {
+      setValue(displayUrl(tab.url))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab?.url])
+
+  // A new blank tab starts with the address bar focused only when the Embedded Browser is visible.
+  useEffect(() => {
+    if (browserVisible && tab?.url === 'about:blank') input.current?.focus()
+  }, [tab?.id, tab?.url, browserVisible])
 
   useEffect(() => {
     return window.tracebit.on.shortcut((name) => {
       if (name === 'focusAddress') {
-        input.current?.focus()
-        input.current?.select()
+        requestAnimationFrame(() => {
+          input.current?.focus()
+          input.current?.select()
+        })
       }
     })
   }, [])

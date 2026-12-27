@@ -202,7 +202,7 @@ function IdentityMatrix({ item, attempt }: { item: ReplayItem; attempt: ReplayAt
   const base = run[0]
   const compare = (a: ReplayAttempt) => {
     setPair({ kind: 'attempt', replayId: item.replay.id, attemptId: base.id }, { kind: 'attempt', replayId: item.replay.id, attemptId: a.id })
-    showWorkspace('replay', 'compare')
+    showWorkspace('compare')
   }
   return (
     <div className="id-matrix">
@@ -341,7 +341,7 @@ function Attempts({ item }: { item: ReplayItem }) {
   const showWorkspace = useUi((s) => s.showWorkspace)
   const compare = (a: ReplayAttempt, b: ReplayAttempt) => {
     setPair({ kind: 'attempt', replayId: item.replay.id, attemptId: a.id }, { kind: 'attempt', replayId: item.replay.id, attemptId: b.id })
-    showWorkspace('replay', 'compare')
+    showWorkspace('compare')
   }
   const byId = (id: string) => item.attempts.find((a) => a.id === id)!
   const toggle = (id: string) => setChecked((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id].slice(-2)))

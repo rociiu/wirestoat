@@ -40,7 +40,7 @@ export function ComparePicker() {
               onClick={() => {
                 setPair(from, s.src)
                 close()
-                showWorkspace('replay', 'compare')
+                showWorkspace('compare')
               }}
             >
               {s.label}

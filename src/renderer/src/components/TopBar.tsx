@@ -8,6 +8,7 @@ import { useIntercept } from '@/interceptStore'
 import { authzBypassCount, useAuthz } from '@/authzStore'
 import { useOast } from '@/oastStore'
 import { useProxy } from '@/proxyStore'
+import { activeRuleCount, useRules } from '@/rulesStore'
 import { formatShortcut } from '@/lib/theme'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
@@ -15,9 +16,9 @@ import { compactCount } from './Sidebar'
 import { useAllRequests } from '../views/network/RequestSplit'
 
 const DOCKS: Array<{ id: BrowserDock; label: string; icon: 'dockTop' | 'dockLeft' | 'dockRight' }> = [
-  { id: 'top', label: 'Browser on top', icon: 'dockTop' },
   { id: 'left', label: 'Browser on the left', icon: 'dockLeft' },
-  { id: 'right', label: 'Browser on the right', icon: 'dockRight' }
+  { id: 'right', label: 'Browser on the right', icon: 'dockRight' },
+  { id: 'top', label: 'Browser on top', icon: 'dockTop' }
 ]
 
 function SiteFilter() {
@@ -26,7 +27,6 @@ function SiteFilter() {
   const scope = useUi((s) => s.scope)
   const version = useTraffic((s) => s.version)
   const menu = useMenu()
-  // Hosts only; endpoint counts are not needed here, so skip buildSites' heavier work when closed.
   const sites = useMemo(
     () => (menu.isOpen ? buildSites([...useTraffic.getState().map.values()], scope) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -81,40 +81,50 @@ function ScopeFilter() {
 }
 
 /**
- * Intercept is state, not a page: always visible here, so a page that stopped loading is never a
- * mystery. Click toggles it when off; when on, it opens the queue.
+ * Intercept status & quick toggle in the global workbench chrome.
+ * Off: click enables Intercept (⌘I). On: click opens the Intercept workspace without hiding the browser.
  */
 function InterceptToggle() {
-  const { enabled, queue, toggle, setOpen } = useIntercept()
+  const { enabled, queue, toggle, focusWorkspace } = useIntercept()
   const menu = useMenu()
   if (!enabled)
     return (
-      <button className="tb-state no-drag" onClick={() => void toggle()} title="Hold requests before they are sent (⌘I)">
-        <span className="dot off" />
-        Intercept
-      </button>
+      <>
+        <button
+          className="tb-state no-drag"
+          onClick={() => void toggle()}
+          onContextMenu={(e) => (e.preventDefault(), menu.openAt(e.clientX, e.clientY))}
+          title="Hold requests before they are sent (⌘I). Right-click to open Intercept workspace."
+        >
+          <span className="dot off" />
+          Intercept
+        </button>
+        {menu.node([
+          { label: 'Turn Intercept On', hint: '⌘I', onClick: () => void toggle() },
+          { label: 'Open Intercept Workspace', onClick: focusWorkspace }
+        ])}
+      </>
     )
   const items: MenuItem[] = [
-    { label: 'Show Queue', onClick: () => setOpen(true) },
+    { label: 'Open Intercept Workspace', onClick: focusWorkspace },
     { label: 'Turn Intercept Off', hint: '⌘I', onClick: () => void toggle() }
   ]
   return (
     <>
       <button
         className="tb-state no-drag intercepting"
-        onClick={() => setOpen(true)}
+        onClick={focusWorkspace}
         onContextMenu={(e) => (e.preventDefault(), menu.openAt(e.clientX, e.clientY))}
-        title="Intercept is on: requests wait for you. Click for the queue, ⌘I to turn off."
+        title="Intercept is on: click to open Intercept workspace, ⌘I to turn off."
       >
         <span className="dot hold" />
-        {queue.length ? `Intercepting ${queue.length}` : 'Intercepting'}
+        {queue.length ? `Intercepting ${queue.length}` : 'Intercept ON'}
       </button>
       {menu.node(items)}
     </>
   )
 }
 
-/** Live Auto-Authz status chip — shown only when enabled or when bypasses exist (zero clutter). */
 function AuthzChip() {
   const { config, entries, activeCount } = useAuthz()
   const showWorkspace = useUi((s) => s.showWorkspace)
@@ -167,18 +177,52 @@ function ProxyChip() {
   )
 }
 
-/** Persistent testing state and layout. Capture is state, not a destination. */
+function RulesChip() {
+  const rules = useRules((s) => s.rules)
+  const showWorkspace = useUi((s) => s.showWorkspace)
+  const n = activeRuleCount(rules)
+  if (!n) return null
+  const live = rules.filter((r) => r.enabled && r.live).length
+  return (
+    <button
+      className="tb-state no-drag"
+      onClick={() => showWorkspace('rules')}
+      title={`${n} Match & Replace rule(s) active${live ? ` (${live} rewriting live browser traffic)` : ''}`}
+    >
+      <Icon name="sliders" size={11} />
+      {n} rule{n === 1 ? '' : 's'}
+    </button>
+  )
+}
+
+/** Persistent workbench telemetry bar and Embedded Browser launcher. */
 export function TopBar() {
-  const { workspaceTab, browserShown, browserDock, toggleBrowser, setLayout, showWorkspace, setPaletteOpen, browserDetached, toggleBrowserDetached } = useUi()
-  const errors = useUi((s) => s.tabs).filter((t) => t.captureError)
+  const {
+    workspaceTab,
+    browserShown,
+    browserDock,
+    tabs,
+    toggleBrowser,
+    setLayout,
+    showWorkspace,
+    setPaletteOpen,
+    browserDetached,
+    toggleBrowserDetached
+  } = useUi()
+  const errors = tabs.filter((t) => t.captureError)
   const total = useTraffic((s) => s.version && s.map.size)
   const visible = useAllRequests().length
   const browserOnly = workspaceTab === 'browser'
-  const browserOn = browserOnly || browserShown
+  const browserOn = browserOnly || browserShown || browserDetached
+  const loadedTabs = tabs.filter((t) => t.url !== 'about:blank').length
 
   return (
     <header className="topbar drag">
-      <button className="tb-state no-drag" onClick={() => showWorkspace('traffic', 'requests')} title={errors.length ? errors.map((t) => `${t.title}: ${t.captureError}`).join('\n') : 'Every request made by every tab is recorded'}>
+      <button
+        className="tb-state no-drag"
+        onClick={() => showWorkspace('traffic', 'requests')}
+        title={errors.length ? errors.map((t) => `${t.title}: ${t.captureError}`).join('\n') : 'Every request captured by CDP or Local Proxy is recorded'}
+      >
         <span className={errors.length ? 'dot hold' : 'dot live'} />
         {errors.length ? 'Capture degraded' : 'Capturing'}
         <span className="num">{compactCount(total)}</span>
@@ -188,40 +232,54 @@ export function TopBar() {
       <AuthzChip />
       <ProxyChip />
       <OastChip />
+      <RulesChip />
       <ScopeFilter />
       <SiteFilter />
       <span className="grow" />
-      <button className="tb-select no-drag" onClick={() => setPaletteOpen(true)} title="Search and run any command">
+      <button className="tb-select tb-search no-drag" onClick={() => setPaletteOpen(true)} title="Search and run any command">
         <Icon name="search" size={12} />
         Search <span className="kbd">{formatShortcut('⌘K')}</span>
       </button>
-      {!browserOnly && !browserDetached && (
-        <div className="seg no-drag" role="group" aria-label="Browser position">
-          {DOCKS.map((d) => (
-            <button
-              key={d.id}
-              className={`icon-btn sm${browserShown && browserDock === d.id ? ' on' : ''}`}
-              title={d.label}
-              aria-label={d.label}
-              onClick={() => setLayout({ browserDock: d.id, browserShown: true })}
-            >
-              <Icon name={d.icon} size={13} />
-            </button>
-          ))}
-        </div>
-      )}
-      <button
-        className={`icon-btn sm no-drag${browserDetached ? ' on' : ''}`}
-        title={browserDetached ? 'Re-dock the browser into this window' : 'Pop the browser out into its own window'}
-        aria-label={browserDetached ? 'Re-dock browser' : 'Detach browser'}
-        onClick={toggleBrowserDetached}
-      >
-        <Icon name={browserDetached ? 'restore' : 'maximize'} size={13} />
-      </button>
-      <button className={`tb-toggle no-drag${browserOn ? ' on' : ''}`} onClick={toggleBrowser} title="Show / hide the browser (⌘B). Hiding keeps every tab and its state.">
-        <Icon name="browser" size={13} />
-        Browser
-      </button>
+
+      {/* Embedded Browser Feature Controls */}
+      <div className="tb-browser-cluster no-drag" role="group" aria-label="Embedded browser controls">
+        {!browserOnly && !browserDetached && (
+          <div className="seg" role="group" aria-label="Browser position">
+            {DOCKS.map((d) => (
+              <button
+                key={d.id}
+                className={`icon-btn sm${browserShown && browserDock === d.id ? ' on' : ''}`}
+                title={d.label}
+                aria-label={d.label}
+                onClick={() => setLayout({ browserDock: d.id, browserShown: true })}
+              >
+                <Icon name={d.icon} size={13} />
+              </button>
+            ))}
+          </div>
+        )}
+        <button
+          className={`icon-btn sm${browserDetached ? ' on' : ''}`}
+          title={browserDetached ? 'Re-dock the browser into this window' : 'Pop the embedded browser out into its own window'}
+          aria-label={browserDetached ? 'Re-dock browser' : 'Detach browser'}
+          onClick={toggleBrowserDetached}
+        >
+          <Icon name={browserDetached ? 'restore' : 'popout'} size={13} />
+        </button>
+        <button
+          className={`tb-toggle${browserOn ? ' on' : ''}`}
+          onClick={toggleBrowser}
+          title="Show / hide the Embedded Browser (⌘B). Hiding keeps every tab and its state."
+        >
+          <Icon name="browser" size={13} />
+          Browser
+          {browserDetached ? (
+            <span className="tb-b-tag">Window</span>
+          ) : loadedTabs > 0 ? (
+            <span className="tb-b-num">{tabs.length}</span>
+          ) : null}
+        </button>
+      </div>
     </header>
   )
 }

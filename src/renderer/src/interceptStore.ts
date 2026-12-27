@@ -4,11 +4,10 @@ import { ipcMessage } from './replayStore'
 import { useUi } from './store'
 
 interface InterceptUi extends InterceptState {
-  /** The queue drawer is open. */
-  open: boolean
   selectedId: string | null
   _apply(s: InterceptState): void
-  setOpen(open: boolean): void
+  /** Jump to the dedicated Intercept workspace (never hides the docked browser). */
+  focusWorkspace(): void
   select(id: string | null): void
   toggle(): Promise<void>
 }
@@ -20,16 +19,23 @@ export const useIntercept = create<InterceptUi>((set, get) => ({
   onlyInScope: true,
   stage: 'request',
   queue: [],
-  open: false,
   selectedId: null,
   _apply: (s) => {
     const prev = get()
     const selectedId = s.queue.some((q) => q.id === prev.selectedId) ? prev.selectedId : (s.queue[0]?.id ?? null)
-    // The first held request opens the queue, so a stalled page is never a mystery.
-    const open = prev.open || (s.queue.length > 0 && prev.queue.length === 0)
-    set({ ...s, selectedId, open: s.enabled || s.queue.length ? open : false })
+    set({ ...s, selectedId })
+    // When the first item arrives in the queue, reveal the Intercept workspace while keeping the browser live beside it.
+    if (s.queue.length > 0 && prev.queue.length === 0) {
+      const ui = useUi.getState()
+      if (ui.workspaceTab === 'browser') ui.setLayout({ browserShown: true })
+      if (ui.workspaceTab !== 'intercept') ui.showWorkspace('intercept')
+    }
   },
-  setOpen: (open) => set({ open }),
+  focusWorkspace: () => {
+    const ui = useUi.getState()
+    if (ui.workspaceTab === 'browser') ui.setLayout({ browserShown: true })
+    ui.showWorkspace('intercept')
+  },
   select: (selectedId) => set({ selectedId }),
   toggle: async () => {
     const s = await window.tracebit.intercept.set({ enabled: !get().enabled })

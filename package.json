@@ -1,7 +1,7 @@
 {
   "name": "tracebit",
   "version": "0.1.0",
-  "description": "Tracebit \u2014 a security-first browser for authorized web application and API testing",
+  "description": "Tracebit — a web application & API security testing workbench with an embedded Chromium browser",
   "main": "out/main/index.js",
   "private": true,
   "license": "MIT",

@@ -1,31 +1,67 @@
 import { flushDrafts, useSaveStatus } from '@/lib/drafts'
+import { hasScope } from '@shared/scope'
 import { activeTab, useUi } from '@/store'
 import { useRules, activeRuleCount } from '@/rulesStore'
+import { useProxy } from '@/proxyStore'
 
 export function StatusBar() {
-  const { project, sessions, openSettings } = useUi()
-  const status = useSaveStatus(s => s.status)
+  const { project, sessions, scope, tabs, browserShown, browserDetached, workspaceTab, openSettings, showWorkspace, toggleBrowser } = useUi()
+  const status = useSaveStatus((s) => s.status)
   const tab = useUi(activeTab)
   const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
   const ruleN = activeRuleCount(useRules((s) => s.rules))
+  const proxy = useProxy()
+  const scoped = hasScope(scope)
+
+  const browserStatus = browserDetached
+    ? 'Window'
+    : workspaceTab === 'browser'
+      ? 'Full view'
+      : browserShown
+        ? 'Docked'
+        : 'Hidden'
 
   return (
     <footer className="statusbar">
-      {ruleN > 0 && (
-        <button className="st-item warn" onClick={() => openSettings('rules')} title="Rules are rewriting outgoing requests (and live browser traffic for rules marked Live)">
-          {ruleN} rule{ruleN === 1 ? '' : 's'} active
-        </button>
-      )}
+      <button className="st-item" onClick={() => openSettings('project')} title="Project — everything is stored locally">
+        {project?.name}
+      </button>
       {identity && (
-        <button className="st-item" onClick={() => openSettings('identities')} title="Identity used by the current tab">
+        <button className="st-item" onClick={() => openSettings('identities')} title="Identity used by the active browser tab">
           <span className="dot" style={{ background: identity.color }} />
           {identity.name}
         </button>
       )}
-      <button className="st-item" onClick={() => openSettings('project')} title="Project — everything is stored locally">
-        {project?.name}
+      <button
+        className={`st-item${scoped ? '' : ' warn'}`}
+        onClick={() => openSettings('scope')}
+        title="Target scope rules"
+      >
+        {scoped ? `Scope: ${scope.filter((r) => r.enabled).length}` : 'Unscoped'}
       </button>
+      {ruleN > 0 && (
+        <button
+          className="st-item warn"
+          onClick={() => showWorkspace('rules')}
+          title="Match & Replace rules are rewriting outgoing requests (and live browser traffic for rules marked Live)"
+        >
+          {ruleN} rule{ruleN === 1 ? '' : 's'} active
+        </button>
+      )}
+      {proxy.running && (
+        <button className="st-item ok" onClick={() => openSettings('network')} title={`Local HTTP/HTTPS proxy listening on ${proxy.host}:${proxy.port}`}>
+          <span className="dot live" />
+          Proxy :{proxy.port}
+        </button>
+      )}
       <span className="grow" />
+      <button
+        className="st-item"
+        onClick={toggleBrowser}
+        title="Toggle Embedded Browser pane (⌘B)"
+      >
+        Browser: {tabs.length} tab{tabs.length === 1 ? '' : 's'} · {browserStatus}
+      </button>
       <span className="local-storage" role="status">
         {status === 'failed' ? (
           <button className="st-item warn" onClick={() => void flushDrafts().catch(() => {})}>Save failed · Retry</button>

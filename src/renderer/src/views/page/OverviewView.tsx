@@ -74,7 +74,14 @@ export function OverviewView({ lead }: { lead?: ReactNode }) {
     return (
       <div className="net-view">
         <div className="net-toolbar">{lead}</div>
-        <div className="panel-empty">Open a web page to see its overview.</div>
+        <div className="panel-empty">
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+            <div>Open a web page in the Embedded Browser to inspect its live page security context.</div>
+            <button className="btn sm primary" onClick={() => useUi.getState().openBrowser('dock')}>
+              Open Embedded Browser
+            </button>
+          </div>
+        </div>
       </div>
     )
   }

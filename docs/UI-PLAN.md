@@ -12,33 +12,41 @@ How the features fit into the app without crowding it. For the current, checkabl
 | **On demand** — ⌘K palette, context menus, Settings | Global search, every command, per-project configuration (scope, identities, environment, rules, import/export). | Anything set once per project goes to Settings, not a toolbar. |
 
 ```
-┌ sidebar ─┬ ● Capturing 128 · Intercept · Scope ▾ · Site ▾ ····· ⌘K · ◧ docks · ⤢ · Browser ┐
-│ Workspace│                                                                                   │
-│  Browser ├──────────────────────────┬────────────────────────────────────────────────────────┤
-│  Traffic │                          │ tab strip · address bar                                 │
-│  Sitemap │        web page          │ [Requests|Actions|Endpoints|WebSockets]   ← sub-views    │
-│  Findings│                          │  list                                                   │
-│  Notes   │                          │  ─ inspector ─                                          │
-│  Page    ├──────────────────────────┴────────────────────────────────────────────────────────┤
-│ Testing  │ project · scope · rules-active chip                                                 │
-│  …       └─────────────────────────────────────────────────────────────────────────────────────┘
+┌ sidebar ──────┬ ● Capturing 128 · Intercept · Scope ▾ · Site ▾ ··· Search ⌘K · [◧◨◩ ↗ Browser] ┐
+│ [Project ▾]   │                                                                                 │
+│ Overview      ├──────────────────────────────────────────────┬──────────────────────────────────┤
+│  Dashboard    │                                              │ [BROWSER] tab · +   [📄][⤢][↗][×]│
+│ Proxy         │   Active Security Tool                       │ ← → ↻  https://target.app   [ID] │
+│  Intercept    │   (Dashboard / Intercept / HTTP History /    │                                  │
+│  HTTP History │    Match & Replace / Repeater / Intruder /   │   Embedded Chromium Browser      │
+│  Match & Repl │    Authz / Sitemap / Findings / …)           │   (on-demand feature: hidden by  │
+│ Target · Test │                                              │    default, dockable or pop-out) │
+│ Tools · Org   ├──────────────────────────────────────────────┴──────────────────────────────────┤
+│ Browser       │ project · identity · scope · rules · proxy          Browser: 1 tab · Docked     │
+└───────────────┴─────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Sidebar groups
 
 | Group | Items |
 |---|---|
-| **Workspace** | Browser · Traffic (Requests / Actions / Endpoints / WebSockets / JS Recon) · Sitemap · Findings · Notes · Page (Overview / Observations / Storage / DOM & `postMessage`) |
-| **Testing** | Repeater · Intruder · Automate · Authz |
-| **Utilities** | Decoder · Comparer · OAST |
-| **Project** | Sites · Sessions · Settings |
+| **Overview** | Dashboard (Engagement command center, live engines, attack surface & activity) |
+| **Proxy** | Intercept (live request/response queue workspace) · HTTP History (Requests / Actions / Endpoints / WebSockets / JS Recon) · Match & Replace (live & tool rewrite rules) |
+| **Target** | Sitemap · Sites |
+| **Testing** | Repeater · Intruder · Authz · Automate |
+| **Tools** | Comparer · Decoder · OAST |
+| **Organize** | Findings · Notes |
+| **Browser** | Browser (full embedded browser view) · Page Inspector (Overview / Observations / Storage / DOM & `postMessage`) |
+| **Footer** | Identities · Settings |
 
-## The browser is infrastructure
+## The browser is an integrated feature, not the whole app
 
-The browser is not a workspace you leave — it is persistent and docks top / left / right of the tool,
-hides (⌘B) or shows on its own (⌘\\), resizes by dragging, and detaches into its own OS window — all
-without losing tab, history, cookie or page state. Intercept is global state toggled from the top bar
-(⌘I), not a page.
+Tracebit launches workbench-first into the **Dashboard** with full-canvas security tools. The
+embedded Chromium browser is an on-demand feature within the suite: summon it docked beside any tool
+(`⌘B`, right/left/top), expand it full-canvas (`⌘\\`), or pop it out into its own OS window — all
+without losing tab, history, cookie, or page state. **Intercept** and **Match & Replace** are
+first-class workspaces under **Proxy**, so you can keep the embedded browser live right beside
+Intercept while pausing and tampering requests in flight.
 
 ## Consistent verbs
 
