@@ -1,11 +1,12 @@
 import type { BrowserSession, Evidence, EvidenceInput, NetworkRequest, ReplayAttempt, WsFrame } from '@shared/types'
 import type { AuthzEntry } from '@shared/authz'
-import type { Endpoint } from '@shared/endpoints'
+import { buildEndpoints, type Endpoint } from '@shared/endpoints'
 import type { Observation } from '@shared/observations'
 import { identityMatrix } from '@shared/identity'
+import { siteOf } from '@shared/sites'
 import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
-import { useReplay, type ReplayItem } from '@/replayStore'
+import { ensureAttemptsLoaded, useReplay, type ReplayItem } from '@/replayStore'
 import { useNet } from '@/netStore'
 import { useAuthz } from '@/authzStore'
 import { saveToNotebook } from '@/notebookStore'
@@ -98,22 +99,43 @@ export function openEvidence(e: Evidence): boolean {
     case 'identityRun': {
       const replay = useReplay.getState()
       const item = replay.items.find((i) => i.replay.id === e.replayId)
-      const attempt = item?.attempts.find((a) => (e.kind === 'attempt' ? a.id === e.attemptId : a.identity?.runId === e.runId))
-      if (!item || !attempt) return false
-      replay.setActive(item.replay.id)
-      replay.selectAttempt(item.replay.id, attempt.id)
-      ui.showWorkspace('replay', 'requests')
-      return true
+      if (!item) return false
+      const attempt = item.attempts.find((a) => (e.kind === 'attempt' ? a.id === e.attemptId : a.identity?.runId === e.runId))
+      if (attempt) {
+        replay.setActive(item.replay.id)
+        replay.selectAttempt(item.replay.id, attempt.id)
+        ui.showWorkspace('replay', 'requests')
+        return true
+      }
+      if (!item.loaded) {
+        replay.setActive(item.replay.id)
+        ui.showWorkspace('replay', 'requests')
+        void ensureAttemptsLoaded(item.replay.id).then((attempts) => {
+          const found = attempts.find((a) => (e.kind === 'attempt' ? a.id === e.attemptId : a.identity?.runId === e.runId))
+          if (found) useReplay.getState().selectAttempt(item.replay.id, found.id)
+        })
+        return true
+      }
+      return false
     }
-    case 'endpoint':
+    case 'endpoint': {
+      if (ui.siteFilter) {
+        const ep = buildEndpoints([...useTraffic.getState().map.values()]).find((x) => x.key === e.endpointKey)
+        if (ep && ep.host !== ui.siteFilter) ui.setSiteFilter(null)
+      }
       useNet.getState().selectEndpoint(e.endpointKey)
       ui.showWorkspace('traffic', 'endpoints')
       return true
-    case 'wsFrame':
-      if (!useTraffic.getState().map.has(e.requestId)) return false
+    }
+    case 'wsFrame': {
+      const req = useTraffic.getState().map.get(e.requestId)
+      if (!req) return false
+      const site = siteOf(req.url)
+      if (ui.siteFilter && site && ui.siteFilter !== site) ui.setSiteFilter(null)
       useNet.getState().selectWs(e.requestId, e.seq)
       ui.showWorkspace('traffic', 'websockets')
       return true
+    }
     case 'observation':
       useNet.getState().selectObservation(e.observationKey)
       ui.showWorkspace('page', 'observations')
@@ -124,7 +146,9 @@ export function openEvidence(e: Evidence): boolean {
       return true
     case 'authz': {
       const authz = useAuthz.getState()
-      if (!authz.entries.some((x) => x.id === e.entryId)) return false
+      const entry = authz.entries.find((x) => x.id === e.entryId)
+      if (!entry) return false
+      if (ui.siteFilter && entry.host !== ui.siteFilter) ui.setSiteFilter(null)
       authz.select(e.entryId)
       ui.showWorkspace('authz')
       return true

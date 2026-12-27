@@ -61,10 +61,14 @@ function safeDecode(s: string): string {
   }
 }
 
+function encodeParamComponent(s: string): string {
+  return encodeURIComponent(s).replace(/%7B%7B([^%]+?)%7D%7D/gi, '{{$1}}')
+}
+
 export function buildQueryString(params: Param[]): string {
   return params
     .filter(([k]) => k !== '')
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .map(([k, v]) => `${encodeParamComponent(k)}=${encodeParamComponent(v)}`)
     .join('&')
 }
 
@@ -158,9 +162,9 @@ export function parseRawRequest(
   const head = (separator ? text.slice(0, separator.index) : text).replace(/\r\n/g, '\n')
   const body = separator ? text.slice(separator.index + separator[0].length) : ''
   const [requestLine, ...headerLines] = head.split('\n')
-  const m = requestLine.trim().match(/^(\S+)\s+(\S+)(?:\s+HTTP\/[\d.]+)?$/i)
+  const m = requestLine.trim().match(/^(\S+)\s+(.+?)(?:\s+HTTP\/[\d.]+)?$/i)
   const method = (m?.[1] ?? 'GET').toUpperCase()
-  const target = m?.[2] ?? '/'
+  const target = (m?.[2] ?? '/').trim()
   const headers: Header[] = []
   for (const line of headerLines) {
     const i = line.indexOf(':')

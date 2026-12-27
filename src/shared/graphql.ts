@@ -144,21 +144,26 @@ function sampleValueForType(ref: GqlTypeRef, typesByName: Map<string, GqlType>, 
   return ''
 }
 
-function selectionSet(ref: GqlTypeRef, typesByName: Map<string, GqlType>, depth = 0): string {
+function selectionSet(ref: GqlTypeRef, typesByName: Map<string, GqlType>, depth = 0, seen = new Set<string>()): string {
   const name = unwrapTypeName(ref)
-  if (!name || depth > 1) return ''
+  if (!name) return ''
   const t = typesByName.get(name)
   if (!t?.fields?.length) return ''
+  const indent = '  '.repeat(depth + 2)
+  const close = '  '.repeat(depth + 1)
+  if (depth > 2 || seen.has(name)) {
+    return ` {\n${indent}__typename\n${close}}`
+  }
+  const nextSeen = new Set(seen)
+  nextSeen.add(name)
   const scalars = t.fields.filter((f) => {
     const inner = unwrapTypeName(f.type)
     const target = inner ? typesByName.get(inner) : undefined
     return !target || target.kind === 'SCALAR' || target.kind === 'ENUM'
   })
   const picked = (scalars.length ? scalars : t.fields).slice(0, 6)
-  const indent = '  '.repeat(depth + 2)
-  const close = '  '.repeat(depth + 1)
   const lines = picked.map((f) => {
-    const sub = selectionSet(f.type, typesByName, depth + 1)
+    const sub = selectionSet(f.type, typesByName, depth + 1, nextSeen)
     return `${indent}${f.name}${sub}`
   })
   return ` {\n${lines.join('\n')}\n${close}}`

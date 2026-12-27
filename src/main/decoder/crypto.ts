@@ -1,10 +1,17 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
-import { deflateSync, gunzipSync, gzipSync, inflateSync } from 'node:zlib'
+import { deflate, deflateSync, gunzip, gunzipSync, gzip, gzipSync, inflate, inflateSync } from 'node:zlib'
+import { promisify } from 'node:util'
 import { base64UrlDecode, base64UrlEncode, encodeJwtParts } from '@shared/jwt'
 import { runSyncTransform, type TransformOp } from '@shared/decode'
 
+const gzipAsync = promisify(gzip)
+const gunzipAsync = promisify(gunzip)
+const deflateAsync = promisify(deflate)
+const inflateAsync = promisify(inflate)
+const MAX_DECODER_OUTPUT_BYTES = 20 * 1024 * 1024
+
 /**
- * Execute any Decoder pipeline step (pure text transforms, zlib compression, or Node crypto hashes/HMAC).
+ * Execute any Decoder pipeline step synchronously (with bounded zlib decompression).
  */
 export function runDecoderStep(op: TransformOp, input: string, arg = ''): string {
   switch (op) {
@@ -21,13 +28,31 @@ export function runDecoderStep(op: TransformOp, input: string, arg = ''): string
     case 'gzipBase64':
       return gzipSync(Buffer.from(input, 'utf8')).toString('base64')
     case 'gunzipBase64':
-      return gunzipSync(Buffer.from(input.trim(), 'base64')).toString('utf8')
+      return gunzipSync(Buffer.from(input.trim(), 'base64'), { maxOutputLength: MAX_DECODER_OUTPUT_BYTES }).toString('utf8')
     case 'deflateBase64':
       return deflateSync(Buffer.from(input, 'utf8')).toString('base64')
     case 'inflateBase64':
-      return inflateSync(Buffer.from(input.trim(), 'base64')).toString('utf8')
+      return inflateSync(Buffer.from(input.trim(), 'base64'), { maxOutputLength: MAX_DECODER_OUTPUT_BYTES }).toString('utf8')
     default:
       return runSyncTransform(op, input)
+  }
+}
+
+/**
+ * Async version for IPC calls so large compression/decompression never blocks Electron's main thread.
+ */
+export async function runDecoderStepAsync(op: TransformOp, input: string, arg = ''): Promise<string> {
+  switch (op) {
+    case 'gzipBase64':
+      return (await gzipAsync(Buffer.from(input, 'utf8'))).toString('base64')
+    case 'gunzipBase64':
+      return (await gunzipAsync(Buffer.from(input.trim(), 'base64'), { maxOutputLength: MAX_DECODER_OUTPUT_BYTES })).toString('utf8')
+    case 'deflateBase64':
+      return (await deflateAsync(Buffer.from(input, 'utf8'))).toString('base64')
+    case 'inflateBase64':
+      return (await inflateAsync(Buffer.from(input.trim(), 'base64'), { maxOutputLength: MAX_DECODER_OUTPUT_BYTES })).toString('utf8')
+    default:
+      return runDecoderStep(op, input, arg)
   }
 }
 

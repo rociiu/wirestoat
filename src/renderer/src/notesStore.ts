@@ -58,6 +58,8 @@ export const useNotes = create<NotesState>((set, get) => ({
   addLink: async (id, link) => get().put(await window.tracebit.notes.addLink(id, link)),
   removeLink: async (id, linkId) => get().put(await window.tracebit.notes.removeLink(id, linkId)),
   remove: async (id) => {
+    const project = useUi.getState().project
+    if (project) enqueue.cancel(project.id, id)
     await flushDrafts()
     await window.tracebit.notes.remove(id)
     set((s) => {

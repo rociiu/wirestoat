@@ -5,9 +5,11 @@ type Draft = {
   running?: Promise<void>
   failed?: boolean
   write: () => Promise<unknown>
+  cleanup?: () => void
 }
 
 const drafts = new Set<Draft>()
+const flushers = new Set<() => Promise<void>>()
 export const useSaveStatus = create<{ status: 'saved' | 'saving' | 'failed' }>(() => ({ status: 'saved' }))
 
 function report() {
@@ -25,11 +27,16 @@ function save(d: Draft): Promise<void> {
       // An edit during IPC replaces write. Serialize the newer revision behind this one.
       while (drafts.has(d)) {
         const write = d.write
-        if (!(await write())) throw new Error('The edited record is no longer available.')
+        if (!(await write())) {
+          // Record no longer exists: evict permanently so it cannot brick project switching or window close.
+          drafts.delete(d)
+          d.cleanup?.()
+          throw new Error('The edited record is no longer available.')
+        }
         if (write === d.write) drafts.delete(d)
       }
     } catch (error) {
-      d.failed = true
+      if (drafts.has(d)) d.failed = true
       throw error
     } finally {
       d.running = undefined
@@ -39,9 +46,13 @@ function save(d: Draft): Promise<void> {
   return d.running
 }
 
-export function draftQueue<P extends object>(persist: (id: string, patch: P) => Promise<unknown>) {
+export type DraftEnqueuer<P extends object> = ((project: string, id: string, patch: P) => void) & {
+  cancel(project: string, id: string): void
+}
+
+export function draftQueue<P extends object>(persist: (id: string, patch: P) => Promise<unknown>): DraftEnqueuer<P> {
   const byRecord = new Map<string, Draft & { patch: P }>()
-  return (project: string, id: string, patch: P) => {
+  const enqueue = ((project: string, id: string, patch: P) => {
     const key = JSON.stringify([project, id])
     const current = byRecord.get(key)
     const merged = { ...current?.patch, ...patch }
@@ -50,19 +61,47 @@ export function draftQueue<P extends object>(persist: (id: string, patch: P) => 
       if (result && byRecord.get(key)?.patch === merged) byRecord.delete(key)
       return result
     }
-    const d = current ?? { patch: merged, write }
+    const d = current ?? { patch: merged, write, cleanup: () => byRecord.delete(key) }
     d.patch = merged
     d.write = write
+    d.cleanup = () => byRecord.delete(key)
     byRecord.set(key, d)
     drafts.add(d)
     clearTimeout(d.timer)
     if (!d.running) d.timer = setTimeout(() => void save(d).catch(() => {}), 400)
     report()
+  }) as DraftEnqueuer<P>
+
+  enqueue.cancel = (project: string, id: string) => {
+    const key = JSON.stringify([project, id])
+    const d = byRecord.get(key)
+    if (!d) return
+    clearTimeout(d.timer)
+    drafts.delete(d)
+    byRecord.delete(key)
+    report()
   }
+  return enqueue
+}
+
+/** Register an extra debounced-save flusher (e.g. Repeater, Sequences) run before project switch / export / close. */
+export function registerFlusher(fn: () => Promise<void>): void {
+  flushers.add(fn)
+}
+
+export function discardFailedDrafts(): void {
+  for (const d of [...drafts]) {
+    if (!d.failed) continue
+    clearTimeout(d.timer)
+    drafts.delete(d)
+    d.cleanup?.()
+  }
+  report()
 }
 
 export async function flushDrafts() {
   while (drafts.size) await Promise.all([...drafts].map(save))
+  if (flushers.size) await Promise.allSettled([...flushers].map((fn) => fn()))
 }
 
 let closing = false
@@ -73,6 +112,6 @@ export function protectDrafts(event: BeforeUnloadEvent) {
   if (closing) return
   closing = true
   void flushDrafts().then(() => window.close(), () => {
-    // Keep the editor and Retry available when storage fails.
+    // Keep the editor and Retry / Discard available when storage fails.
   }).finally(() => { closing = false })
 }

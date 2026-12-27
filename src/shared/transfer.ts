@@ -10,14 +10,16 @@ import type {
   ReplayAttempt,
   ReplayRequest,
   ScopeRule,
-  Sequence
+  Sequence,
+  SequenceRunRecord,
+  WsFrame
 } from './types'
-import type { EnvVar } from './env'
-import type { Rule } from './rules'
-import type { SiteStatusMap } from './sites'
+import { sanitizeEnv, type EnvVar } from './env'
+import { sanitizeRules, type Rule } from './rules'
+import { sanitizeSiteStatus, type SiteStatusMap } from './sites'
 import { sanitizeIdentityConfig, type IdentityConfig } from './identity'
-import { sanitizeAuthzConfig, type AuthzConfig } from './authz'
-import { sanitizeOastConfig, type OastConfig } from './oast'
+import { sanitizeAuthzConfig, type AuthzConfig, type AuthzEntry } from './authz'
+import { sanitizeOastConfig, type OastCallback, type OastConfig, type OastPayloadRecord } from './oast'
 import { sanitizeNetworkSettings } from './importExport'
 
 /** Bump when the on-disk shape changes incompatibly. */
@@ -40,6 +42,10 @@ export interface ProjectExport {
   siteStatus: SiteStatusMap
   intruderRuns: IntruderRun[]
   sequences: Sequence[]
+  sequenceRuns?: SequenceRunRecord[]
+  wsFrames?: WsFrame[]
+  authzEntries?: AuthzEntry[]
+  oastData?: { payloads: OastPayloadRecord[]; callbacks: OastCallback[] }
   networkSettings?: NetworkSettings
   identityConfig?: IdentityConfig
   authzConfig?: AuthzConfig
@@ -58,6 +64,7 @@ export function sanitizeExport(v: unknown): ProjectExport | null {
   if (!v || typeof v !== 'object') return null
   const d = v as Record<string, unknown>
   if (typeof d.version !== 'number' || d.version > EXPORT_VERSION) return null
+  const oastRaw = d.oastData && typeof d.oastData === 'object' ? (d.oastData as Record<string, unknown>) : null
   return {
     version: d.version,
     exportedAt: typeof d.exportedAt === 'number' ? d.exportedAt : Date.now(),
@@ -69,11 +76,22 @@ export function sanitizeExport(v: unknown): ProjectExport | null {
     attempts: arr<ReplayAttempt>(d.attempts),
     findings: arr<Finding>(d.findings),
     notes: arr<Note>(d.notes),
-    env: arr<EnvVar>(d.env),
-    rules: arr<Rule>(d.rules),
-    siteStatus: d.siteStatus && typeof d.siteStatus === 'object' ? (d.siteStatus as SiteStatusMap) : {},
+    env: sanitizeEnv(d.env),
+    rules: sanitizeRules(d.rules),
+    siteStatus: sanitizeSiteStatus(d.siteStatus),
     intruderRuns: arr<IntruderRun>(d.intruderRuns),
     sequences: arr<Sequence>(d.sequences),
+    ...(Array.isArray(d.sequenceRuns) ? { sequenceRuns: d.sequenceRuns as SequenceRunRecord[] } : {}),
+    ...(Array.isArray(d.wsFrames) ? { wsFrames: d.wsFrames as WsFrame[] } : {}),
+    ...(Array.isArray(d.authzEntries) ? { authzEntries: d.authzEntries as AuthzEntry[] } : {}),
+    ...(oastRaw
+      ? {
+          oastData: {
+            payloads: arr<OastPayloadRecord>(oastRaw.payloads).slice(0, 200),
+            callbacks: arr<OastCallback>(oastRaw.callbacks).slice(0, 500)
+          }
+        }
+      : {}),
     ...(d.networkSettings && typeof d.networkSettings === 'object' ? { networkSettings: sanitizeNetworkSettings(d.networkSettings) } : {}),
     ...(d.identityConfig && typeof d.identityConfig === 'object' ? { identityConfig: sanitizeIdentityConfig(d.identityConfig) } : {}),
     ...(d.authzConfig && typeof d.authzConfig === 'object' ? { authzConfig: sanitizeAuthzConfig(d.authzConfig) } : {}),
@@ -95,7 +113,9 @@ function remapEvidence(e: Evidence, maps: Maps, newId: () => string): Evidence {
     case 'attempt':
       return { ...base, replayId: mapId(maps.replays, base.replayId)!, attemptId: mapId(maps.attempts, base.attemptId)! }
     case 'identityRun':
-      return { ...base, replayId: mapId(maps.replays, base.replayId)! }
+      return { ...base, replayId: mapId(maps.replays, base.replayId)!, runId: mapId(maps.identityRuns, base.runId)! }
+    case 'authz':
+      return { ...base, entryId: mapId(maps.authzEntries, base.entryId)! }
     case 'wsFrame':
       return { ...base, requestId: mapId(maps.requests, base.requestId)! }
     case 'session':
@@ -113,7 +133,7 @@ function remapNoteLink(l: NoteLink, maps: Maps, newId: () => string): NoteLink {
     case 'attempt':
       return { ...base, replayId: mapId(maps.replays, base.replayId)!, attemptId: mapId(maps.attempts, base.attemptId)! }
     case 'identityRun':
-      return { ...base, replayId: mapId(maps.replays, base.replayId)! }
+      return { ...base, replayId: mapId(maps.replays, base.replayId)!, runId: mapId(maps.identityRuns, base.runId)! }
     case 'wsFrame':
       return { ...base, requestId: mapId(maps.requests, base.requestId)! }
     case 'session':
@@ -132,6 +152,9 @@ interface Maps {
   replays: Map<string, string>
   attempts: Map<string, string>
   findings: Map<string, string>
+  sequences: Map<string, string>
+  authzEntries: Map<string, string>
+  identityRuns: Map<string, string>
 }
 
 /**
@@ -140,27 +163,70 @@ interface Maps {
  * `newProjectId` is applied to `projectId` fields; `newId` mints all other ids.
  */
 export function remapExport(doc: ProjectExport, newProjectId: string, newId: () => string): ProjectExport {
+  const identityRuns = new Map<string, string>()
+  for (const a of doc.attempts) {
+    if (a.identity?.runId && !identityRuns.has(a.identity.runId)) identityRuns.set(a.identity.runId, newId())
+  }
   const maps: Maps = {
     project: newProjectId,
     sessions: new Map(doc.sessions.map((s) => [s.id, newId()])),
     requests: new Map(doc.requests.map((r) => [r.id, newId()])),
     replays: new Map(doc.replays.map((r) => [r.id, newId()])),
     attempts: new Map(doc.attempts.map((a) => [a.id, newId()])),
-    findings: new Map(doc.findings.map((f) => [f.id, newId()]))
+    findings: new Map(doc.findings.map((f) => [f.id, newId()])),
+    sequences: new Map(doc.sequences.map((s) => [s.id, newId()])),
+    authzEntries: new Map((doc.authzEntries ?? []).map((e) => [e.id, newId()])),
+    identityRuns
   }
   const pid = newProjectId
+  const fallbackSessionId = doc.sessions[0] ? maps.sessions.get(doc.sessions[0].id) : undefined
+  const mapSession = (sid: string | undefined): string => {
+    if (!sid) return fallbackSessionId ?? ''
+    return maps.sessions.get(sid) ?? fallbackSessionId ?? sid
+  }
+
   return {
     ...doc,
     sessions: doc.sessions.map((s) => ({ ...s, id: maps.sessions.get(s.id)!, projectId: pid })),
     scope: doc.scope.map((r) => ({ ...r, id: newId(), projectId: pid })),
-    requests: doc.requests.map((r) => ({ ...r, id: maps.requests.get(r.id)!, sessionId: mapId(maps.sessions, r.sessionId)! })),
+    requests: doc.requests.map((r) => ({
+      ...r,
+      id: maps.requests.get(r.id)!,
+      sessionId: mapSession(r.sessionId),
+      ...(r.redirectedFrom ? { redirectedFrom: mapId(maps.requests, r.redirectedFrom) } : {}),
+      ...(r.initiator?.requestId ? { initiator: { ...r.initiator, requestId: mapId(maps.requests, r.initiator.requestId) } } : {})
+    })),
     replays: doc.replays.map((r) => ({
       ...r,
       id: maps.replays.get(r.id)!,
       projectId: pid,
-      sourceRequestId: r.sourceRequestId ? mapId(maps.requests, r.sourceRequestId) : undefined
+      sourceRequestId: r.sourceRequestId ? mapId(maps.requests, r.sourceRequestId) : undefined,
+      request: r.request.options?.refreshSequenceId
+        ? {
+            ...r.request,
+            options: {
+              ...r.request.options,
+              refreshSequenceId: mapId(maps.sequences, r.request.options.refreshSequenceId)
+            }
+          }
+        : r.request
     })),
-    attempts: doc.attempts.map((a) => ({ ...a, id: maps.attempts.get(a.id)!, replayId: mapId(maps.replays, a.replayId)! })),
+    attempts: doc.attempts
+      .filter((a) => maps.replays.has(a.replayId))
+      .map((a) => ({
+        ...a,
+        id: maps.attempts.get(a.id)!,
+        replayId: maps.replays.get(a.replayId)!,
+        ...(a.identity
+          ? {
+              identity: {
+                ...a.identity,
+                sessionId: a.identity.sessionId ? mapSession(a.identity.sessionId) : null,
+                runId: mapId(maps.identityRuns, a.identity.runId) ?? a.identity.runId
+              }
+            }
+          : {})
+      })),
     findings: doc.findings.map((f) => ({
       ...f,
       id: maps.findings.get(f.id)!,
@@ -176,10 +242,57 @@ export function remapExport(doc: ProjectExport, newProjectId: string, newId: () 
     })),
     sequences: doc.sequences.map((seq) => ({
       ...seq,
-      id: newId(),
+      id: maps.sequences.get(seq.id)!,
       projectId: pid,
       steps: seq.steps.map((st) => ({ ...st, id: newId() }))
     })),
+    ...(doc.sequenceRuns
+      ? {
+          sequenceRuns: doc.sequenceRuns.map((run) => ({
+            ...run,
+            id: newId(),
+            projectId: pid,
+            sequenceId: mapId(maps.sequences, run.sequenceId)!
+          }))
+        }
+      : {}),
+    ...(doc.wsFrames
+      ? {
+          wsFrames: doc.wsFrames.map((f) => ({
+            ...f,
+            requestId: mapId(maps.requests, f.requestId)!
+          }))
+        }
+      : {}),
+    ...(doc.authzEntries
+      ? {
+          authzEntries: doc.authzEntries.map((entry) => ({
+            ...entry,
+            id: maps.authzEntries.get(entry.id)!,
+            sourceRequestId: mapId(maps.requests, entry.sourceRequestId)!,
+            baselineSessionId: mapSession(entry.baselineSessionId),
+            cells: entry.cells.map((c) => ({
+              ...c,
+              targetId: c.targetId ? mapSession(c.targetId) : null
+            }))
+          }))
+        }
+      : {}),
+    ...(doc.oastData
+      ? {
+          oastData: (() => {
+            const payloadMap = new Map(doc.oastData.payloads.map((p) => [p.id, newId()]))
+            return {
+              payloads: doc.oastData.payloads.map((p) => ({ ...p, id: payloadMap.get(p.id)! })),
+              callbacks: doc.oastData.callbacks.map((c) => ({
+                ...c,
+                id: newId(),
+                ...(c.matchedPayloadId ? { matchedPayloadId: payloadMap.get(c.matchedPayloadId) ?? c.matchedPayloadId } : {})
+              }))
+            }
+          })()
+        }
+      : {}),
     ...(doc.identityConfig
       ? {
           identityConfig: {

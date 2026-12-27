@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { DEFAULT_OAST_CONFIG, type OastConfig, type OastPayloadRecord, type OastState } from '@shared/oast'
+import { isCurrentProject, projectGeneration } from './lib/projectGeneration'
 import { ipcMessage } from './replayStore'
 import { useUi } from './store'
 
@@ -25,47 +26,59 @@ export const useOast = create<OastStore>((set, get) => ({
   _apply: (state) => set({ ...state }),
 
   load: async () => {
+    const gen = projectGeneration()
     try {
       const state = await window.tracebit.oast.state()
-      set({ ...state })
+      if (isCurrentProject(gen)) set({ ...state })
     } catch {
       /* ignore during boot */
     }
   },
 
   setConfig: async (patch) => {
+    const gen = projectGeneration()
     try {
       const state = await window.tracebit.oast.setConfig(patch)
-      set({ ...state })
+      if (isCurrentProject(gen)) set({ ...state })
     } catch (e) {
-      useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
     }
   },
 
   generate: async (label, sourceUrl) => {
+    const gen = projectGeneration()
     try {
-      return await window.tracebit.oast.generate(label, sourceUrl)
+      const rec = await window.tracebit.oast.generate(label, sourceUrl)
+      return isCurrentProject(gen) ? rec : null
     } catch (e) {
-      useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
       return null
     }
   },
 
   poll: async () => {
     if (get().polling) return
+    const gen = projectGeneration()
     set({ polling: true })
     try {
       const state = await window.tracebit.oast.poll()
-      set({ ...state, polling: false })
+      if (isCurrentProject(gen)) set({ ...state, polling: false })
     } catch (e) {
-      set({ polling: false })
-      useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) {
+        set({ polling: false })
+        useUi.getState().notify(ipcMessage(e))
+      }
     }
   },
 
   clear: async () => {
-    const state = await window.tracebit.oast.clear()
-    set({ ...state })
+    const gen = projectGeneration()
+    try {
+      const state = await window.tracebit.oast.clear()
+      if (isCurrentProject(gen)) set({ ...state })
+    } catch (e) {
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+    }
   },
 
   reset: () => set({ config: DEFAULT_OAST_CONFIG, payloads: [], callbacks: [], lastPollAt: undefined, lastError: null, polling: false })

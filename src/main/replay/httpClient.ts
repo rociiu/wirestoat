@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import type { Header, RedirectHop, ReplayRequestSnapshot, ReplayResponseSnapshot } from '@shared/types'
 import { MAX_STORED_BODY_BYTES } from '@shared/types'
 import { getHeader, HOP_BY_HOP } from '@shared/http'
+import { isAuthHeader } from '@shared/identity'
 
 export interface SendOptions {
   timeoutMs?: number
@@ -30,6 +31,12 @@ export interface SendOptions {
   upstreamProxy?: string
   /** Comma-separated hostnames that bypass `upstreamProxy`. */
   proxyBypass?: string
+  /** Optional scope check before following any 3xx redirect target. Returning false stops redirecting safely. */
+  canFollowUrl?: (url: string) => boolean
+  /** Additional custom auth header names to strip on cross-origin redirects. */
+  customAuthHeaders?: string[]
+  /** Optional hook called on each 3xx hop so callers (e.g. Sequences cookie jar) can observe Set-Cookie and adjust next headers. */
+  onRedirectHop?: (res: ReplayResponseSnapshot, currentUrl: string, nextUrl: URL, nextHeaders: Header[]) => Header[]
 }
 
 export interface SendResult {
@@ -54,7 +61,7 @@ async function decompress(buf: Buffer, encoding: string | undefined, maxOutputLe
   return buf
 }
 
-function shouldBypassProxy(host: string, bypassList: string | undefined): boolean {
+export function shouldBypassProxy(host: string, bypassList: string | undefined): boolean {
   if (!bypassList) return false
   const h = host.toLowerCase()
   for (const raw of bypassList.split(/[,\s;]+/)) {
@@ -71,12 +78,13 @@ function shouldBypassProxy(host: string, bypassList: string | undefined): boolea
 }
 
 /** Establish a TCP tunnel through an HTTP CONNECT or SOCKS5 upstream proxy. */
-async function openProxyTunnel(
+export async function openProxyTunnel(
   proxyUrl: URL,
   destHost: string,
   destPort: number,
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  ignoreTlsErrors = false
 ): Promise<net.Socket> {
   const proxyHost = proxyUrl.hostname
   const proxyPort = proxyUrl.port ? Number(proxyUrl.port) : proxyUrl.protocol === 'https:' ? 443 : proxyUrl.protocol.startsWith('socks') ? 1080 : 8080
@@ -149,10 +157,13 @@ async function openProxyTunnel(
           if (buf.length < 4) return
           if (buf[0] !== 0x05 || buf[1] !== 0x00) return fail(new Error(`SOCKS5 CONNECT failed (code ${buf[1]})`))
           const atyp = buf[3]
-          const need = atyp === 0x01 ? 10 : atyp === 0x04 ? 22 : atyp === 0x03 ? (buf.length < 5 ? Infinity : 7 + buf[4]) : Infinity
+          if (atyp !== 0x01 && atyp !== 0x03 && atyp !== 0x04) return fail(new Error(`Unsupported SOCKS5 address type (${atyp})`))
+          const need = atyp === 0x01 ? 10 : atyp === 0x04 ? 22 : buf.length < 5 ? Infinity : 7 + buf[4]
           if (buf.length < need) return
+          const extra = buf.length > need ? Buffer.from(buf.subarray(need)) : null
           cleanup()
           socket.setTimeout(0)
+          if (extra && extra.length) socket.unshift(extra)
           resolve(socket)
         }
       }
@@ -180,19 +191,21 @@ async function openProxyTunnel(
         Host: `${destHost}:${destPort}`,
         ...(authHeader ? { 'Proxy-Authorization': authHeader } : {})
       },
-      timeout: timeoutMs
+      timeout: timeoutMs,
+      ...(proxyUrl.protocol === 'https:' ? { rejectUnauthorized: !ignoreTlsErrors } : {})
     })
     const onAbort = () => {
       connectReq.destroy()
       reject(new Error('Stopped'))
     }
     signal?.addEventListener('abort', onAbort, { once: true })
-    connectReq.on('connect', (res, socket) => {
+    connectReq.on('connect', (res, socket, head) => {
       signal?.removeEventListener('abort', onAbort)
       if (res.statusCode !== 200) {
         socket.destroy()
         return reject(new Error(`Upstream proxy CONNECT failed (${res.statusCode})`))
       }
+      if (head && head.length) socket.unshift(head)
       resolve(socket)
     })
     connectReq.on('timeout', () => {
@@ -283,7 +296,7 @@ async function sendHttp2Once(
   let tunneledSocket: net.Socket | undefined
   if (opts.proxyUrl) {
     try {
-      tunneledSocket = await openProxyTunnel(opts.proxyUrl, dest.host, dest.port, opts.timeoutMs, opts.signal)
+      tunneledSocket = await openProxyTunnel(opts.proxyUrl, dest.host, dest.port, opts.timeoutMs, opts.signal, opts.ignoreTlsErrors)
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e), durationMs: elapsed() }
     }
@@ -350,7 +363,14 @@ async function sendHttp2Once(
     if (body) h2Headers['content-length'] = String(body.length)
     else if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) h2Headers['content-length'] = '0'
 
-    const stream = client.request(h2Headers)
+    let stream: http2.ClientHttp2Stream
+    try {
+      stream = client.request(h2Headers)
+    } catch (e) {
+      client.destroy()
+      done({ error: e instanceof Error ? e.message : String(e) })
+      return
+    }
     const respHeaders: Header[] = []
     let status = 0
     const chunks: Buffer[] = []
@@ -411,7 +431,7 @@ async function sendHttp1Once(
   const usePlainHttpProxy = !!opts.proxyUrl && dest.protocol === 'http:' && (opts.proxyUrl.protocol === 'http:' || opts.proxyUrl.protocol === 'https:')
   if (opts.proxyUrl && !usePlainHttpProxy) {
     try {
-      tunneledSocket = await openProxyTunnel(opts.proxyUrl, dest.host, dest.port, opts.timeoutMs, opts.signal)
+      tunneledSocket = await openProxyTunnel(opts.proxyUrl, dest.host, dest.port, opts.timeoutMs, opts.signal, opts.ignoreTlsErrors)
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e), durationMs: elapsed() }
     }
@@ -429,11 +449,11 @@ async function sendHttp1Once(
       headers[lower] = existing === undefined ? v : Array.isArray(existing) ? [...existing, v] : [existing, v]
     }
     if (!explicitHost) headers['host'] = url.host
-    if (body) headers['Content-Length'] = String(body.length)
-    else if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) headers['Content-Length'] = '0'
+    if (body) headers['content-length'] = String(body.length)
+    else if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) headers['content-length'] = '0'
 
     if (usePlainHttpProxy && opts.proxyUrl && (opts.proxyUrl.username || opts.proxyUrl.password)) {
-      headers['Proxy-Authorization'] = `Basic ${Buffer.from(
+      headers['proxy-authorization'] = `Basic ${Buffer.from(
         `${decodeURIComponent(opts.proxyUrl.username)}:${decodeURIComponent(opts.proxyUrl.password)}`
       ).toString('base64')}`
     }
@@ -499,41 +519,48 @@ async function sendHttp1Once(
       done({ error: 'Stopped' })
     }
 
-    const clientReq = reqLib.request(requestOptions, (res) => {
-      const chunks: Buffer[] = []
-      let read = 0
-      let cutOff = false
-      res.on('data', (c: Buffer) => {
-        const remaining = Math.max(0, opts.maxReadBytes - read)
-        chunks.push(c.subarray(0, remaining))
-        read += c.length
-        if (read > opts.maxReadBytes) {
-          cutOff = true
-          res.destroy()
+    let clientReq: http.ClientRequest
+    try {
+      clientReq = reqLib.request(requestOptions, (res) => {
+        const chunks: Buffer[] = []
+        let read = 0
+        let cutOff = false
+        res.on('data', (c: Buffer) => {
+          const remaining = Math.max(0, opts.maxReadBytes - read)
+          chunks.push(c.subarray(0, remaining))
+          read += c.length
+          if (read > opts.maxReadBytes) {
+            cutOff = true
+            res.destroy()
+          }
+        })
+        let finishing = false
+        const finish = async () => {
+          if (finishing || settled) return
+          finishing = true
+          const respHeaders: Header[] = []
+          for (let i = 0; i < res.rawHeaders.length; i += 2) respHeaders.push([res.rawHeaders[i], res.rawHeaders[i + 1]])
+          const built = await buildResponseSnapshot(
+            res.statusCode ?? 0,
+            res.statusMessage ?? '',
+            `HTTP/${res.httpVersion}`,
+            respHeaders,
+            Buffer.concat(chunks),
+            cutOff,
+            opts.maxDecodedBytes,
+            opts.maxBodyBytes
+          )
+          done(built)
         }
+        res.on('end', finish)
+        res.on('close', () => cutOff && finish())
+        res.on('error', (e) => (cutOff ? finish() : done({ error: e.message })))
       })
-      let finishing = false
-      const finish = async () => {
-        if (finishing || settled) return
-        finishing = true
-        const respHeaders: Header[] = []
-        for (let i = 0; i < res.rawHeaders.length; i += 2) respHeaders.push([res.rawHeaders[i], res.rawHeaders[i + 1]])
-        const built = await buildResponseSnapshot(
-          res.statusCode ?? 0,
-          res.statusMessage ?? '',
-          `HTTP/${res.httpVersion}`,
-          respHeaders,
-          Buffer.concat(chunks),
-          cutOff,
-          opts.maxDecodedBytes,
-          opts.maxBodyBytes
-        )
-        done(built)
-      }
-      res.on('end', finish)
-      res.on('close', () => cutOff && finish())
-      res.on('error', (e) => (cutOff ? finish() : done({ error: e.message })))
-    })
+    } catch (e) {
+      tunneledSocket?.destroy()
+      done({ error: e instanceof Error ? e.message : String(e) })
+      return
+    }
     clientReq.on('timeout', () => {
       clientReq.destroy()
       done({ error: `Timed out after ${opts.timeoutMs / 1000}s` })
@@ -623,16 +650,23 @@ export async function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions 
       res.response.redirects = hops
       return { ...res, durationMs: performance.now() - startedAll }
     }
+    if ((nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') || (opts.canFollowUrl && !opts.canFollowUrl(nextUrl.href))) {
+      res.response.redirects = hops
+      return { ...res, durationMs: performance.now() - startedAll }
+    }
 
     const sameOrigin = nextUrl.origin === url.origin
     const switchToGet = res.response.status === 303 || ((res.response.status === 301 || res.response.status === 302) && current.method.toUpperCase() === 'POST')
-    const nextHeaders = current.headers.filter(([k]) => {
+    let nextHeaders = current.headers.filter(([k]) => {
       const lower = k.toLowerCase()
       if (lower === 'host' || lower === 'content-length') return false
       if (switchToGet && lower === 'content-type') return false
-      if (!sameOrigin && (lower === 'authorization' || lower === 'cookie' || lower === 'proxy-authorization')) return false
+      if (!sameOrigin && (lower === 'cookie' || isAuthHeader(k, opts.customAuthHeaders))) return false
       return true
     })
+    if (opts.onRedirectHop) {
+      nextHeaders = opts.onRedirectHop(res.response, current.url, nextUrl, nextHeaders)
+    }
     current = {
       method: switchToGet ? 'GET' : current.method,
       url: nextUrl.href,

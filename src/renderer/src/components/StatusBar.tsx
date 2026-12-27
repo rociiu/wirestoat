@@ -1,11 +1,11 @@
-import { flushDrafts, useSaveStatus } from '@/lib/drafts'
+import { discardFailedDrafts, flushDrafts, useSaveStatus } from '@/lib/drafts'
 import { hasScope } from '@shared/scope'
 import { activeTab, useUi } from '@/store'
 import { useRules, activeRuleCount } from '@/rulesStore'
 import { useProxy } from '@/proxyStore'
 
 export function StatusBar() {
-  const { project, sessions, scope, tabs, browserShown, browserDetached, workspaceTab, openSettings, showWorkspace, toggleBrowser } = useUi()
+  const { project, sessions, scope, tabs, toast, browserShown, browserDetached, workspaceTab, openSettings, showWorkspace, toggleBrowser } = useUi()
   const status = useSaveStatus((s) => s.status)
   const tab = useUi(activeTab)
   const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
@@ -55,6 +55,7 @@ export function StatusBar() {
         </button>
       )}
       <span className="grow" />
+      {toast && <span className="toast" role="status">{toast}</span>}
       <button
         className="st-item"
         onClick={toggleBrowser}
@@ -64,7 +65,10 @@ export function StatusBar() {
       </button>
       <span className="local-storage" role="status">
         {status === 'failed' ? (
-          <button className="st-item warn" onClick={() => void flushDrafts().catch(() => {})}>Save failed · Retry</button>
+          <>
+            <button className="st-item warn" onClick={() => void flushDrafts().catch(() => {})}>Save failed · Retry</button>
+            <button className="st-item" onClick={discardFailedDrafts} title="Discard unsaved failed drafts">Discard</button>
+          </>
         ) : status === 'saving' ? 'Saving…' : 'Stored locally'}
       </span>
     </footer>

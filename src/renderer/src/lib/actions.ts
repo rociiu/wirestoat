@@ -2,6 +2,7 @@ import type { NetworkRequest } from '@shared/types'
 import { clearBodyCaches } from './useBody'
 import { findJwt } from '@shared/jwt'
 import { getHeader, toCurl, toFetch, toFfuf, toPythonRequests } from '@shared/http'
+import { siteOf } from '@shared/sites'
 import { replayFromCaptured } from '@shared/replay'
 import { copyText } from './clipboard'
 import { requestText } from './message'
@@ -87,21 +88,24 @@ export function focusTrafficFilter(): void {
 
 /** Show a captured request in Traffic, widening the list to every tab if needed. */
 export function revealRequest(req: NetworkRequest): void {
+  const ui = useUi.getState()
   const net = useNet.getState()
-  if (req.tabId !== useUi.getState().activeTabId) net.setAllTabs(true)
+  const site = siteOf(req.url)
+  if (ui.siteFilter && site && ui.siteFilter !== site) ui.setSiteFilter(null)
+  if (req.tabId !== ui.activeTabId) net.setAllTabs(true)
   // The row must actually be visible, so drop filters that could hide it.
   net.setQuery('')
   net.setQuick('all')
   net.setOnlyInScope(false)
   net.select(req.id)
-  useUi.getState().showWorkspace('traffic', 'requests')
+  ui.showWorkspace('traffic', 'requests')
 }
 
 /** Open a captured request's URL in a new tab with the same session (GET only; the browser re-sends it). */
 export function openInBrowser(req: NetworkRequest): void {
   const ui = useUi.getState()
   void window.tracebit.tab.create({ url: req.url, sessionId: req.sessionId })
-  if (ui.workspaceTab !== 'browser' && !ui.browserShown) ui.setLayout({ browserShown: true })
+  if (!ui.browserDetached && ui.workspaceTab !== 'browser' && !ui.browserShown) ui.setLayout({ browserShown: true })
 }
 
 /** Restrict every traffic view to this request's site. */

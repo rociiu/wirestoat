@@ -30,7 +30,7 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
       return c.workspace.listProjects()
     },
     'project.stats': () => c.db.projectStats(),
-    'project.remove': (id) => c.switchProject(() => c.workspace.remove(assertString(id, 'id'))),
+    'project.remove': (id) => c.removeProject(assertString(id, 'id')),
     'project.export': () => c.exportProject(),
     'project.import': () => c.importProject(),
 
@@ -62,14 +62,20 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
     'layout.setPageVisible': (v) => c.setPageVisible(!!v)
   }
 
+  const onSend = (e: IpcMainEvent, method: string, ...args: unknown[]) => {
+    if (!trusted(e)) return
+    if (!(SEND_METHODS as readonly string[]).includes(method) || !send[method]) return
+    send[method](...args)
+  }
+  ipcMain.removeHandler(CH.invoke)
   ipcMain.handle(CH.invoke, async (e, method: string, ...args: unknown[]) => {
     if (!trusted(e)) throw new Error('Untrusted IPC sender')
     if (!(INVOKE_METHODS as readonly string[]).includes(method) || !invoke[method]) throw new Error(`Unknown method ${method}`)
     return invoke[method](...args)
   })
-  ipcMain.on(CH.send, (e, method: string, ...args: unknown[]) => {
-    if (!trusted(e)) return
-    if (!(SEND_METHODS as readonly string[]).includes(method) || !send[method]) return
-    send[method](...args)
+  ipcMain.on(CH.send, onSend)
+  ui.once('closed', () => {
+    ipcMain.removeHandler(CH.invoke)
+    ipcMain.removeListener(CH.send, onSend)
   })
 }

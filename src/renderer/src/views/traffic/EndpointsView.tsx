@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { buildEndpoints, groupEndpoints, type Endpoint } from '@shared/endpoints'
 import { buildSampleOperation, formatTypeRef, type GraphqlSchemaSummary } from '@shared/graphql'
 import { hasScope } from '@shared/scope'
@@ -7,6 +7,7 @@ import { useUi } from '@/store'
 import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
 import { createReplayFrom, ipcMessage, replayAsFromRequest, sendToReplay } from '@/replayStore'
+import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
 import { Icon } from '@/components/Icon'
 import { methodClass } from '@/lib/requests'
 import { endpointLabel, saveEndpoint } from '@/lib/evidence'
@@ -30,6 +31,7 @@ function Template({ t }: { t: string }) {
 /** Traffic → Endpoints: the API inferred from traffic, per host and resource. */
 export function EndpointsView({ lead }: { lead?: ReactNode }) {
   const net = useNet()
+  const projectId = useUi((s) => s.project?.id)
   const scope = useUi((s) => s.scope)
   const sessions = useUi((s) => s.sessions)
   const all = useAllRequests()
@@ -37,11 +39,26 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
   const [filter, setFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(true)
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const [schema, setSchema] = useState<GraphqlSchemaSummary | null>(null)
+  const [schemas, setSchemas] = useState<Record<string, GraphqlSchemaSummary>>({})
   const [introspecting, setIntrospecting] = useState(false)
   const notify = useUi((s) => s.notify)
+  const introspectReqRef = useRef(0)
+
+  useEffect(() => {
+    setSchemas({})
+    setIntrospecting(false)
+  }, [projectId])
 
   const endpoints = useMemo(() => buildEndpoints(all), [all])
+
+  // If a Note/Evidence link selects an out-of-scope endpoint, relax `inScopeOnly` so it becomes visible.
+  useEffect(() => {
+    if (net.endpointKey && scoped && inScopeOnly) {
+      const target = endpoints.find((e) => e.key === net.endpointKey)
+      if (target && !target.inScope) setInScopeOnly(false)
+    }
+  }, [net.endpointKey, scoped, inScopeOnly, endpoints])
+
   const shown = endpoints.filter(
     (e) => (!scoped || !inScopeOnly || e.inScope) && (!filter || matchesWords(filter, `${e.method} ${e.host}${e.template} ${e.operation ?? ''} ${e.resource}`))
   )
@@ -54,18 +71,24 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
     return selected.requestIds.map((id) => map.get(id)).filter((r): r is NetworkRequest => !!r)
   }, [selected])
 
+  const activeUrl = requests[0]?.url ?? ''
+  const schema = activeUrl ? (schemas[activeUrl] ?? null) : null
+
   const introspect = async () => {
     const latest = requests[0]
     if (!latest) return
+    const gen = projectGeneration()
+    const rid = ++introspectReqRef.current
     setIntrospecting(true)
     try {
       const res = await window.tracebit.graphql.introspect(latest.url, { sessionId: latest.sessionId })
-      setSchema(res)
+      if (!isCurrentProject(gen) || rid !== introspectReqRef.current) return
+      setSchemas((prev) => ({ ...prev, [latest.url]: res }))
       notify(`Loaded GraphQL schema (${res.queries.length} queries, ${res.mutations.length} mutations)`)
     } catch (e) {
-      notify(`Introspection: ${ipcMessage(e)}`)
+      if (isCurrentProject(gen)) notify(`Introspection: ${ipcMessage(e)}`)
     } finally {
-      setIntrospecting(false)
+      if (rid === introspectReqRef.current) setIntrospecting(false)
     }
   }
 
@@ -167,7 +190,17 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
               <div className="sec-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 GraphQL Schema · {schema.queries.length} queries · {schema.mutations.length} mutations · {schema.types.length} types
                 <span className="grow" />
-                <button className="icon-btn xs" onClick={() => setSchema(null)} title="Hide schema explorer">
+                <button
+                  className="icon-btn xs"
+                  onClick={() =>
+                    setSchemas((prev) => {
+                      const next = { ...prev }
+                      delete next[activeUrl]
+                      return next
+                    })
+                  }
+                  title="Hide schema explorer"
+                >
                   <Icon name="close" size={11} />
                 </button>
               </div>

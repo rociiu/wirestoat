@@ -36,6 +36,9 @@ export const useProxy = create<ProxyStore>((set) => ({
       set({ ...state })
       useUi.getState().notify(state.running ? `Local proxy listening on ${state.host}:${state.port}` : 'Local proxy stopped')
     } catch (e) {
+      const state = await window.tracebit.proxy.state().catch(() => null)
+      if (state) set({ ...state })
+      else set({ error: ipcMessage(e), running: false })
       useUi.getState().notify(`Local proxy: ${ipcMessage(e)}`)
     }
   },

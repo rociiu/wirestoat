@@ -37,12 +37,17 @@ export function SequencesView() {
     deleteRun,
     exportVarsToEnv,
     running,
+    runningSequenceId,
+    resultsSequenceId,
     results,
     vars,
     error
   } = useSequences()
   const seq = sequences.find((s) => s.id === activeId)
   const seqRuns = useMemo(() => (seq ? runs.filter((r) => r.sequenceId === seq.id) : []), [runs, seq])
+  const visibleResults = seq && resultsSequenceId === seq.id ? results : []
+  const visibleVars = seq && resultsSequenceId === seq.id ? vars : {}
+  const seqRunning = running && runningSequenceId === seq?.id
 
   return (
     <div className="seq-view">
@@ -71,10 +76,11 @@ export function SequencesView() {
           key={seq.id}
           seq={seq}
           runs={seqRuns}
-          running={running}
-          results={results}
-          vars={vars}
-          error={error}
+          running={seqRunning}
+          anyRunning={running}
+          results={visibleResults}
+          vars={visibleVars}
+          error={resultsSequenceId === seq.id ? error : null}
           onRename={rename}
           onSteps={setSteps}
           onOptions={setOptions}
@@ -96,6 +102,7 @@ function SequenceEditor({
   seq,
   runs,
   running,
+  anyRunning,
   results,
   vars,
   error,
@@ -112,6 +119,7 @@ function SequenceEditor({
   seq: Sequence
   runs: SequenceRunRecord[]
   running: boolean
+  anyRunning: boolean
   results: import('@shared/types').SequenceStepResult[]
   vars: Record<string, string>
   error: string | null
@@ -171,7 +179,7 @@ function SequenceEditor({
             <Icon name="stop" size={12} /> Stop
           </button>
         ) : (
-          <button className="btn primary sm" disabled={!seq.steps.length} onClick={() => void onRun(seq.id)}>
+          <button className="btn primary sm" disabled={!seq.steps.length || anyRunning} onClick={() => void onRun(seq.id)}>
             <Icon name="bolt" size={12} /> Run
           </button>
         )}
@@ -242,6 +250,28 @@ function SequenceEditor({
                 <button className="icon-btn sm" title="Delete step" onClick={() => removeStep(i)}>
                   <Icon name="close" size={11} />
                 </button>
+              </div>
+              <div className="rp-line" style={{ padding: '6px 10px' }}>
+                <select
+                  className="select sm mono method"
+                  value={step.request.method}
+                  aria-label="Step HTTP method"
+                  onChange={(e) => setStep(i, (s) => ({ ...s, request: { ...s.request, method: e.target.value } }))}
+                >
+                  {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="input sm mono grow"
+                  value={step.request.url}
+                  spellCheck={false}
+                  placeholder="https://api.example.com/login or {{baseUrl}}/path"
+                  aria-label="Step URL"
+                  onChange={(e) => setStep(i, (s) => ({ ...s, request: { ...s.request, url: e.target.value } }))}
+                />
               </div>
               <RequestFields value={step.request} resetKey={step.id} onChange={(request) => setStep(i, (s) => ({ ...s, request }))} initialTab="headers" />
               <Extractions step={step} extracted={res?.extracted} onChange={(extractions) => setStep(i, (s) => ({ ...s, extractions }))} />

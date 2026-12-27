@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { DEFAULT_AUTHZ_CONFIG, type AuthzConfig, type AuthzEntry, type AuthzState } from '@shared/authz'
+import { isCurrentProject, projectGeneration } from './lib/projectGeneration'
 import { ipcMessage } from './replayStore'
 import { useUi } from './store'
 
@@ -16,11 +17,12 @@ interface AuthzStore extends AuthzState {
   reset(): void
 }
 
-const run = async <T,>(p: Promise<T>): Promise<T | undefined> => {
+const run = async <T,>(gen: number, p: Promise<T>): Promise<T | undefined> => {
   try {
-    return await p
+    const res = await p
+    return isCurrentProject(gen) ? res : undefined
   } catch (e) {
-    useUi.getState().notify(ipcMessage(e))
+    if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
     return undefined
   }
 }
@@ -32,26 +34,32 @@ export const useAuthz = create<AuthzStore>((set, get) => ({
   selectedId: null,
 
   _apply: (state) => {
-    const prev = get().selectedId
+    const cur = get()
+    const prev = cur.selectedId
     const selectedId = prev && state.entries.some((e) => e.id === prev) ? prev : (state.entries[0]?.id ?? null)
-    set({ ...state, selectedId })
+    // Preserve `config` reference when unchanged so background entry updates never reset in-progress ConfigPanel inputs.
+    const config = JSON.stringify(cur.config) === JSON.stringify(state.config) ? cur.config : state.config
+    set({ config, entries: state.entries, activeCount: state.activeCount, selectedId })
   },
 
   load: async () => {
-    const state = await run(window.tracebit.authz.state())
+    const gen = projectGeneration()
+    const state = await run(gen, window.tracebit.authz.state())
     if (state) get()._apply(state)
   },
 
   select: (selectedId) => set({ selectedId }),
 
   setConfig: async (patch) => {
-    const state = await run(window.tracebit.authz.setConfig(patch))
+    const gen = projectGeneration()
+    const state = await run(gen, window.tracebit.authz.setConfig(patch))
     if (state) get()._apply(state)
   },
 
   toggle: async () => {
+    const gen = projectGeneration()
     const next = !get().config.enabled
-    const state = await run(window.tracebit.authz.setConfig({ enabled: next }))
+    const state = await run(gen, window.tracebit.authz.setConfig({ enabled: next }))
     if (state) {
       get()._apply(state)
       useUi.getState().notify(state.config.enabled ? 'Auto-Authz enabled: testing in-scope requests in background' : 'Auto-Authz paused')
@@ -59,17 +67,20 @@ export const useAuthz = create<AuthzStore>((set, get) => ({
   },
 
   clear: async () => {
-    const state = await run(window.tracebit.authz.clear())
+    const gen = projectGeneration()
+    const state = await run(gen, window.tracebit.authz.clear())
     if (state) get()._apply(state)
   },
 
   retest: async (entryId) => {
-    await run(window.tracebit.authz.retest(entryId))
+    const gen = projectGeneration()
+    await run(gen, window.tracebit.authz.retest(entryId))
   },
 
   testRequest: async (requestId) => {
-    const ok = await run(window.tracebit.authz.testRequest(requestId))
-    if (ok !== undefined) useUi.getState().notify('Queued request for Auto-Authz testing')
+    const gen = projectGeneration()
+    const ok = await run(gen, window.tracebit.authz.testRequest(requestId))
+    if (ok) useUi.getState().notify('Queued request for Auto-Authz testing')
   },
 
   reset: () => set({ config: DEFAULT_AUTHZ_CONFIG, entries: [], activeCount: 0, selectedId: null })

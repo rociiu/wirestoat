@@ -52,9 +52,22 @@ export class TrafficStore {
 
   upsert(req: NetworkRequest): void {
     if (this.cleared.has(req.id)) return
-    this.map.set(req.id, req)
-    this.uiDirty.add(req.id)
-    this.dbDirty.add(req.id)
+    const prev = this.map.get(req.id)
+    let next = req
+    if (prev) {
+      const keepColor = req.tagColor === undefined && prev.tagColor !== undefined
+      const keepNote = req.note === undefined && prev.note !== undefined
+      if (keepColor || keepNote) {
+        next = {
+          ...req,
+          ...(keepColor ? { tagColor: prev.tagColor } : {}),
+          ...(keepNote ? { note: prev.note } : {})
+        }
+      }
+    }
+    this.map.set(next.id, next)
+    this.uiDirty.add(next.id)
+    this.dbDirty.add(next.id)
     this.schedule()
     if (this.map.size > this.opts.maxInMemory) {
       const drop = this.map.size - this.opts.maxInMemory
@@ -64,6 +77,27 @@ export class TrafficStore {
         this.map.delete(id)
       }
     }
+  }
+
+  /** Explicitly update or clear a request's highlight color tag / inline note without being overwritten by live updates. */
+  annotate(id: string, patch: { color?: NetworkRequest['tagColor'] | null; note?: string }): NetworkRequest | null {
+    const existing = this.map.get(id)
+    if (!existing) return null
+    const updated: NetworkRequest = { ...existing }
+    if (patch.color !== undefined) {
+      if (patch.color) updated.tagColor = patch.color
+      else delete updated.tagColor
+    }
+    if (patch.note !== undefined) {
+      const trimmed = patch.note.trim().slice(0, 1000)
+      if (trimmed) updated.note = trimmed
+      else delete updated.note
+    }
+    this.map.set(id, updated)
+    this.uiDirty.add(id)
+    this.dbDirty.add(id)
+    this.schedule()
+    return updated
   }
 
   /** Remove requests (all, or those of one tab). Returns the removed ids. */

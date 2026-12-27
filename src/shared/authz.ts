@@ -220,9 +220,9 @@ export function evaluateAuthzCell(
     return { verdict: 'bypassed', reason: `Matched bypass regex (${res.status})` }
   }
 
-  // 4. Status changed to a non-2xx code -> enforced; otherwise inconclusive.
+  // 4. Status changed to a 3xx/4xx code -> enforced; 5xx or 2xx change -> inconclusive.
   if (res.status !== baseline.status) {
-    if (res.status >= 300) return { verdict: 'enforced', reason: `Status changed ${baseline.status} → ${res.status}` }
+    if (res.status >= 300 && res.status < 500) return { verdict: 'enforced', reason: `Status changed ${baseline.status} → ${res.status}` }
     return { verdict: 'inconclusive', reason: `Status changed ${baseline.status} → ${res.status}` }
   }
 

@@ -231,7 +231,7 @@ export interface TracebitApi {
     setConfig(patch: Partial<AuthzConfig>): Promise<AuthzState>
     clear(): Promise<AuthzState>
     retest(entryId: string): Promise<void>
-    testRequest(requestId: string): Promise<void>
+    testRequest(requestId: string): Promise<boolean>
   }
   notes: {
     list(): Promise<Note[]>
@@ -246,7 +246,11 @@ export interface TracebitApi {
     create(title: string, evidence?: EvidenceInput[]): Promise<Finding>
     update(
       id: string,
-      patch: Partial<Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>>
+      patch: Partial<
+        Omit<Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>, 'severity'> & {
+          severity?: import('./types').FindingSeverity | null
+        }
+      >
     ): Promise<Finding | undefined>
     addEvidence(id: string, evidence: EvidenceInput): Promise<Finding | undefined>
     removeEvidence(id: string, evidenceId: string): Promise<Finding | undefined>

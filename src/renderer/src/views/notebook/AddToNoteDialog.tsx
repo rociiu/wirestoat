@@ -3,6 +3,7 @@ import type { NoteLinkInput } from '@shared/types'
 import { noteLinkLabel } from '@shared/notebook'
 import { useUi } from '@/store'
 import { useNotes } from '@/notesStore'
+import { ipcMessage } from '@/replayStore'
 import { useOverlay } from '@/components/Menu'
 
 const NEW = '__new__'
@@ -13,6 +14,7 @@ export function AddToNoteDialog({ link, suggestedTitle }: { link: NoteLinkInput;
   const { notes, create, addLink, select } = useNotes()
   const [target, setTarget] = useState(NEW)
   const [title, setTitle] = useState(suggestedTitle)
+  const [saving, setSaving] = useState(false)
   const close = () => openDialog(null)
   useOverlay(true)
 
@@ -23,16 +25,23 @@ export function AddToNoteDialog({ link, suggestedTitle }: { link: NoteLinkInput;
   }, [openDialog])
 
   const save = async () => {
-    if (target === NEW) {
-      const n = await create(title, [link])
-      notify(`Added to note “${n.title}”`)
-    } else {
-      await addLink(target, link)
-      select(target)
-      notify(`Added to note “${notes.find((n) => n.id === target)?.title}”`)
+    if (saving) return
+    setSaving(true)
+    try {
+      if (target === NEW) {
+        const n = await create(title, [link])
+        notify(`Added to note “${n.title}”`)
+      } else {
+        await addLink(target, link)
+        select(target)
+        notify(`Added to note “${notes.find((n) => n.id === target)?.title}”`)
+      }
+      showWorkspace('notes')
+      close()
+    } catch (e) {
+      notify(ipcMessage(e))
+      setSaving(false)
     }
-    showWorkspace('notes')
-    close()
   }
 
   return (
@@ -59,8 +68,8 @@ export function AddToNoteDialog({ link, suggestedTitle }: { link: NoteLinkInput;
         </div>
         <div className="actions">
           <button type="button" className="btn" onClick={close}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={target === NEW && !title.trim()}>
-            {target === NEW ? 'Create note' : 'Add to note'}
+          <button type="submit" className="btn primary" disabled={saving || (target === NEW && !title.trim())}>
+            {saving ? 'Saving…' : target === NEW ? 'Create note' : 'Add to note'}
           </button>
         </div>
       </form>

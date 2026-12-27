@@ -211,9 +211,17 @@ export function applyRules(
         applied.push(`${rule.name}: remove ${a.name}`)
       } else if (a.type === 'rewriteUrl') {
         const value = vars ? substitute(a.value, vars, missing) : a.value
+        const prevHost = hostOf(url)
         const r = replaceText(url, a.name, value, a.regex)
         if (r.changed && /^https?:\/\//i.test(r.out)) {
           url = r.out
+          const nextHost = hostOf(url)
+          if (nextHost && prevHost && nextHost.toLowerCase() !== prevHost.toLowerCase()) {
+            const existingHost = headers.find(([k]) => k.toLowerCase() === 'host')?.[1]
+            if (existingHost && existingHost.toLowerCase() === prevHost.toLowerCase()) {
+              headers = setHeader(headers, 'Host', nextHost)
+            }
+          }
           applied.push(`${rule.name}: rewrite URL`)
         }
       } else if (a.type === 'replaceRequestBody') {
@@ -314,7 +322,8 @@ export function sanitizeRules(v: unknown): Rule[] {
         .map((a): RuleAction => {
           const raw = a as RuleAction
           const type: RuleActionType = VALID_ACTIONS.has(raw.type) ? raw.type : 'setHeader'
-          const out: RuleAction = { type, name: raw.name.trim(), value: String(raw.value ?? '') }
+          const isHeaderAction = type === 'setHeader' || type === 'removeHeader' || type === 'setResponseHeader' || type === 'removeResponseHeader'
+          const out: RuleAction = { type, name: isHeaderAction ? raw.name.trim() : raw.name, value: String(raw.value ?? '') }
           if (raw.regex === true) out.regex = true
           return out
         })

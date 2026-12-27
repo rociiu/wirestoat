@@ -21,7 +21,14 @@ export class AuthTracker {
   observe(req: Pick<NetworkRequest, 'sessionId' | 'host' | 'headers' | 'timestamp'> & { url?: string }): void {
     const auth = authHeadersOf(req.headers, this.customHeaders())
     if (!auth.length || !req.host) return
-    const origin = req.url ? new URL(req.url).origin : req.host
+    let origin = req.host
+    if (req.url) {
+      try {
+        origin = new URL(req.url).origin
+      } catch {
+        origin = req.host
+      }
+    }
     let bySession = this.seen.get(req.sessionId)
     if (!bySession) this.seen.set(req.sessionId, (bySession = new Map()))
     let rec = bySession.get(origin)

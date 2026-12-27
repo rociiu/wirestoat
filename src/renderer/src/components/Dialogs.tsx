@@ -32,6 +32,7 @@ function TextPrompt({
   label,
   initial = '',
   confirm,
+  allowEmpty = false,
   extra,
   onSubmit,
   onClose
@@ -40,6 +41,7 @@ function TextPrompt({
   label: string
   initial?: string
   confirm: string
+  allowEmpty?: boolean
   extra?: { label: string; key: string }
   onSubmit: (value: string, extra: boolean) => void
   onClose: () => void
@@ -48,12 +50,13 @@ function TextPrompt({
   const [flag, setFlag] = useState(false)
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => ref.current?.select(), [])
+  const canSubmit = allowEmpty || !!value.trim()
   return (
     <Modal title={title} onClose={onClose}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (value.trim()) {
+          if (canSubmit) {
             onSubmit(value.trim(), flag)
             onClose()
           }
@@ -69,7 +72,7 @@ function TextPrompt({
         )}
         <div className="actions">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={!value.trim()}>{confirm}</button>
+          <button type="submit" className="btn primary" disabled={!canSubmit}>{confirm}</button>
         </div>
       </form>
     </Modal>
@@ -183,6 +186,22 @@ export function Dialogs() {
       )
     case 'importCurl':
       return <ImportCurlDialog onClose={close} />
+    case 'requestNote':
+      return (
+        <TextPrompt
+          title={dialog.current ? 'Edit Inline Note' : 'Add Inline Note'}
+          label="Inline note for this request (leave blank to clear)"
+          initial={dialog.current}
+          confirm="Save"
+          allowEmpty
+          onClose={close}
+          onSubmit={(note) => {
+            void api.traffic.setAnnotation(dialog.requestId, { note }).then(() => {
+              notify(note ? 'Request note saved' : 'Request note cleared')
+            })
+          }}
+        />
+      )
     case 'settings':
       return <Settings section={dialog.section} />
     case 'replayAs':

@@ -39,9 +39,12 @@ export function DecodePopover() {
   const [result, setResult] = useState<DecodeResult | null>(null)
 
   useEffect(() => {
-    const onUp = () => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onUp = (e: MouseEvent) => {
+      if ((e.target as Element)?.closest('.decode-pop')) return
+      clearTimeout(timer)
       // Let the selection settle before reading it.
-      setTimeout(() => {
+      timer = setTimeout(() => {
         const s = selectionText()
         if (!s || !isDecodable(s.text)) return setPop(null)
         setResult(null)
@@ -49,6 +52,7 @@ export function DecodePopover() {
       }, 0)
     }
     const onDown = (e: MouseEvent) => {
+      clearTimeout(timer)
       if (!(e.target as Element)?.closest('.decode-pop')) setPop(null)
     }
     document.addEventListener('mouseup', onUp)
@@ -56,6 +60,7 @@ export function DecodePopover() {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPop(null)
     window.addEventListener('keydown', onKey)
     return () => {
+      clearTimeout(timer)
       document.removeEventListener('mouseup', onUp)
       document.removeEventListener('mousedown', onDown, true)
       window.removeEventListener('keydown', onKey)
@@ -77,7 +82,7 @@ function Popover({ pop, result, setResult, close }: { pop: Pop; result: DecodeRe
     const r = el.getBoundingClientRect()
     setPos({
       left: Math.max(8, Math.min(pop.x - r.width / 2, window.innerWidth - r.width - 8)),
-      top: Math.min(pop.y, window.innerHeight - r.height - 8)
+      top: Math.max(8, Math.min(pop.y, window.innerHeight - r.height - 8))
     })
   }, [pop, result])
 

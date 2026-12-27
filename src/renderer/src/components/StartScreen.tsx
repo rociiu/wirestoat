@@ -45,7 +45,7 @@ export function StartScreen() {
             <div className="bl-label">Jump to project sites</div>
             <div className="bl-chips">
               {sites.map((s) => (
-                <button key={s.host} className="btn sm mono" onClick={() => navigate(`https://${s.host}`)}>
+                <button key={s.host} className="btn sm mono" onClick={() => navigate(`${s.scheme}://${s.host}`)}>
                   {s.host}
                 </button>
               ))}

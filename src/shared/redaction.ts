@@ -1,4 +1,5 @@
 import type { FindingSeverity } from './types'
+import { isAuthHeader } from './identity'
 
 export interface RedactionOptions {
   authHeaders?: boolean
@@ -30,17 +31,28 @@ export function redactText(text: string, opts: RedactionOptions = DEFAULT_REDACT
   }
 
   if (cfg.authHeaders) {
-    rep(/^((?:authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-csrf-token|api-key)\s*:\s*)(.+)$/gim, (_m, head) => `${head}[REDACTED_AUTH]`)
+    out = out.replace(/^([A-Za-z0-9-]+)(\s*:\s*)(.+)$/gm, (full, name: string, sep: string) => {
+      if (!isAuthHeader(name)) return full
+      count++
+      return `${name}${sep}[REDACTED_AUTH]`
+    })
   }
   if (cfg.cookies) {
-    rep(/^((?:cookie|set-cookie)\s*:\s*)(.+)$/gim, (_m, head, val) => {
+    rep(/^(cookie\s*:\s*)(.+)$/gim, (_m, head, val) => {
       const masked = val.replace(/([^=;\s]+)=([^;\r\n]+)/g, '$1=[REDACTED]')
       return `${head}${masked}`
+    })
+    rep(/^(set-cookie\s*:\s*)(.+)$/gim, (_m, head, val) => {
+      const semi = val.indexOf(';')
+      const first = semi === -1 ? val : val.slice(0, semi)
+      const rest = semi === -1 ? '' : val.slice(semi)
+      const masked = first.replace(/([^=;\s]+)=([^;\r\n]*)/, '$1=[REDACTED]')
+      return `${head}${masked}${rest}`
     })
   }
   if (cfg.tokens) {
     rep(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, () => '[REDACTED_PRIVATE_KEY]')
-    rep(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*\b/g, () => '[REDACTED_JWT]')
+    rep(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?![A-Za-z0-9_-])/g, () => '[REDACTED_JWT]')
     rep(/\b(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk_live_[0-9a-zA-Z]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z\-_]{35})\b/g, () => '[REDACTED_SECRET]')
   }
   if (cfg.emails) {

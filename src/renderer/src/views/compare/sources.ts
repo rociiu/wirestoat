@@ -40,10 +40,18 @@ async function load(src: CompareSource): Promise<SideData> {
   if (!r.response) throw new Error('This request has no response')
   const body = await window.tracebit.traffic.getBody(r.id)
   if ('error' in body) throw new Error(body.error)
-  const text = body.body
+  const text = body.base64Encoded ? `[binary content, ${body.size} bytes]` : body.body
   return {
     label: describeSource(src),
-    input: { status: r.response.status, headers: r.response.headers, body: text, size: body.size, durationMs: r.duration ?? 0, mimeType: r.response.mimeType, truncated: body.truncated }
+    input: {
+      status: r.response.status,
+      headers: r.response.headers,
+      body: text,
+      size: body.size,
+      durationMs: r.duration ?? 0,
+      mimeType: body.base64Encoded ? (r.response.mimeType || 'application/octet-stream') : r.response.mimeType,
+      truncated: body.truncated
+    }
   }
 }
 
@@ -51,9 +59,17 @@ const key = (s: CompareSource | null) => (s ? (s.kind === 'attempt' ? `a:${s.rep
 
 export function useSide(src: CompareSource | null): SideState | null {
   const [state, setState] = useState<SideState | null>(null)
+  const exists = useReplay((s) =>
+    src?.kind === 'attempt'
+      ? s.items.some((i) => i.replay.id === src.replayId && i.attempts.some((a) => a.id === src.attemptId))
+      : true
+  )
+  const trafficExists = useTraffic((s) => (src?.kind === 'request' ? s.map.has(src.id) : true))
+  const present = src ? (src.kind === 'attempt' ? exists : trafficExists) : false
   const k = key(src)
   useEffect(() => {
     if (!src) return setState(null)
+    if (!present) return setState({ status: 'error', error: src.kind === 'attempt' ? 'Attempt no longer exists' : 'Request no longer exists' })
     let live = true
     setState({ status: 'loading' })
     load(src).then(
@@ -64,6 +80,6 @@ export function useSide(src: CompareSource | null): SideState | null {
       live = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [k])
+  }, [k, present])
   return state
 }

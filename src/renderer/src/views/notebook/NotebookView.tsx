@@ -1,5 +1,5 @@
 import { flushDrafts } from '@/lib/drafts'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { FINDING_SEVERITIES, FINDING_STATUSES, type Evidence, type Finding, type FindingSeverity, type FindingStatus } from '@shared/types'
 import { evidenceLabel, findingToMarkdown } from '@shared/notebook'
 import { calculateCvss31, DEFAULT_CVSS_METRICS, parseCvss31, redactText, type CvssMetrics } from '@shared/redaction'
@@ -48,6 +48,9 @@ function CvssCalculator({
           {calc.score.toFixed(1)} · {calc.severity}
         </span>
         <span className="mono small muted grow">{calc.vector}</span>
+        <button type="button" className="btn xs primary" onClick={() => onApply(calc)}>
+          Apply
+        </button>
       </div>
       <div className="cvss-grid">
         <label className="small">
@@ -122,6 +125,12 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
   const notify = useUi((s) => s.notify)
   const [redact, setRedact] = useState(true)
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
 
   const rawMd = useMemo(() => findingToMarkdown(f, { redact: false }), [f])
   const redactedInfo = useMemo(() => redactText(rawMd), [rawMd])
@@ -242,11 +251,31 @@ function FindingDetail({ f }: { f: Finding }) {
   const [showExport, setShowExport] = useState(false)
 
   const screenshot = async () => {
-    if (!tab) return
-    const shot = await window.tracebit.notebook.screenshot(tab.id)
-    if (!shot) return notify('Open a web page to take a screenshot')
-    await addEvidence(f.id, { kind: 'screenshot', dataUrl: shot.dataUrl, url: shot.url, summary: tab.title || shot.url })
-    notify('Screenshot added')
+    if (!tab) return notify('Open a web page to take a screenshot')
+    try {
+      const shot = await window.tracebit.notebook.screenshot(tab.id)
+      if (!shot) return notify('Open a web page to take a screenshot')
+      await addEvidence(f.id, { kind: 'screenshot', dataUrl: shot.dataUrl, url: shot.url, summary: tab.title || shot.url })
+      notify('Screenshot added')
+    } catch (e) {
+      notify(ipcMessage(e))
+    }
+  }
+
+  const deleteFinding = async () => {
+    try {
+      await remove(f.id)
+    } catch (e) {
+      notify(ipcMessage(e))
+    }
+  }
+
+  const deleteEvidence = async (evidenceId: string) => {
+    try {
+      await removeEvidence(f.id, evidenceId)
+    } catch (e) {
+      notify(ipcMessage(e))
+    }
   }
 
   return (
@@ -256,7 +285,7 @@ function FindingDetail({ f }: { f: Finding }) {
         <select
           className="select sm"
           value={f.severity ?? ''}
-          onChange={(e) => update(f.id, { severity: (e.target.value || undefined) as FindingSeverity | undefined })}
+          onChange={(e) => update(f.id, { severity: (e.target.value || null) as FindingSeverity | null })}
           aria-label="Severity"
         >
           <option value="">Severity…</option>
@@ -366,15 +395,26 @@ function FindingDetail({ f }: { f: Finding }) {
                 <span className="ev-summary">{e.summary}</span>
               </button>
             ) : (
-              <button
-                className="ev-summary link-like"
-                onClick={() => (e.snapshot ? setSavedEvidence(e) : openEvidence(e) || notify('That item is no longer available in this session'))}
-                title={e.snapshot ? 'Open saved evidence' : 'Open'}
-              >
-                {e.summary}
-              </button>
+              <>
+                <button
+                  className="ev-summary link-like"
+                  onClick={() => (e.snapshot ? setSavedEvidence(e) : openEvidence(e) || notify('That item is no longer available in this session'))}
+                  title={e.snapshot ? 'View saved snapshot' : 'Open in workspace'}
+                >
+                  {e.summary}
+                </button>
+                {e.snapshot && (
+                  <button
+                    className="btn xs ghost"
+                    onClick={() => openEvidence(e) || notify('That item is no longer available in this session')}
+                    title="Jump to live item in workspace"
+                  >
+                    Open
+                  </button>
+                )}
+              </>
             )}
-            <button className="icon-btn sm" title="Remove from finding" onClick={() => void removeEvidence(f.id, e.id)}>
+            <button className="icon-btn sm" title="Remove from finding" onClick={() => void deleteEvidence(e.id)}>
               <Icon name="close" size={11} />
             </button>
           </div>
@@ -394,7 +434,7 @@ function FindingDetail({ f }: { f: Finding }) {
             <button className="btn sm" onClick={() => setConfirmDelete(false)}>
               Cancel
             </button>
-            <button className="btn sm danger" onClick={() => void remove(f.id)}>
+            <button className="btn sm danger" onClick={() => void deleteFinding()}>
               Delete
             </button>
           </>
@@ -413,6 +453,12 @@ function FindingDetail({ f }: { f: Finding }) {
 
 function SavedEvidence({ evidence, onClose }: { evidence: Evidence; onClose: () => void }) {
   useOverlay(true)
+  const notify = useUi((s) => s.notify)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
   const text = evidenceSnapshotText(evidence.snapshot!)
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -420,6 +466,15 @@ function SavedEvidence({ evidence, onClose }: { evidence: Evidence; onClose: () 
         <h2>{evidence.summary}</h2>
         <button className="btn" onClick={() => copyText(text, 'Saved evidence copied')}>
           Copy evidence
+        </button>{' '}
+        <button
+          className="btn"
+          onClick={() => {
+            if (openEvidence(evidence)) onClose()
+            else notify('That item is no longer available in this session')
+          }}
+        >
+          Open in workspace
         </button>{' '}
         <button className="btn" onClick={onClose}>
           Close
@@ -435,8 +490,13 @@ function SavedEvidence({ evidence, onClose }: { evidence: Evidence; onClose: () 
 
 function Lightbox({ shot, onClose }: { shot: { dataUrl: string; url: string }; onClose: () => void }) {
   useOverlay(true)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
   return (
-    <div className="overlay-backdrop dim" onMouseDown={onClose}>
+    <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <figure className="lightbox">
         <img src={shot.dataUrl} alt="" />
         <figcaption className="muted small mono">{shot.url}</figcaption>

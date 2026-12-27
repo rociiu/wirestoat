@@ -399,6 +399,10 @@ export class TracebitDb {
       siteStatus: this.getSiteStatus(projectId),
       intruderRuns: this.listIntruderRuns(projectId).map((s) => this.getIntruderRun(s.id)).filter((r): r is NonNullable<typeof r> => !!r),
       sequences: this.listSequences(projectId),
+      sequenceRuns: this.listSequenceRuns(projectId),
+      wsFrames: this.listWsFrames(projectId),
+      authzEntries: this.listAuthzEntries(projectId),
+      oastData: this.getOastData(projectId),
       networkSettings: this.getNetworkSettings(projectId),
       identityConfig: this.getIdentityConfig(projectId),
       authzConfig: { ...this.getAuthzConfig(projectId), enabled: false },
@@ -411,15 +415,18 @@ export class TracebitDb {
     const doc = sanitizeExport(raw)
     if (!doc) throw new Error('This file is not a Tracebit project export (or is from a newer version).')
     const id = randomUUID()
-    const d = remapExport(doc, id, () => randomUUID())
     const now = Date.now()
+    const normalizedDoc: ProjectExport = doc.sessions.length
+      ? doc
+      : {
+          ...doc,
+          sessions: [{ id: randomUUID(), projectId: id, name: 'Default', color: SESSION_COLORS[0], ephemeral: false, createdAt: now }]
+        }
+    const d = remapExport(normalizedDoc, id, () => randomUUID())
     const project: Project = { id, name: `${d.name} (imported)`.slice(0, 200), createdAt: now, updatedAt: now }
     this.tx(() => {
       this.run('INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)', project.id, project.name, now, now)
-      const sessions = d.sessions.length
-        ? d.sessions
-        : [{ id: randomUUID(), projectId: id, name: 'Default', color: SESSION_COLORS[0], ephemeral: false, createdAt: now }]
-      for (const s of sessions)
+      for (const s of d.sessions)
         this.run('INSERT INTO sessions (id, project_id, name, color, ephemeral, created_at) VALUES (?, ?, ?, ?, ?, ?)', s.id, id, s.name, s.color, s.ephemeral ? 1 : 0, s.createdAt)
       for (const r of d.scope)
         this.run('INSERT INTO scope_rules (id, project_id, pattern, kind, enabled) VALUES (?, ?, ?, ?, ?)', r.id, id, r.pattern, r.kind, r.enabled ? 1 : 0)
@@ -456,10 +463,38 @@ export class TracebitDb {
       }
       for (const n of d.notes)
         this.run('INSERT INTO notes (id, project_id, title, body, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', n.id, id, n.title, n.body, JSON.stringify(n.links), n.createdAt, n.updatedAt)
-      for (const run of d.intruderRuns)
-        this.run('INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', run.id, id, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(run.results), run.results.length, run.createdAt)
+      for (const run of d.intruderRuns) {
+        const cappedResults = run.results.map((res) => ({ ...res, response: res.response ? capResponse(res.response) : undefined }))
+        this.run('INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', run.id, id, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(cappedResults), cappedResults.length, run.createdAt)
+      }
       for (const seq of d.sequences)
         this.run('INSERT INTO sequences (id, project_id, name, steps, options, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', seq.id, id, seq.name, JSON.stringify(seq.steps), seq.options ? JSON.stringify(seq.options) : null, seq.createdAt, seq.updatedAt)
+      if (d.sequenceRuns?.length) {
+        for (const sr of d.sequenceRuns.slice(0, MAX_SEQUENCE_RUNS)) {
+          const capped = sr.results.map((r) => ({ ...r, response: r.response ? capResponse(r.response) : undefined }))
+          this.run(
+            'INSERT INTO sequence_runs (id, project_id, sequence_id, sequence_name, status, results, vars, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            sr.id, id, sr.sequenceId, sr.sequenceName, sr.status, JSON.stringify(capped), JSON.stringify(sr.vars), sr.createdAt
+          )
+        }
+      }
+      if (d.wsFrames?.length) {
+        const wsStmt = this.db.prepare('INSERT OR REPLACE INTO ws_frames (project_id, request_id, seq, timestamp, data) VALUES (?, ?, ?, ?, ?)')
+        for (const f of d.wsFrames.slice(-MAX_WS_FRAMES_PER_PROJECT)) wsStmt.run(id, f.requestId, f.seq, f.timestamp, JSON.stringify(f))
+      }
+      if (d.authzEntries?.length) {
+        for (const entry of d.authzEntries.slice(0, MAX_AUTHZ_ENTRIES)) {
+          const capped = {
+            ...entry,
+            baselineResponse: entry.baselineResponse ? capResponse(entry.baselineResponse) : undefined,
+            cells: entry.cells.map((c) => ({ ...c, response: c.response ? capResponse(c.response) : undefined }))
+          }
+          this.run('INSERT OR REPLACE INTO authz_entries (id, project_id, timestamp, data) VALUES (?, ?, ?, ?)', capped.id, id, capped.timestamp, JSON.stringify(capped))
+        }
+      }
+      if (d.oastData && (d.oastData.payloads.length || d.oastData.callbacks.length)) {
+        this.setMeta(`oastdata:${id}`, JSON.stringify({ payloads: d.oastData.payloads.slice(0, 200), callbacks: d.oastData.callbacks.slice(0, 500) }))
+      }
       if (d.env.length) this.setMeta(`env:${id}`, JSON.stringify(d.env))
       if (d.rules.length) this.setMeta(`rules:${id}`, JSON.stringify(d.rules))
       if (Object.keys(d.siteStatus).length) this.setMeta(`sites:${id}`, JSON.stringify(d.siteStatus))
@@ -505,9 +540,10 @@ export class TracebitDb {
   /** Persist a finished run, then prune to the most recent {@link MAX_INTRUDER_RUNS} per project. */
   saveIntruderRun(run: Omit<IntruderRun, 'createdAt'> & { createdAt?: number }): IntruderRun {
     const createdAt = run.createdAt ?? Date.now()
+    const cappedResults = run.results.map((r) => ({ ...r, response: r.response ? capResponse(r.response) : undefined }))
     this.run(
       'INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      run.id, run.projectId, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(run.results), run.results.length, createdAt
+      run.id, run.projectId, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(cappedResults), cappedResults.length, createdAt
     )
     this.run(
       `DELETE FROM intruder_runs WHERE project_id = ? AND id NOT IN (
@@ -515,7 +551,7 @@ export class TracebitDb {
        )`,
       run.projectId, run.projectId, MAX_INTRUDER_RUNS
     )
-    return { ...run, createdAt }
+    return { ...run, results: cappedResults, createdAt }
   }
 
   removeIntruderRun(id: string): void {
@@ -1031,13 +1067,17 @@ export class TracebitDb {
 
   updateFinding(
     id: string,
-    patch: Partial<Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>>
+    patch: Partial<
+      Omit<Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>, 'severity'> & {
+        severity?: FindingSeverity | null
+      }
+    >
   ): Finding | undefined {
     const f = this.getFinding(id)
     if (!f) return undefined
     const severity: FindingSeverity | undefined =
-      patch.severity !== undefined
-        ? (FINDING_SEVERITIES as readonly string[]).includes(patch.severity)
+      'severity' in patch
+        ? patch.severity && (FINDING_SEVERITIES as readonly string[]).includes(patch.severity)
           ? patch.severity
           : undefined
         : f.severity

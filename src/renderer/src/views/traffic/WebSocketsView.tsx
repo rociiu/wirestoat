@@ -9,6 +9,7 @@ import { ipcMessage } from '@/replayStore'
 import { copyText } from '@/lib/clipboard'
 import { saveWsFrame } from '@/lib/evidence'
 import { addWsFrameToNote } from '@/lib/noteLinks'
+import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
 import { Icon } from '@/components/Icon'
 import { BodyView, Toggle } from '../network/parts'
 import { useAllRequests } from '../network/RequestSplit'
@@ -168,7 +169,13 @@ function WsClientPanel({
             <div className="panel-empty">Connect to an in-scope ws:// or wss:// endpoint above to send and inspect messages.</div>
           ) : frames.length === 0 ? (
             <div className="panel-empty">
-              {active.status === 'error' ? active.error : 'Connected. Messages sent and received appear here.'}
+              {active.status === 'error'
+                ? active.error
+                : active.status === 'closed'
+                  ? 'Connection closed. No messages were exchanged.'
+                  : active.status === 'connecting'
+                    ? 'Connecting to WebSocket endpoint…'
+                    : 'Connected. Messages sent and received appear here.'}
             </div>
           ) : (
             frames.map((f) => (
@@ -220,13 +227,27 @@ export function WebSocketsView({ lead }: { lead?: ReactNode }) {
 
   const conns = useMemo(() => all.filter((r) => r.resourceType === 'WebSocket').reverse(), [all])
   const conn = conns.find((c) => c.id === net.wsId) ?? conns[0]
+
+  // Pin initial selection so newly opened WebSocket connections do not hijack the inspected view.
+  useEffect(() => {
+    if (!net.wsId && conns.length > 0) net.selectWs(conns[0].id)
+  }, [net, conns])
+
   const frames = useMemo(() => (conn ? (useWs.getState().frames.get(conn.id) ?? []) : []), [conn, version]) // eslint-disable-line react-hooks/exhaustive-deps
   const shown = frames.filter((f) => (dir === 'all' || f.direction === dir) && (!filter || matchesWords(filter, f.data)))
   const selected = frames.find((f) => f.seq === net.wsSeq)
 
   // Hydrate persisted/cached frames from the main process on demand.
   useEffect(() => {
-    if (conn && !useWs.getState().frames.has(conn.id)) void window.tracebit.traffic.wsFrames(conn.id).then((f) => f.length && useWs.getState().load(conn.id, f))
+    if (!conn || useWs.getState().frames.has(conn.id)) return
+    const gen = projectGeneration()
+    const targetId = conn.id
+    void window.tracebit.traffic
+      .wsFrames(targetId)
+      .then((f) => {
+        if (isCurrentProject(gen) && f.length) useWs.getState().load(targetId, f)
+      })
+      .catch(() => {})
   }, [conn])
 
   const openInClient = (targetUrl: string, frame?: WsFrame) => {

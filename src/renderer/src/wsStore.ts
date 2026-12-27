@@ -1,7 +1,16 @@
 import { create } from 'zustand'
 import type { WsClientConnection, WsClientEvent, WsFrame } from '@shared/types'
+import { isCurrentProject, projectGeneration } from './lib/projectGeneration'
 
 const MAX_PER_CONNECTION = 2000
+
+function mergeFrames(existing: WsFrame[] | undefined, incoming: WsFrame[]): WsFrame[] {
+  if (!existing?.length) return incoming.slice(-MAX_PER_CONNECTION)
+  const bySeq = new Map<number, WsFrame>()
+  for (const f of incoming) bySeq.set(f.seq, f)
+  for (const f of existing) bySeq.set(f.seq, f)
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-MAX_PER_CONNECTION)
+}
 
 /** WebSocket messages (captured + standalone WS client connections). */
 interface WsState {
@@ -32,9 +41,10 @@ export const useWs = create<WsState>((set, get) => ({
     }
     set({ version: get().version + 1 })
   },
-  /** Fill a connection from the main process (e.g. after a UI reload or persisted project load). */
+  /** Merge hydrated frames from the main process with any live frames received in flight. */
   load: (requestId, list) => {
-    get().frames.set(requestId, list.slice(-MAX_PER_CONNECTION))
+    const { frames } = get()
+    frames.set(requestId, mergeFrames(frames.get(requestId), list))
     set({ version: get().version + 1 })
   },
   retain: (keep) => {
@@ -60,8 +70,22 @@ export const useWs = create<WsState>((set, get) => ({
     set({ clientConns: nextConns, version: state.version + 1 })
   },
   loadClientState: async () => {
-    const clientConns = await window.tracebit.wsClient.list()
-    set({ clientConns })
+    const gen = projectGeneration()
+    try {
+      const clientConns = await window.tracebit.wsClient.list()
+      if (!isCurrentProject(gen)) return
+      const frameEntries = await Promise.all(
+        clientConns.map(async (c) => [c.id, await window.tracebit.wsClient.frames(c.id).catch(() => [] as WsFrame[])] as const)
+      )
+      if (!isCurrentProject(gen)) return
+      const clientFrames = get().clientFrames
+      for (const [id, list] of frameEntries) {
+        clientFrames.set(id, mergeFrames(clientFrames.get(id), list))
+      }
+      set({ clientConns, version: get().version + 1 })
+    } catch {
+      /* ignore during boot */
+    }
   },
   reset: () => set({ frames: new Map(), clientConns: [], clientFrames: new Map(), version: get().version + 1 })
 }))

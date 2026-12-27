@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useOverlay } from '@/components/Menu'
@@ -11,6 +11,9 @@ export function ComparePicker() {
   const showWorkspace = useUi((s) => s.showWorkspace)
   const sources = useAllSources()
   const [filter, setFilter] = useState('')
+  useEffect(() => {
+    if (from) setFilter('')
+  }, [from])
   useOverlay(!!from)
   const fromReq = from?.kind === 'request' ? useTraffic.getState().map.get(from.id) : undefined
 

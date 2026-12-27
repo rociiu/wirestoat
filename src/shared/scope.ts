@@ -96,7 +96,9 @@ export function urlMatchesScope(pattern: string, url: string): boolean {
   const slash = rest.indexOf('/')
   const hostPat = slash === -1 ? rest : rest.slice(0, slash)
   const pathPat = slash === -1 ? '' : rest.slice(slash)
-  if (!hostMatches(hostPat, parsed.host)) return false
+  const defaultPort = parsed.protocol === 'https:' || parsed.protocol === 'wss:' ? '443' : parsed.protocol === 'http:' || parsed.protocol === 'ws:' ? '80' : ''
+  const hostWithPort = parsed.port || !defaultPort ? parsed.host : `${parsed.hostname}:${defaultPort}`
+  if (!hostMatches(hostPat, /:\d+$/.test(hostPat) ? hostWithPort : parsed.host)) return false
   if (pathPat && !pathMatches(pathPat, `${parsed.pathname}${parsed.search}`)) return false
   return true
 }

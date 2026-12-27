@@ -11,6 +11,7 @@ import { saveRequest } from '@/lib/evidence'
 import { useNotebook } from '@/notebookStore'
 import { useNotes } from '@/notesStore'
 import { useAuthz } from '@/authzStore'
+import { useIntercept } from '@/interceptStore'
 import { statusText } from '@/lib/requests'
 import { buildEndpoints } from '@shared/endpoints'
 import { endpointLabel } from '@/lib/evidence'
@@ -36,7 +37,14 @@ function commands(): Command[] {
   const api = window.tracebit
   const out: Command[] = [
     { group: 'Go to', label: 'Dashboard', detail: 'Engagement command center & engines', run: () => ui.showWorkspace('dashboard') },
-    { group: 'Go to', label: 'Intercept', detail: 'Pause & tamper live requests/responses', hint: '⌘I', run: () => ui.showWorkspace('intercept') },
+    { group: 'Go to', label: 'Intercept', detail: 'Pause & tamper live requests/responses', run: () => useIntercept.getState().focusWorkspace() },
+    {
+      group: 'Proxy',
+      label: useIntercept.getState().enabled ? 'Turn Intercept off' : 'Turn Intercept on',
+      detail: 'Pause live requests/responses in flight',
+      hint: '⌘I',
+      run: () => void useIntercept.getState().toggle()
+    },
     { group: 'Go to', label: 'HTTP History', detail: 'Captured traffic', run: () => ui.showWorkspace('traffic', 'requests') },
     { group: 'Go to', label: 'Actions', detail: 'Traffic grouped by what you did', run: () => ui.showWorkspace('traffic', 'actions') },
     { group: 'Go to', label: 'Match & Replace', detail: 'Rewrite live & tool traffic', run: () => ui.showWorkspace('rules') },
@@ -138,7 +146,7 @@ function commands(): Command[] {
     { group: 'Browser', label: 'Reload page', hint: '⌘R', run: () => tab && void api.tab.reload(tab.id) },
 
     { group: 'Layout', label: ui.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar', run: ui.toggleSidebar },
-    { group: 'Layout', label: ui.browserShown ? 'Hide embedded browser' : 'Open embedded browser (docked)', hint: '⌘B', run: ui.toggleBrowser },
+    { group: 'Layout', label: ui.browserShown || ui.workspaceTab === 'browser' ? 'Hide embedded browser' : 'Open embedded browser (docked)', hint: '⌘B', run: ui.toggleBrowser },
     { group: 'Layout', label: ui.workspaceTab === 'browser' ? 'Back to workbench tool' : 'Embedded browser (full view)', hint: '⌘\\', run: ui.toggleBrowserOnly },
     { group: 'Layout', label: 'Focus mode (tool only)', hint: '⇧⌘\\', run: ui.toggleFocus },
     { group: 'Layout', label: 'Browser on top', run: () => ui.setLayout({ browserDock: 'top', browserShown: true }) },
@@ -221,8 +229,10 @@ function searchEndpoints(query: string): Command[] {
       label: endpointLabel(e),
       detail: `${e.host} · ${e.count} request${e.count === 1 ? '' : 's'}`,
       run: () => {
+        const ui = useUi.getState()
+        if (ui.siteFilter && ui.siteFilter !== e.host) ui.setSiteFilter(null)
         useNet.getState().selectEndpoint(e.key)
-        useUi.getState().showWorkspace('sitemap')
+        ui.showWorkspace('sitemap')
       }
     }))
 }
@@ -318,10 +328,20 @@ function PaletteDialog() {
 
   useEffect(() => setIndex(0), [query])
   useEffect(() => {
+    setIndex((i) => (results.length ? Math.max(0, Math.min(results.length - 1, i)) : 0))
+  }, [results.length])
+  useEffect(() => {
     list.current?.querySelector('.pal-item.on')?.scrollIntoView({ block: 'nearest' })
   }, [index])
 
   const close = () => setOpen(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [setOpen])
   const run = (c: Command | undefined) => {
     if (!c) return
     close()
@@ -342,7 +362,7 @@ function PaletteDialog() {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') close()
-              else if (e.key === 'ArrowDown') (e.preventDefault(), setIndex((i) => Math.min(results.length - 1, i + 1)))
+              else if (e.key === 'ArrowDown') (e.preventDefault(), setIndex((i) => (results.length ? Math.min(results.length - 1, Math.max(0, i + 1)) : 0)))
               else if (e.key === 'ArrowUp') (e.preventDefault(), setIndex((i) => Math.max(0, i - 1)))
               else if (e.key === 'Enter') (e.preventDefault(), run(results[index]))
             }}

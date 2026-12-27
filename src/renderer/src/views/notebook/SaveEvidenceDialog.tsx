@@ -3,6 +3,7 @@ import type { EvidenceInput } from '@shared/types'
 import { evidenceLabel } from '@shared/notebook'
 import { useUi } from '@/store'
 import { useNotebook } from '@/notebookStore'
+import { ipcMessage } from '@/replayStore'
 import { useOverlay } from '@/components/Menu'
 import { StatusPill } from './NotebookView'
 
@@ -14,6 +15,7 @@ export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: Evi
   const { findings, create, addEvidence, select } = useNotebook()
   const [target, setTarget] = useState(NEW)
   const [title, setTitle] = useState(suggestedTitle)
+  const [saving, setSaving] = useState(false)
   const close = () => openDialog(null)
   useOverlay(true)
 
@@ -24,15 +26,22 @@ export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: Evi
   }, [openDialog])
 
   const save = async () => {
-    if (target === NEW) {
-      const f = await create(title, [evidence])
-      notify(`Saved to “${f.title}”`)
-    } else {
-      await addEvidence(target, evidence)
-      select(target)
-      notify(`Added to “${findings.find((f) => f.id === target)?.title}”`)
+    if (saving) return
+    setSaving(true)
+    try {
+      if (target === NEW) {
+        const f = await create(title, [evidence])
+        notify(`Saved to “${f.title}”`)
+      } else {
+        await addEvidence(target, evidence)
+        select(target)
+        notify(`Added to “${findings.find((f) => f.id === target)?.title}”`)
+      }
+      close()
+    } catch (e) {
+      notify(ipcMessage(e))
+      setSaving(false)
     }
-    close()
   }
 
   return (
@@ -76,8 +85,8 @@ export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: Evi
         </div>
         <div className="actions">
           <button type="button" className="btn" onClick={close}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={target === NEW && !title.trim()}>
-            {target === NEW ? 'Create finding' : 'Add to finding'}
+          <button type="submit" className="btn primary" disabled={saving || (target === NEW && !title.trim())}>
+            {saving ? 'Saving…' : target === NEW ? 'Create finding' : 'Add to finding'}
           </button>
         </div>
       </form>

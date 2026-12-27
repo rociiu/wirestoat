@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import type { Rule } from '@shared/rules'
 import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
+import { ipcMessage } from './lib/ipcError'
+import { useUi } from './store'
 
 interface RulesState {
   rules: Rule[]
@@ -9,18 +11,33 @@ interface RulesState {
 }
 
 /** The current project's match/modify rules. */
-export const useRules = create<RulesState>((set) => ({
+export const useRules = create<RulesState>((set, get) => ({
   rules: [],
   load: async () => {
     const generation = projectGeneration()
-    const rules = await window.tracebit.rules.get()
-    if (isCurrentProject(generation)) set({ rules })
+    try {
+      const rules = await window.tracebit.rules.get()
+      if (isCurrentProject(generation)) set({ rules })
+    } catch {
+      /* ignore during boot */
+    }
   },
   save: async (rules) => {
     const generation = projectGeneration()
+    const prev = get().rules
     set({ rules })
-    const saved = await window.tracebit.rules.set(rules)
-    if (isCurrentProject(generation)) set({ rules: saved })
+    try {
+      const saved = await window.tracebit.rules.set(rules)
+      if (isCurrentProject(generation)) {
+        set({ rules: saved })
+        useUi.getState().notify('Rules saved')
+      }
+    } catch (e) {
+      if (isCurrentProject(generation)) {
+        set({ rules: prev })
+        useUi.getState().notify(`Could not save rules: ${ipcMessage(e)}`)
+      }
+    }
   }
 }))
 

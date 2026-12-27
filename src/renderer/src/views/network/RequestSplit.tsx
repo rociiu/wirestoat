@@ -76,10 +76,7 @@ export function requestMenuItems(r: NetworkRequest): MenuItem[] {
     ...(r.tagColor ? [{ label: '   Clear Highlight', onClick: () => annotate({ color: null }) }] : []),
     {
       label: r.note ? 'Edit Inline Note…' : 'Add Inline Note…',
-      onClick: () => {
-        const next = window.prompt('Inline note for this request (blank to clear):', r.note ?? '')
-        if (next !== null) annotate({ note: next })
-      }
+      onClick: () => useUi.getState().openDialog({ kind: 'requestNote', requestId: r.id, current: r.note ?? '' })
     },
     { separator: true },
     { label: 'Open in Browser', disabled: r.method !== 'GET', onClick: () => actions.openInBrowser(r) },
@@ -143,7 +140,7 @@ export function RequestSplit({ requests, pageHost, all, emptyText }: { requests:
       <div className="insp-wrap" style={sideBySide ? { width: inspectorSize } : { height: inspectorSize }}>
         <Inspector req={selected} all={all} />
       </div>
-      {menu && menuReq && <Menu x={menu.x} y={menu.y} items={requestMenuItems(menuReq)} overlay={false} onClose={() => setMenu(null)} />}
+      {menu && menuReq && <Menu x={menu.x} y={menu.y} items={requestMenuItems(menuReq)} onClose={() => setMenu(null)} />}
     </div>
   )
 }

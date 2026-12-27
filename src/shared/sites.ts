@@ -24,6 +24,8 @@ export type SiteStatusMap = Record<string, SiteStatusEntry>
  */
 export interface Site {
   host: string
+  /** Last observed URL scheme for this host ('http' or 'https'). */
+  scheme: 'http' | 'https'
   requests: number
   endpoints: number
   /** 'none' when the project has no scope rules. */
@@ -46,20 +48,25 @@ export function siteOf(url: string): string | null {
 /** Sites seen in `requests`, busiest first. `statuses` supplies triage state (default `new`). */
 export function buildSites(requests: NetworkRequest[], scope: ScopeRule[], statuses: SiteStatusMap = {}): Site[] {
   const scoped = hasScope(scope)
-  const by = new Map<string, { reqs: NetworkRequest[]; inScope: number; lastSeen: number }>()
+  const by = new Map<string, { reqs: NetworkRequest[]; inScope: number; lastSeen: number; scheme: 'http' | 'https' }>()
   for (const r of requests) {
     const host = siteOf(r.url)
     if (!host) continue
     let s = by.get(host)
-    if (!s) by.set(host, (s = { reqs: [], inScope: 0, lastSeen: 0 }))
+    const scheme: 'http' | 'https' = r.url.startsWith('http://') ? 'http' : 'https'
+    if (!s) by.set(host, (s = { reqs: [], inScope: 0, lastSeen: 0, scheme }))
     s.reqs.push(r)
     if (scoped && isInScope(scope, r.url)) s.inScope++
-    s.lastSeen = Math.max(s.lastSeen, r.timestamp)
+    if (r.timestamp >= s.lastSeen) {
+      s.lastSeen = r.timestamp
+      s.scheme = scheme
+    }
   }
   const out: Site[] = []
   for (const [host, s] of by) {
     out.push({
       host,
+      scheme: s.scheme,
       requests: s.reqs.length,
       endpoints: buildEndpoints(s.reqs).length,
       scope: !scoped ? 'none' : s.inScope === s.reqs.length ? 'in' : s.inScope === 0 ? 'out' : 'partial',

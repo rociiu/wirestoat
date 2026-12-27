@@ -221,22 +221,47 @@ function PayloadListTools({
 
 /** Parameterized Request Runner (Intruder): Positions, Lists/Generators/Transforms, Grep Match/Extract, Sortable Results. */
 export function IntruderView() {
+  const projectId = useUi((s) => s.project?.id)
   const scope = useUi((s) => s.scope)
   const showWorkspace = useUi((s) => s.showWorkspace)
   const env = useEnv((s) => s.vars)
-  const { replayId, running, results, total, selectedId, error, start, stop, select, loadedRunId, seed, clearSeed, runs, openRun, deleteRun } =
-    useIntruder()
+  const {
+    replayId,
+    draft,
+    draftReplayId,
+    setDraft,
+    initDraftFor,
+    clearRun,
+    running,
+    results,
+    total,
+    selectedId,
+    error,
+    start,
+    stop,
+    select,
+    loadedRunId,
+    loadedRunName,
+    runs,
+    openRun,
+    deleteRun
+  } = useIntruder()
   const item = useReplay((s) => s.items.find((i) => i.replay.id === replayId))
 
-  const [template, setTemplate] = useState('')
-  const [mode, setMode] = useState<AttackMode>('sniper')
-  const [payloadTexts, setPayloadTexts] = useState<string[]>([''])
-  const [processors, setProcessors] = useState<PayloadProcessor[][]>([[]])
-  const [grepMatch, setGrepMatch] = useState<GrepMatchRule[]>([])
-  const [grepExtract, setGrepExtract] = useState<GrepExtractRule[]>([])
-  const [showGrep, setShowGrep] = useState(false)
-  const [encode, setEncode] = useState(true)
-  const [delayMs, setDelayMs] = useState(0)
+  const { template, baseUrl: draftBaseUrl, mode, payloadTexts, processors, grepMatch, grepExtract, showGrep, encode, delayMs } = draft
+  const setTemplate = (v: string) => setDraft({ template: v })
+  const setMode = (v: AttackMode) => setDraft({ mode: v })
+  const setPayloadTexts = (fn: string[] | ((prev: string[]) => string[])) =>
+    setDraft((prev) => ({ ...prev, payloadTexts: typeof fn === 'function' ? fn(prev.payloadTexts) : fn }))
+  const setProcessors = (fn: PayloadProcessor[][] | ((prev: PayloadProcessor[][]) => PayloadProcessor[][])) =>
+    setDraft((prev) => ({ ...prev, processors: typeof fn === 'function' ? fn(prev.processors) : fn }))
+  const setGrepMatch = (v: GrepMatchRule[]) => setDraft({ grepMatch: v })
+  const setGrepExtract = (v: GrepExtractRule[]) => setDraft({ grepExtract: v })
+  const setShowGrep = (fn: boolean | ((v: boolean) => boolean)) =>
+    setDraft((prev) => ({ ...prev, showGrep: typeof fn === 'function' ? fn(prev.showGrep) : fn }))
+  const setEncode = (v: boolean) => setDraft({ encode: v })
+  const setDelayMs = (v: number) => setDraft({ delayMs: v })
+
   const [pretty, setPretty] = useState(true)
   const [showHistory, setShowHistory] = useState(false)
   const [resultFilter, setResultFilter] = useState('')
@@ -248,27 +273,15 @@ export function IntruderView() {
 
   useEffect(() => {
     void useIntruder.getState().loadRuns()
-  }, [])
+  }, [projectId])
 
   useEffect(() => {
-    if (item && !useIntruder.getState().seed) setTemplate(suggestMarker(formatRawRequest(item.draft)))
-  }, [replayId]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (item && replayId && draftReplayId !== replayId && !loadedRunId) {
+      initDraftFor(replayId, suggestMarker(formatRawRequest(item.draft)), item.draft.url)
+    }
+  }, [item, replayId, draftReplayId, loadedRunId, initDraftFor])
 
-  useEffect(() => {
-    if (!seed) return
-    setTemplate(seed.rawTemplate)
-    setMode(seed.mode)
-    setPayloadTexts(seed.lists.length ? seed.lists.map((l) => l.join('\n')) : [''])
-    setProcessors(seed.processors?.length ? seed.processors : [[]])
-    setGrepMatch(seed.grepMatch ?? [])
-    setGrepExtract(seed.grepExtract ?? [])
-    if ((seed.grepMatch?.length ?? 0) > 0 || (seed.grepExtract?.length ?? 0) > 0) setShowGrep(true)
-    setEncode(seed.encode)
-    setDelayMs(seed.delayMs)
-    clearSeed()
-  }, [seed, clearSeed])
-
-  const baseUrl = item?.draft.url ?? ''
+  const baseUrl = draftBaseUrl || item?.draft.url || ''
   const positions = countPositions(template)
 
   useEffect(() => {
@@ -285,6 +298,7 @@ export function IntruderView() {
       while (next.length < positions) next.push([])
       return next
     })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [positions, mode])
 
   const perPosition = mode !== 'sniper' && positions > 1
@@ -345,8 +359,7 @@ export function IntruderView() {
 
   const canStart = !blocked && positions >= 1 && planned > 0 && !running
   const run = () =>
-    replayId &&
-    void start(replayId, {
+    void start(replayId ?? '', {
       rawTemplate: template,
       baseUrl,
       mode,
@@ -358,28 +371,64 @@ export function IntruderView() {
       grepExtract: grepExtract.filter((g) => g.pattern.trim())
     })
   const newAttack = () => {
-    useIntruder.getState().reset()
-    if (item) setTemplate(suggestMarker(formatRawRequest(item.draft)))
-    setPayloadTexts([''])
-    setProcessors([[]])
+    clearRun(true)
+    if (item && replayId) {
+      initDraftFor(replayId, suggestMarker(formatRawRequest(item.draft)), item.draft.url)
+    } else {
+      setDraft((prev) => ({ ...prev, payloadTexts: [''], processors: [[]] }))
+    }
   }
   const done = results.length
   const pct = total ? Math.round((done / total) * 100) : 0
   const activeMatchRules = grepMatch.filter((g) => g.pattern.trim())
   const activeExtractRules = grepExtract.filter((g) => g.pattern.trim())
 
-  if (!item) {
+  const historyDrawer = showHistory && (
+    <div className="in-history">
+      {runs.length === 0 ? (
+        <span className="muted small pad">No saved runs yet. Completed and stopped runs are kept here.</span>
+      ) : (
+        runs.map((r) => (
+          <div key={r.id} className={`in-history-row${r.id === loadedRunId ? ' selected' : ''}`}>
+            <button className="in-history-open" onClick={() => void openRun(r.id)} title="Open this run">
+              <span className="mono grow">{r.name}</span>
+              <span className="tag">{r.mode}</span>
+              <span className="muted small">
+                {r.count} req{r.status === 'stopped' ? ' · stopped' : ''}
+              </span>
+              <span className="muted small">{formatAge(r.createdAt)}</span>
+            </button>
+            <button className="icon-btn sm" title="Delete run" onClick={() => void deleteRun(r.id)}>
+              <Icon name="trash" size={12} />
+            </button>
+          </div>
+        ))
+      )}
+    </div>
+  )
+
+  if (!item && !loadedRunId && !template) {
     return (
       <div className="intruder-view">
         <div className="view-head">
           <h2>Intruder</h2>
+          <span className="grow" />
+          <button className={`btn sm ghost${showHistory ? ' active' : ''}`} onClick={() => setShowHistory((v) => !v)} title="Past runs">
+            <Icon name="list" size={12} /> History{runs.length ? ` (${runs.length})` : ''}
+          </button>
         </div>
+        {historyDrawer}
         <div className="empty">
           Send a request to Intruder first. Right-click a request in Traffic and choose <b>Send to Intruder</b>, or open a Repeater tab and press <b>Intruder…</b>.
-          <div style={{ marginTop: 12 }}>
+          <div style={{ marginTop: 12, display: 'flex', gap: 8, justifyContent: 'center' }}>
             <button className="btn sm" onClick={() => showWorkspace('replay', 'requests')}>
               Go to Repeater
             </button>
+            {runs.length > 0 && (
+              <button className="btn sm ghost" onClick={() => setShowHistory(true)}>
+                View {runs.length} saved run{runs.length === 1 ? '' : 's'}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -395,12 +444,13 @@ export function IntruderView() {
         : 'Start run'
 
   const sortArrow = (k: SortKey) => (sortBy === k ? (sortDir === 1 ? ' ↑' : ' ↓') : '')
+  const runTitle = item?.replay.name ?? loadedRunName ?? host ?? 'Saved request'
 
   return (
     <div className="intruder-view">
       <div className="view-head">
         <h2>Intruder</h2>
-        <span className="muted">{item.replay.name}</span>
+        <span className="muted">{runTitle}</span>
         <span className="grow" />
         <button className={`btn sm ghost${showHistory ? ' active' : ''}`} onClick={() => setShowHistory((v) => !v)} title="Past runs">
           <Icon name="list" size={12} /> History{runs.length ? ` (${runs.length})` : ''}
@@ -426,29 +476,7 @@ export function IntruderView() {
         )}
       </div>
 
-      {showHistory && (
-        <div className="in-history">
-          {runs.length === 0 ? (
-            <span className="muted small pad">No saved runs yet. Completed and stopped runs are kept here.</span>
-          ) : (
-            runs.map((r) => (
-              <div key={r.id} className={`in-history-row${r.id === loadedRunId ? ' selected' : ''}`}>
-                <button className="in-history-open" onClick={() => void openRun(r.id)} title="Open this run">
-                  <span className="mono grow">{r.name}</span>
-                  <span className="tag">{r.mode}</span>
-                  <span className="muted small">
-                    {r.count} req{r.status === 'stopped' ? ' · stopped' : ''}
-                  </span>
-                  <span className="muted small">{formatAge(r.createdAt)}</span>
-                </button>
-                <button className="icon-btn sm" title="Delete run" onClick={() => void deleteRun(r.id)}>
-                  <Icon name="trash" size={12} />
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-      )}
+      {historyDrawer}
 
       {loadedRunId && (
         <div className="in-loaded">

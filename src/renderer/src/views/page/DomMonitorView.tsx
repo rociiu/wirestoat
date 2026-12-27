@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DomEventKind, DomMonitorState } from '@shared/types'
 import { formatClock } from '@shared/format'
 import { activeTab, useUi } from '@/store'
-import { Icon } from '@/components/Icon'
+import { ipcMessage } from '@/replayStore'
 import { Toggle } from '../network/parts'
 
 const KIND_LABELS: Record<DomEventKind, string> = {
@@ -14,17 +14,27 @@ const KIND_LABELS: Record<DomEventKind, string> = {
 /** Page → DOM & postMessage: explicit per-tab opt-in passive monitor for postMessage and DOM sinks. */
 export function DomMonitorView({ lead }: { lead?: ReactNode }) {
   const tab = useUi(activeTab)
+  const notify = useUi((s) => s.notify)
   const tabId = tab?.id ?? null
+  const activeTabIdRef = useRef<string | null>(tabId)
+  activeTabIdRef.current = tabId
   const [state, setState] = useState<DomMonitorState | null>(null)
   const [kind, setKind] = useState<'all' | DomEventKind>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!tabId) return setState(null)
+    setState(null)
+    setSelectedId(null)
+    if (!tabId) return
     let live = true
-    void window.tracebit.domMonitor.state(tabId).then((s) => live && setState(s))
+    void window.tracebit.domMonitor
+      .state(tabId)
+      .then((s) => {
+        if (live && activeTabIdRef.current === tabId) setState(s)
+      })
+      .catch(() => {})
     const off = window.tracebit.on.domMonitor((s) => {
-      if (live && s.tabId === tabId) setState(s)
+      if (live && s.tabId === tabId && activeTabIdRef.current === tabId) setState(s)
     })
     return () => {
       live = false
@@ -32,15 +42,37 @@ export function DomMonitorView({ lead }: { lead?: ReactNode }) {
     }
   }, [tabId])
 
-  if (!tab || !tabId) return <div className="panel-empty">No active tab.</div>
+  if (!tab || !tabId) {
+    return (
+      <div className="net-view">
+        <div className="net-toolbar">{lead}</div>
+        <div className="panel-empty">No active tab.</div>
+      </div>
+    )
+  }
 
   const enabled = !!state?.enabled
   const events = (state?.events ?? []).filter((e) => kind === 'all' || e.kind === kind)
   const selected = events.find((e) => e.id === selectedId) ?? events[0] ?? null
 
   const toggle = async () => {
-    const next = await window.tracebit.domMonitor.setEnabled(tabId, !enabled)
-    setState(next)
+    const targetTabId = tabId
+    try {
+      const next = await window.tracebit.domMonitor.setEnabled(targetTabId, !enabled)
+      if (activeTabIdRef.current === targetTabId) setState(next)
+    } catch (e) {
+      notify(ipcMessage(e))
+    }
+  }
+
+  const clear = async () => {
+    const targetTabId = tabId
+    try {
+      const next = await window.tracebit.domMonitor.clear(targetTabId)
+      if (activeTabIdRef.current === targetTabId) setState(next)
+    } catch (e) {
+      notify(ipcMessage(e))
+    }
   }
 
   return (
@@ -62,7 +94,7 @@ export function DomMonitorView({ lead }: { lead?: ReactNode }) {
           ]}
         />
         <span className="grow" />
-        <button className="btn sm ghost" disabled={!state?.events.length} onClick={() => void window.tracebit.domMonitor.clear(tabId).then(setState)}>
+        <button className="btn sm ghost" disabled={!state?.events.length} onClick={() => void clear()}>
           Clear
         </button>
       </div>

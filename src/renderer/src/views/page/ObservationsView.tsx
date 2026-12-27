@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Observation } from '@shared/observations'
 import { hasScope } from '@shared/scope'
 import type { NetworkRequest } from '@shared/types'
@@ -21,6 +21,16 @@ export function ObservationsView({ lead }: { lead?: ReactNode }) {
   const [filter, setFilter] = useState('')
   const [tier, setTier] = useState<'all' | 'lead' | 'hygiene'>('all')
   const [inScopeOnly, setInScopeOnly] = useState(true)
+
+  useEffect(() => {
+    if (!net.observationKey || !obs) return
+    const target = obs.find((o) => o.key === net.observationKey)
+    if (!target) return
+    if (scoped && inScopeOnly && !target.inScope) setInScopeOnly(false)
+    const targetTier = target.tier ?? (target.level === 'notice' ? 'lead' : 'hygiene')
+    if (tier !== 'all' && tier !== targetTier) setTier('all')
+    if (filter && !matchesWords(filter, `${target.title} ${target.detail} ${target.host} ${target.category}`)) setFilter('')
+  }, [net.observationKey, obs, scoped, inScopeOnly, tier, filter])
 
   const shown = (obs ?? []).filter(
     (o) =>

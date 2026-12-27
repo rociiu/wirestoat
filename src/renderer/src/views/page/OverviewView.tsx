@@ -36,16 +36,21 @@ export function OverviewView({ lead }: { lead?: ReactNode }) {
     }
   }, [tab])
 
+  const tabId = tab?.id
   useEffect(() => {
-    if (!tab || !host) return setStorage(null)
+    setStorage(null)
+  }, [tabId, host])
+
+  useEffect(() => {
+    if (!tabId || !host) return
     let live = true
-    void Promise.all([window.tracebit.storage.cookies(tab.id), window.tracebit.storage.domStorage(tab.id)]).then(
-      ([c, d]) => live && setStorage({ cookies: c.length, local: d?.local.length ?? 0, session: d?.session.length ?? 0 })
-    )
+    void Promise.all([window.tracebit.storage.cookies(tabId), window.tracebit.storage.domStorage(tabId)])
+      .then(([c, d]) => live && setStorage({ cookies: c.length, local: d?.local.length ?? 0, session: d?.session.length ?? 0 }))
+      .catch(() => {})
     return () => {
       live = false
     }
-  }, [tab, host, tabReqs.length])
+  }, [tabId, host, tabReqs.length])
 
   const stats = useMemo(() => {
     const api = tabReqs.filter(isApiRequest)

@@ -185,7 +185,7 @@ function RequestEditor({ item }: { item: ReplayItem }) {
           <span className="badge out">OUT OF SCOPE</span> This host is not in the project's scope. Only send requests to systems you are authorized to test.
         </div>
       )}
-      <RequestFields value={d} onChange={(r) => setDraft(id, r)} resetKey={`${id}:${item.selectedAttemptId}`} />
+      <RequestFields value={d} onChange={(r) => setDraft(id, r)} resetKey={`${id}:${item.selectedAttemptId}:${item.restoreSeq}`} />
     </div>
   )
 }
@@ -343,8 +343,9 @@ function Attempts({ item }: { item: ReplayItem }) {
     setPair({ kind: 'attempt', replayId: item.replay.id, attemptId: a.id }, { kind: 'attempt', replayId: item.replay.id, attemptId: b.id })
     showWorkspace('compare')
   }
-  const byId = (id: string) => item.attempts.find((a) => a.id === id)!
-  const toggle = (id: string) => setChecked((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id].slice(-2)))
+  const validChecked = checked.filter((id) => item.attempts.some((a) => a.id === id))
+  const byId = (id: string) => item.attempts.find((a) => a.id === id)
+  const toggle = (id: string) => setChecked((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c.filter((x) => item.attempts.some((a) => a.id === x)), id].slice(-2)))
   const idx = item.attempts.findIndex((a) => a.id === item.selectedAttemptId)
   const prev = idx > 0 ? item.attempts[idx - 1] : undefined
 
@@ -353,7 +354,17 @@ function Attempts({ item }: { item: ReplayItem }) {
       <div className="pane-title">
         History
         <span className="grow" />
-        <button className="btn sm" disabled={checked.length !== 2} onClick={() => compare(byId(checked[0]), byId(checked[1]))}>Compare selected</button>
+        <button
+          className="btn sm"
+          disabled={validChecked.length !== 2}
+          onClick={() => {
+            const a = byId(validChecked[0])
+            const b = byId(validChecked[1])
+            if (a && b) compare(a, b)
+          }}
+        >
+          Compare selected
+        </button>
         <button className="btn sm" disabled={!prev} onClick={() => prev && compare(prev, item.attempts[idx])} title="Compare the selected attempt with the one before it">
           vs previous
         </button>
@@ -500,7 +511,7 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
         <div className="rp-body">
           <div className="rp-left">
             <RequestEditor item={item} />
-            <Attempts item={item} />
+            <Attempts key={item.replay.id} item={item} />
           </div>
           <ResponseViewer item={item} attempt={attempt} />
         </div>

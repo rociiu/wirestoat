@@ -56,6 +56,7 @@ export type DialogState =
   | { kind: 'deleteProject' }
   | { kind: 'newIdentity' }
   | { kind: 'importCurl' }
+  | { kind: 'requestNote'; requestId: string; current: string }
   | { kind: 'settings'; section: SettingsSection }
   | { kind: 'replayAs'; replayId: string }
   | { kind: 'saveEvidence'; evidence: EvidenceInput; suggestedTitle: string }
@@ -230,6 +231,8 @@ export const useUi = create<UiState>((set, get) => ({
       else void window.tracebit.tab.create({ url })
     }
     if (mode === 'detach') {
+      // Ensure tab/address bar controls remain reachable if popping out from a blank hidden browser.
+      if (!url && !state.browserShown && (!tab || tab.url === 'about:blank')) state.setLayout({ browserShown: true })
       if (!state.browserDetached) void window.tracebit.browser.setDetached(true)
       return
     }
@@ -247,12 +250,23 @@ export const useUi = create<UiState>((set, get) => ({
     else get().showWorkspace('browser')
   },
   toggleFocus: () => {
-    const { workspaceTab, lastTool, browserShown, setLayout } = get()
+    const { workspaceTab, lastTool, setLayout } = get()
     if (workspaceTab === 'browser') set({ workspaceTab: lastTool })
-    setLayout({ browserShown: workspaceTab === 'browser' ? false : !browserShown })
+    setLayout({ browserShown: false })
   },
   setBrowserDetached: (browserDetached) => set({ browserDetached }),
-  toggleBrowserDetached: () => void window.tracebit.browser.setDetached(!get().browserDetached),
+  toggleBrowserDetached: () => {
+    const { browserDetached, workspaceTab, browserShown, setLayout } = get()
+    const tab = activeTab(get())
+    if (browserDetached) {
+      // Re-docking should reveal the browser pane even if the detached placeholder had been hidden.
+      if (workspaceTab !== 'browser' && !browserShown) setLayout({ browserShown: true })
+      void window.tracebit.browser.setDetached(false)
+    } else {
+      if (!browserShown && (!tab || tab.url === 'about:blank')) setLayout({ browserShown: true })
+      void window.tracebit.browser.setDetached(true)
+    }
+  },
   showWorkspace: (tab, sub) =>
     set((s) => ({
       workspaceTab: tab,

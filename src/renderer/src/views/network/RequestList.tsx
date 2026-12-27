@@ -180,6 +180,7 @@ export function RequestList({
   const resize = (id: ColId, e: React.PointerEvent) => {
     e.preventDefault()
     e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
     const col = cols.find((c) => c.id === id)!
     const startX = e.clientX
     const startW = col.width
@@ -187,6 +188,8 @@ export function RequestList({
     const up = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      window.removeEventListener('blur', up)
       setWidths((w) => {
         try {
           localStorage.setItem(WIDTHS_KEY, JSON.stringify(w))
@@ -198,6 +201,8 @@ export function RequestList({
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    window.addEventListener('blur', up)
   }
 
   const virtualizer = useVirtualizer({

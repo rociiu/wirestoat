@@ -147,7 +147,7 @@ export function parseRawResponse(raw: string, fallback?: InterceptResponseSnapsh
     const name = line.slice(0, colon).trim()
     if (name) headers.push([name, line.slice(colon + 1).trim()])
   }
-  return { status, statusText, headers, body, base64Encoded: false }
+  return { status, statusText, headers, body, base64Encoded: !!fallback?.base64Encoded }
 }
 
 export function utf8Base64(text: string): string {

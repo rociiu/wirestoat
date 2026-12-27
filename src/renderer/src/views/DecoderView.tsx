@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { base64UrlDecode, decodeJwt, findJwt } from '@shared/jwt'
 import { ASYNC_OPS, runSyncTransform, TRANSFORM_GROUPS, type TransformOp, type TransformStep } from '@shared/decode'
 import { prettyJson } from '@shared/pretty'
@@ -33,7 +33,10 @@ function opArgLabel(op: TransformOp): string | undefined {
 
 /** Step-by-step bidirectional encoding / decoding / compression / hashing pipeline. */
 function PipelineWorkbench({ input, onUseAsInput }: { input: string; onUseAsInput: (text: string) => void }) {
-  const [steps, setSteps] = useState<TransformStep[]>([{ id: randomId(), op: 'base64Decode' }])
+  const steps = useDecoder((s) => s.steps)
+  const setStepsStore = useDecoder((s) => s.setSteps)
+  const setSteps = (next: TransformStep[] | ((prev: TransformStep[]) => TransformStep[])) =>
+    setStepsStore(typeof next === 'function' ? next(useDecoder.getState().steps) : next)
   const [outputs, setOutputs] = useState<Array<{ value: string; error?: string }>>([])
 
   useEffect(() => {
@@ -74,7 +77,7 @@ function PipelineWorkbench({ input, onUseAsInput }: { input: string; onUseAsInpu
     })
   }
 
-  const final = outputs.length === steps.length ? outputs[outputs.length - 1] : outputs[outputs.length - 1]
+  const final = outputs.length === steps.length ? outputs[outputs.length - 1] : undefined
   const finalValue = final && !final.error ? final.value : ''
 
   return (
@@ -206,12 +209,17 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
   const [secret, setSecret] = useState('')
   const [verifyResult, setVerifyResult] = useState<{ valid: boolean; reason: string } | null>(null)
   const [signError, setSignError] = useState<string | null>(null)
+  const selfSignedRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (decoded.ok) {
       setHeaderText(prettyJson(decoded.value.headerRaw))
       setPayloadText(prettyJson(decoded.value.payloadRaw))
-      setVerifyResult(null)
+      if (selfSignedRef.current === token) {
+        selfSignedRef.current = null
+      } else {
+        setVerifyResult(null)
+      }
       setSignError(null)
     }
   }, [token]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -220,6 +228,7 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
     setSignError(null)
     try {
       const signed = await window.tracebit.decoder.signJwtHs256(headerText, payloadText, secret)
+      selfSignedRef.current = signed
       onUpdateToken(signed)
       setVerifyResult({ valid: true, reason: 'Signed with HS256' })
       notify('JWT signed with HS256')
@@ -347,8 +356,8 @@ export function DecoderView() {
   const [mode, setMode] = useState<'pipeline' | 'jwt'>(() => (jwt ? 'jwt' : 'pipeline'))
 
   useEffect(() => {
-    if (autoDecode && jwt) {
-      setMode('jwt')
+    if (autoDecode) {
+      setMode(jwt ? 'jwt' : 'pipeline')
       setAutoDecode(false)
     }
   }, [autoDecode, jwt, setAutoDecode])

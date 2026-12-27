@@ -57,7 +57,7 @@ export function OastView() {
 
       {lastError && <div className="notice err" style={{ margin: '8px 12px 0' }}>{lastError}</div>}
 
-      {!config.baseDomain ? (
+      {!config.baseDomain && !config.pollUrl && callbacks.length === 0 ? (
         <div className="panel-empty">
           <div style={{ maxWidth: 460 }}>
             <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>Bring Your Own OAST / Webhook Collector</p>

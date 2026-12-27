@@ -124,18 +124,39 @@ export function normalizePolledCallbacks(rawJson: unknown, payloads: OastPayload
     const path = typeof e.path === 'string' ? e.path : typeof e.url === 'string' ? e.url : typeof e['full-id'] === 'string' ? e['full-id'] : undefined
     const remoteAddress = typeof e['remote-address'] === 'string' ? e['remote-address'] : typeof e.remoteAddress === 'string' ? e.remoteAddress : typeof e.ip === 'string' ? e.ip : undefined
     const tsRaw = e.timestamp ?? e.createdAt ?? e.time
-    const ts = typeof tsRaw === 'number' ? tsRaw : typeof tsRaw === 'string' ? Date.parse(tsRaw) || Date.now() : Date.now()
+    const hasTs = tsRaw !== undefined && tsRaw !== null && tsRaw !== ''
+    const ts =
+      typeof tsRaw === 'number'
+        ? tsRaw > 0 && tsRaw < 1e12
+          ? Math.round(tsRaw * 1000)
+          : tsRaw
+        : typeof tsRaw === 'string'
+          ? /^\d+(\.\d+)?$/.test(tsRaw.trim())
+            ? Number(tsRaw) < 1e12
+              ? Math.round(Number(tsRaw) * 1000)
+              : Math.round(Number(tsRaw))
+            : Date.parse(tsRaw) || Date.now()
+          : Date.now()
     const searchable = `${e['unique-id'] ?? ''} ${e['full-id'] ?? ''} ${path ?? ''} ${e.host ?? ''} ${rawRequest}`.toLowerCase()
     const matched = payloads.find((p) => p.tag && searchable.includes(p.tag.toLowerCase()))
+    const proto = normalizeProtocol(e.protocol ?? (method ? 'http' : 'other'))
+    const fingerprint = (s: string) => {
+      let h = 2166136261
+      for (let j = 0; j < s.length; j++) {
+        h ^= s.charCodeAt(j)
+        h = Math.imul(h, 16777619)
+      }
+      return (h >>> 0).toString(16)
+    }
     const id =
       typeof e.id === 'string' && e.id
         ? e.id
-        : `${normalizeProtocol(e.protocol)}:${ts}:${path ?? ''}:${remoteAddress ?? ''}:${i}`
+        : `${proto}:${hasTs ? ts : 'no-ts'}:${path ?? ''}:${remoteAddress ?? ''}:${fingerprint(`${method ?? ''}|${e['unique-id'] ?? ''}|${rawRequest.slice(0, 512)}`)}`
 
     out.push({
       id,
       tag: matched?.tag ?? (typeof e['unique-id'] === 'string' ? e['unique-id'] : undefined),
-      protocol: normalizeProtocol(e.protocol ?? (method ? 'http' : 'other')),
+      protocol: proto,
       remoteAddress,
       method,
       path,

@@ -218,8 +218,9 @@ describe('Phase 2: Response-Stage Interception & Mock Drop', () => {
       { method: 'GET', url: 'https://example.com/', headers: [], body: '' }
     )
     expect(c.paused.size).toBe(0)
-    expect(cap.fulfillPaused).toHaveBeenCalledTimes(1)
-    expect(cap.fulfillPaused.mock.calls[0][2].responseHeaders).toEqual([{ name: 'Content-Type', value: 'text/html' }])
+    expect(cap.getPausedResponseBody).not.toHaveBeenCalled()
+    expect(cap.continueResponse).toHaveBeenCalledTimes(1)
+    expect(cap.continueResponse.mock.calls[0][2].responseHeaders).toEqual([{ name: 'Content-Type', value: 'text/html' }])
   })
 })
 

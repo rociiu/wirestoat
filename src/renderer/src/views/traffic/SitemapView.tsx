@@ -11,7 +11,7 @@ import { methodClass } from '@/lib/requests'
 import { endpointLabel, saveEndpoint } from '@/lib/evidence'
 import { addEndpointToNote } from '@/lib/noteLinks'
 import { RequestSplit, useAllRequests } from '../network/RequestSplit'
-import { MasterPane } from './MasterPane'
+import { MasterPane, matchesWords } from './MasterPane'
 
 const SCOPE_LABEL: Record<SitemapSite['scope'], string> = { in: 'in scope', partial: 'partial', out: 'out', none: '' }
 
@@ -40,20 +40,22 @@ function EndpointLeaf({ e, selected, onSelect, depth }: { e: Endpoint; selected:
   )
 }
 
-function TreeNode({ node, depth, selectedKey, onSelect, collapsed, toggle }: {
+function TreeNode({ siteHost, node, depth, selectedKey, onSelect, collapsed, toggle }: {
+  siteHost: string
   node: SitemapNode
   depth: number
   selectedKey: string | null
   onSelect: (key: string) => void
   collapsed: Set<string>
-  toggle: (path: string) => void
+  toggle: (key: string) => void
 }) {
   const hasChildren = node.children.length > 0
-  const open = !collapsed.has(node.path)
+  const nodeKey = `${siteHost}:${node.path}`
+  const open = !collapsed.has(nodeKey)
   return (
     <>
       {node.path !== '' && (hasChildren || node.endpoints.length !== 1) && (
-        <div className="sm-branch" style={{ paddingLeft: 6 + depth * 14 }} onClick={() => hasChildren && toggle(node.path)}>
+        <div className="sm-branch" style={{ paddingLeft: 6 + depth * 14 }} onClick={() => hasChildren && toggle(nodeKey)}>
           {hasChildren ? (
             <span className={`chev${open ? '' : ' closed'}`}><Icon name="chevron" size={11} /></span>
           ) : (
@@ -66,7 +68,7 @@ function TreeNode({ node, depth, selectedKey, onSelect, collapsed, toggle }: {
       )}
       {open && node.endpoints.map((e) => <EndpointLeaf key={e.key} e={e} depth={node.path === '' ? depth : depth + 1} selected={e.key === selectedKey} onSelect={() => onSelect(e.key)} />)}
       {open && node.children.map((c) => (
-        <TreeNode key={c.path} node={c} depth={node.path === '' ? depth : depth + 1} selectedKey={selectedKey} onSelect={onSelect} collapsed={collapsed} toggle={toggle} />
+        <TreeNode key={c.path} siteHost={siteHost} node={c} depth={node.path === '' ? depth : depth + 1} selectedKey={selectedKey} onSelect={onSelect} collapsed={collapsed} toggle={toggle} />
       ))}
     </>
   )
@@ -112,17 +114,19 @@ export function SitemapView({ lead }: { lead?: ReactNode }) {
     })
 
   const matchFilter = (s: SitemapSite): SitemapSite | null => {
-    if (!filter) return s
-    const q = filter.toLowerCase()
+    if (!filter.trim()) return s
+    if (matchesWords(filter, s.host)) return s
     const prune = (n: SitemapNode): SitemapNode | null => {
-      const eps = n.endpoints.filter((e) => `${e.method} ${e.template} ${e.operation ?? ''}`.toLowerCase().includes(q))
+      const eps = n.endpoints.filter((e) =>
+        matchesWords(filter, `${s.host} ${e.method} ${e.template} ${e.operation ?? ''} ${e.kind}`)
+      )
       const kids = n.children.map(prune).filter((x): x is SitemapNode => !!x)
-      if (!eps.length && !kids.length && !n.label.toLowerCase().includes(q)) return null
-      return { ...n, endpoints: eps, children: kids }
+      if (!eps.length && !kids.length) return null
+      const count = eps.length + kids.reduce((sum, c) => sum + c.count, 0)
+      return { ...n, endpoints: eps, children: kids, count }
     }
-    if (s.host.toLowerCase().includes(q)) return s
     const root = prune(s.root)
-    return root && (root.children.length || root.endpoints.length) ? { ...s, root } : null
+    return root && root.count > 0 ? { ...s, root, endpoints: root.count } : null
   }
   const shownSites = sites.map(matchFilter).filter((s): s is SitemapSite => !!s)
 
@@ -153,7 +157,7 @@ export function SitemapView({ lead }: { lead?: ReactNode }) {
                   <span className="muted small">{s.endpoints} endpoints</span>
                 </div>
                 {!collapsed.has(`site:${s.host}`) && (
-                  <TreeNode node={s.root} depth={0} selectedKey={net.endpointKey} onSelect={net.selectEndpoint} collapsed={collapsed} toggle={toggle} />
+                  <TreeNode siteHost={s.host} node={s.root} depth={0} selectedKey={net.endpointKey} onSelect={net.selectEndpoint} collapsed={collapsed} toggle={toggle} />
                 )}
               </div>
             ))}

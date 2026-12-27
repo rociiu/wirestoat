@@ -18,6 +18,8 @@ export interface TabCaptureDeps {
   onDomMonitor?: (state: DomMonitorState) => void
   /** CDP `Fetch.requestPaused` (only while interception is on). `sessionId` is the child session, if any. */
   onPaused?: (params: any, sessionId: string | undefined) => void
+  /** Called when an attached child iframe/worker CDP session detaches so paused items can be evicted. */
+  onChildDetached?: (sessionId: string) => void
   onBodyCached?: (requestId: string, body: BodyResult) => void
   bodies: ByteLru<BodyResult>
 }
@@ -115,6 +117,7 @@ export class TabCapture {
     if (method === 'Target.detachedFromTarget') {
       this.children.delete(params.sessionId)
       for (const [id, child] of this.childSessions) if (child === params.sessionId) this.childSessions.delete(id)
+      if (typeof params.sessionId === 'string') this.deps.onChildDetached?.(params.sessionId)
       return
     }
     if (method === 'Fetch.requestPaused') {
@@ -212,6 +215,7 @@ export class TabCapture {
       this.childSessions.get(rec.cdpId)
     )
     rec.postData = r.postData
+    this.deps.onUpdate(rec)
     return r.postData
   }
 
@@ -231,17 +235,28 @@ export class TabCapture {
   async setIntercept(on: boolean | 'off' | 'request' | 'response' | 'both'): Promise<void> {
     const nextMode: 'off' | 'request' | 'response' | 'both' = on === true ? 'request' : on === false ? 'off' : on
     if (this.stopped || nextMode === this.interceptMode) return
-    const sessions = [undefined, ...this.children]
-    // Set before awaiting so children attached during the transition get the intended state.
     const previous = this.interceptMode
+    // Set before awaiting so children attached during the transition get the intended state.
     this.interceptMode = nextMode
+    const apply = (s: string | undefined, mode: 'off' | 'request' | 'response' | 'both') =>
+      mode !== 'off' ? this.enableFetch(s, mode) : this.cdp.send('Fetch.disable', {}, s)
     try {
-      await Promise.all(sessions.map((s) => (nextMode !== 'off' ? this.enableFetch(s, nextMode) : this.cdp.send('Fetch.disable', {}, s))))
+      await apply(undefined, nextMode)
     } catch (error) {
       this.interceptMode = previous
-      await Promise.allSettled(sessions.map((s) => (previous !== 'off' ? this.enableFetch(s, previous) : this.cdp.send('Fetch.disable', {}, s))))
+      await apply(undefined, previous).catch(() => {})
       this.deps.onError?.(`Interception: ${error instanceof Error ? error.message : String(error)}`)
       throw error
+    }
+    const kids = [...this.children]
+    if (kids.length) {
+      const results = await Promise.allSettled(kids.map((s) => apply(s, nextMode)))
+      results.forEach((res, idx) => {
+        if (res.status === 'rejected') {
+          const msg = res.reason instanceof Error ? res.reason.message : String(res.reason)
+          if (/session.*not found|target closed|detached/i.test(msg)) this.children.delete(kids[idx])
+        }
+      })
     }
   }
 
@@ -249,8 +264,12 @@ export class TabCapture {
     return this.cdp.send('Fetch.continueRequest', { requestId, ...(overrides ?? {}) }, sessionId)
   }
 
-  continueResponse(requestId: string, sessionId: string | undefined): Promise<unknown> {
-    return this.cdp.send('Fetch.continueResponse', { requestId }, sessionId)
+  continueResponse(
+    requestId: string,
+    sessionId: string | undefined,
+    overrides?: { responseCode?: number; responsePhrase?: string; responseHeaders?: Array<{ name: string; value: string }> }
+  ): Promise<unknown> {
+    return this.cdp.send('Fetch.continueResponse', { requestId, ...(overrides ?? {}) }, sessionId)
   }
 
   getPausedResponseBody(requestId: string, sessionId: string | undefined): Promise<{ body: string; base64Encoded: boolean }> {
@@ -304,9 +323,14 @@ export class TabCapture {
           const stores = [];
           try {
             const db = await new Promise((resolve, reject) => {
+              let settled = false
+              const timer = setTimeout(() => { if (!settled) { settled = true; reject(new Error('timeout')) } }, 1500)
+              const finish = (fn, val) => { if (settled) return; settled = true; clearTimeout(timer); fn(val) }
               const req = indexedDB.open(info.name);
-              req.onsuccess = () => resolve(req.result);
-              req.onerror = () => reject(req.error);
+              req.onsuccess = () => finish(resolve, req.result);
+              req.onerror = () => finish(reject, req.error);
+              req.onblocked = () => finish(reject, new Error('blocked'));
+              req.onupgradeneeded = () => { try { req.transaction && req.transaction.abort(); } catch {} finish(reject, new Error('upgrade')); };
             });
             for (const storeName of Array.from(db.objectStoreNames).slice(0, 20)) {
               try {

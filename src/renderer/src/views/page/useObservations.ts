@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Observation } from '@shared/observations'
+import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
+import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 
 /**
@@ -8,15 +10,34 @@ import { useTraffic } from '@/traffic'
  */
 export function useObservations(): Observation[] | null {
   const version = useTraffic((s) => s.version)
+  const projectId = useUi((s) => s.project?.id)
   const [obs, setObs] = useState<Observation[] | null>(null)
+  const loadedRef = useRef(false)
+
+  useEffect(() => {
+    loadedRef.current = false
+    setObs(null)
+  }, [projectId])
+
   useEffect(() => {
     let live = true
-    const t = setTimeout(() => void window.tracebit.traffic.observations().then((o) => live && setObs(o)), obs ? 800 : 0)
+    const gen = projectGeneration()
+    const t = setTimeout(
+      () =>
+        void window.tracebit.traffic
+          .observations()
+          .then((o) => {
+            if (!live || !isCurrentProject(gen)) return
+            loadedRef.current = true
+            setObs(o)
+          })
+          .catch(() => {}),
+      loadedRef.current ? 800 : 0
+    )
     return () => {
       live = false
       clearTimeout(t)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version])
+  }, [version, projectId])
   return obs
 }

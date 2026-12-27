@@ -164,9 +164,16 @@ export function parseCurl(command: string): ReplayRequestSnapshot {
   let body = dataParts.join('&')
   if (forceGet && body) {
     const existing = paramsOf(url)
+    const safeDec = (s: string) => {
+      try {
+        return decodeURIComponent(s.replace(/\+/g, ' '))
+      } catch {
+        return s
+      }
+    }
     const extra = body.split('&').filter(Boolean).map((p): [string, string] => {
       const idx = p.indexOf('=')
-      return idx === -1 ? [p, ''] : [p.slice(0, idx), p.slice(idx + 1)]
+      return idx === -1 ? [safeDec(p), ''] : [safeDec(p.slice(0, idx)), safeDec(p.slice(idx + 1))]
     })
     url = withParams(url, [...existing, ...extra])
     body = ''
@@ -248,13 +255,27 @@ export function parseHar(
     const status = typeof resObj?.status === 'number' ? resObj.status : 0
 
     if (typeof content?.text === 'string') {
-      const base64Encoded = content.encoding === 'base64'
+      const wasBase64 = content.encoding === 'base64'
+      const isTextual = !mimeType || /json|xml|html|text\/|javascript|ecmascript|css|graphql|x-www-form-urlencoded|svg/i.test(mimeType)
+      let bodyText = content.text
+      let base64Encoded = wasBase64
+      if (wasBase64 && isTextual) {
+        try {
+          const bin = atob(content.text.replace(/\s+/g, ''))
+          const bytes = new Uint8Array(bin.length)
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+          bodyText = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+          base64Encoded = false
+        } catch {
+          /* keep base64 if not valid UTF-8 */
+        }
+      }
       const size = typeof content.size === 'number' && content.size >= 0
         ? content.size
         : base64Encoded
-          ? Math.floor((content.text.length * 3) / 4)
-          : new TextEncoder().encode(content.text).length
-      bodies.set(id, { body: content.text, base64Encoded, size, truncated: false })
+          ? Math.floor((bodyText.length * 3) / 4)
+          : new TextEncoder().encode(bodyText).length
+      bodies.set(id, { body: bodyText, base64Encoded, size, truncated: false })
     }
 
     requests.push({

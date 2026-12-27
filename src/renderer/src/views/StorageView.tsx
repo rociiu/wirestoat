@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CookieInfo, DomStorageSnapshot, ExtendedStorageSnapshot, StorageItem } from '@shared/types'
 import { findJwt } from '@shared/jwt'
 import { activeTab, useUi } from '@/store'
 import { Icon } from '@/components/Icon'
 import { copyText } from '@/lib/clipboard'
 import { sendToDecoder } from '@/decoderStore'
+import { ipcMessage } from '@/replayStore'
 import { Toggle } from './network/parts'
 
 type Kind = 'cookies' | 'local' | 'session' | 'indexeddb' | 'caches' | 'sw'
@@ -55,6 +56,7 @@ function ValueActions({ value, onDelete }: { value: string; onDelete: () => void
 
 function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId: string; reload: () => void }) {
   const api = window.tracebit
+  const notify = useUi((s) => s.notify)
   if (!cookies.length) return <div className="panel-empty">No cookies match for this page/session.</div>
   return (
     <table className="grid selectable">
@@ -66,7 +68,12 @@ function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId:
           <tr key={`${c.domain}|${c.path}|${c.name}`}>
             <td className="mono strong">{c.name}</td>
             <td className="mono val">
-              <EditableValue value={c.value} onCommit={(value) => void api.storage.setCookie(tabId, { ...c, value }).then(reload)} />
+              <EditableValue
+                value={c.value}
+                onCommit={(value) =>
+                  void api.storage.setCookie(tabId, { ...c, value }).then(reload, (e) => notify(ipcMessage(e)))
+                }
+              />
             </td>
             <td className="mono">{c.domain}</td>
             <td className="mono">{c.path}</td>
@@ -74,7 +81,12 @@ function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId:
             <td>{c.httpOnly ? '✓' : ''}</td>
             <td>{c.sameSite || '—'}</td>
             <td className="mono">{c.expires ? new Date(c.expires).toISOString().replace('T', ' ').slice(0, 19) : 'Session'}</td>
-            <td><ValueActions value={c.value} onDelete={() => void api.storage.removeCookie(tabId, c).then(reload)} /></td>
+            <td>
+              <ValueActions
+                value={c.value}
+                onDelete={() => void api.storage.removeCookie(tabId, c).then(reload, (e) => notify(ipcMessage(e)))}
+              />
+            </td>
           </tr>
         ))}
       </tbody>
@@ -84,6 +96,7 @@ function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId:
 
 function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind: 'local' | 'session'; tabId: string; reload: () => void }) {
   const api = window.tracebit
+  const notify = useUi((s) => s.notify)
   const [key, setKey] = useState('')
   const [value, setValue] = useState('')
   return (
@@ -98,9 +111,17 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
               <tr key={it.key}>
                 <td className="mono strong">{it.key}</td>
                 <td className="mono val">
-                  <EditableValue value={it.value} onCommit={(v) => void api.storage.setItem(tabId, kind, it.key, v).then(reload)} />
+                  <EditableValue
+                    value={it.value}
+                    onCommit={(v) => void api.storage.setItem(tabId, kind, it.key, v).then(reload, (e) => notify(ipcMessage(e)))}
+                  />
                 </td>
-                <td><ValueActions value={it.value} onDelete={() => void api.storage.removeItem(tabId, kind, it.key).then(reload)} /></td>
+                <td>
+                  <ValueActions
+                    value={it.value}
+                    onDelete={() => void api.storage.removeItem(tabId, kind, it.key).then(reload, (e) => notify(ipcMessage(e)))}
+                  />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -111,7 +132,9 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
         onSubmit={(e) => {
           e.preventDefault()
           if (!key) return
-          void api.storage.setItem(tabId, kind, key, value).then(() => (setKey(''), setValue(''), reload()))
+          void api.storage
+            .setItem(tabId, kind, key, value)
+            .then(() => (setKey(''), setValue(''), reload()), (err) => notify(ipcMessage(err)))
         }}
       >
         <input className="input mono" placeholder="key" value={key} onChange={(e) => setKey(e.target.value)} spellCheck={false} />
@@ -135,22 +158,46 @@ export function StorageView({ lead }: { lead?: ReactNode }) {
   const [ext, setExt] = useState<ExtendedStorageSnapshot | null>(null)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
+  const reqIdRef = useRef(0)
   const tabId = tab?.id
   const url = tab?.url
   const loading = tab?.loading
 
+  useEffect(() => {
+    setCookies([])
+    setDom(null)
+    setExt(null)
+  }, [tabId])
+
   const reload = useCallback(() => {
-    if (!tabId) return
+    const reqId = ++reqIdRef.current
+    if (!tabId) {
+      setBusy(false)
+      return
+    }
     setBusy(true)
     const api = window.tracebit
-    void Promise.all([api.storage.cookies(tabId, allCookies), api.storage.domStorage(tabId), api.storage.extended(tabId)])
-      .then(([c, d, e]) => (setCookies(c), setDom(d), setExt(e)))
-      .finally(() => setBusy(false))
+    void Promise.allSettled([api.storage.cookies(tabId, allCookies), api.storage.domStorage(tabId), api.storage.extended(tabId)]).then(
+      ([c, d, e]) => {
+        if (reqId !== reqIdRef.current) return
+        setCookies(c.status === 'fulfilled' ? c.value : [])
+        setDom(d.status === 'fulfilled' ? d.value : null)
+        setExt(e.status === 'fulfilled' ? e.value : null)
+        setBusy(false)
+      }
+    )
   }, [tabId, allCookies])
 
   useEffect(reload, [reload, url, loading])
 
-  if (!tab) return <div className="panel-empty">No active tab.</div>
+  if (!tab) {
+    return (
+      <div className="storage-view">
+        <div className="storage-head">{lead}</div>
+        <div className="panel-empty">No active tab.</div>
+      </div>
+    )
+  }
   const httpPage = /^https?:/.test(tab.url)
   const q = query.trim().toLowerCase()
   const filteredCookies = q ? cookies.filter((c) => `${c.name} ${c.value} ${c.domain}`.toLowerCase().includes(q)) : cookies

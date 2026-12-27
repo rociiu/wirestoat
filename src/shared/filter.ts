@@ -160,7 +160,9 @@ function clauseMatches(req: NetworkRequest, c: FieldClause, identities: Identity
     case 'identity':
       return (identities[req.sessionId] ?? '').toLowerCase().includes(v)
     case 'header': {
-      const [name, val] = v.split('=', 2)
+      const eq = v.indexOf('=')
+      const name = eq === -1 ? v : v.slice(0, eq)
+      const val = eq === -1 ? undefined : v.slice(eq + 1)
       const all = [...req.headers, ...(req.response?.headers ?? [])]
       return all.some(([k, x]) => k.toLowerCase() === name && (val === undefined || x.toLowerCase().includes(val)))
     }

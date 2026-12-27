@@ -41,7 +41,6 @@ function BusyOverlay({ label }: { label: string }) {
 
 export function App() {
   const ready = useUi((s) => s.ready)
-  const toast = useUi((s) => s.toast)
   const busy = useUi((s) => s.busy)
   const sidebarCollapsed = useUi((s) => s.sidebarCollapsed)
 
@@ -79,6 +78,7 @@ export function App() {
       api.on.oast((s) => useOast.getState()._apply(s)),
       api.on.proxy((s) => useProxy.getState()._apply(s)),
       api.on.shortcut((name) => {
+        if (useUi.getState().busy) return
         // ⌘L reveals a hidden browser before its address bar takes focus.
         if (name === 'focusAddress' && !useUi.getState().browserShown && useUi.getState().workspaceTab !== 'browser') useUi.getState().toggleBrowser()
         if (name === 'toggleIntercept') void useIntercept.getState().toggle()
@@ -130,7 +130,6 @@ export function App() {
         <ComparePicker />
         <DecodePopover />
         <Palette />
-        {toast && <div className="toast">{toast}</div>}
       </div>
       {busy && <BusyOverlay label={busy} />}
     </>

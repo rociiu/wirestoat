@@ -167,8 +167,9 @@ export class TabManager {
 
   closeAll(): void {
     this.setDetached(false)
-    for (const win of [...this.popups.values()]) {
-      if (!win.isDestroyed()) win.close()
+    for (const [popupId, win] of [...this.popups.entries()]) {
+      this.hooks.popupDetached?.(popupId)
+      if (!win.isDestroyed()) win.destroy()
     }
     this.popups.clear()
     for (const id of [...this.order]) this.close(id)
@@ -269,12 +270,30 @@ export class TabManager {
     this.notify()
   }
 
+  /** Ensure a tab (including blank `about:blank` tabs) has its CDP capture attached immediately. */
+  async ensureReady(id: string): Promise<void> {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    tab.ready ??= this.instrument(tab)
+    await tab.ready
+  }
+
   // ---- navigation ---------------------------------------------------------
 
   navigate(id: string, input: string): void {
     const tab = this.tabs.get(id)
     if (!tab) return
     const url = normalizeAddress(input)
+    if (
+      url !== 'about:blank' &&
+      !/^https?:\/\//i.test(url) &&
+      !/^view-source:https?:\/\//i.test(url) &&
+      !/^data:text\/(plain|html)/i.test(url)
+    ) {
+      tab.state.error = `Blocked navigation to unsupported scheme: ${url.split(':')[0]}:`
+      this.notify()
+      return
+    }
     tab.failedUrl = undefined
     tab.state.error = null
     tab.state.certError = null
@@ -506,8 +525,10 @@ export class TabManager {
         )
       }
       if (params.linkURL) {
+        if (/^https?:/i.test(params.linkURL)) {
+          items.push({ label: 'Open Link in New Tab', click: () => this.create({ url: params.linkURL, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 }) })
+        }
         items.push(
-          { label: 'Open Link in New Tab', click: () => this.create({ url: params.linkURL, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 }) },
           { label: 'Copy Link Address', click: () => clipboard.writeText(params.linkURL) },
           { type: 'separator' }
         )

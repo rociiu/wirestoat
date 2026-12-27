@@ -257,6 +257,17 @@ export class NetworkRecorder {
     this.emit(hop.req)
   }
 
+  private rememberExtra(cdpId: string, patch: Partial<Extra>): void {
+    this.extras.set(cdpId, { ...this.extras.get(cdpId), ...patch })
+    if (this.extras.size > 2000) {
+      let drop = 500
+      for (const k of this.extras.keys()) {
+        if (drop-- <= 0) break
+        this.extras.delete(k)
+      }
+    }
+  }
+
   private onRequestExtra(p: any): void {
     const headers = cleanHeaders(headersFromObject(p.headers))
     const hop = this.chains.get(p.requestId)?.find((h) => !h.requestExtraReceived && h.extraExpected !== false)
@@ -264,7 +275,7 @@ export class NetworkRecorder {
       hop.requestExtraReceived = true
       this.touch(hop, (r) => (r.headers = headers))
     } else {
-      this.extras.set(p.requestId, { ...this.extras.get(p.requestId), reqHeaders: headers })
+      this.rememberExtra(p.requestId, { reqHeaders: headers })
     }
   }
 
@@ -305,7 +316,7 @@ export class NetworkRecorder {
       hop.responseExtra = headers
       if (hop.req.response) this.touch(hop, (r) => (r.response!.headers = headers))
     } else {
-      this.extras.set(p.requestId, { ...this.extras.get(p.requestId), resHeaders: headers, resStatusText: p.statusText })
+      this.rememberExtra(p.requestId, { resHeaders: headers, resStatusText: p.statusText })
     }
   }
 

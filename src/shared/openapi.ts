@@ -7,18 +7,44 @@ export interface OpenApiImportedRequest {
 
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'] as const
 
-function sampleFromSchema(schema: unknown, depth = 0): unknown {
-  if (!schema || typeof schema !== 'object' || depth > 3) return ''
-  const s = schema as Record<string, unknown>
+function resolveRef(doc: Record<string, unknown>, node: unknown, seen = new Set<string>()): unknown {
+  if (!node || typeof node !== 'object') return node
+  const ref = (node as { $ref?: unknown }).$ref
+  if (typeof ref !== 'string' || !ref.startsWith('#/') || seen.has(ref)) return node
+  seen.add(ref)
+  let cur: unknown = doc
+  for (const seg of ref.slice(2).split('/')) {
+    const key = seg.replace(/~1/g, '/').replace(/~0/g, '~')
+    if (!cur || typeof cur !== 'object') return node
+    cur = (cur as Record<string, unknown>)[key]
+  }
+  return cur ? resolveRef(doc, cur, seen) : node
+}
+
+function sampleFromSchema(schema: unknown, doc: Record<string, unknown>, depth = 0): unknown {
+  if (!schema || typeof schema !== 'object' || depth > 4) return ''
+  const resolved = resolveRef(doc, schema)
+  if (!resolved || typeof resolved !== 'object') return ''
+  const s = resolved as Record<string, unknown>
   if (s.example !== undefined) return s.example
   if (Array.isArray(s.enum) && s.enum.length) return s.enum[0]
+  if (Array.isArray(s.allOf) && s.allOf.length) {
+    const merged: Record<string, unknown> = {}
+    for (const sub of s.allOf) {
+      const v = sampleFromSchema(sub, doc, depth + 1)
+      if (v && typeof v === 'object' && !Array.isArray(v)) Object.assign(merged, v)
+    }
+    if (Object.keys(merged).length) return merged
+  }
+  if (Array.isArray(s.oneOf) && s.oneOf.length) return sampleFromSchema(s.oneOf[0], doc, depth + 1)
+  if (Array.isArray(s.anyOf) && s.anyOf.length) return sampleFromSchema(s.anyOf[0], doc, depth + 1)
   if (s.type === 'integer' || s.type === 'number') return 1
   if (s.type === 'boolean') return true
-  if (s.type === 'array') return [sampleFromSchema(s.items, depth + 1)]
+  if (s.type === 'array') return [sampleFromSchema(s.items, doc, depth + 1)]
   if (s.type === 'object' || s.properties) {
     const out: Record<string, unknown> = {}
     const props = (s.properties ?? {}) as Record<string, unknown>
-    for (const [k, v] of Object.entries(props).slice(0, 12)) out[k] = sampleFromSchema(v, depth + 1)
+    for (const [k, v] of Object.entries(props).slice(0, 12)) out[k] = sampleFromSchema(v, doc, depth + 1)
     return out
   }
   return 'string'
@@ -39,6 +65,7 @@ export function parseOpenApi(raw: unknown): OpenApiImportedRequest[] {
   if (Array.isArray(doc.servers) && doc.servers[0] && typeof (doc.servers[0] as { url?: unknown }).url === 'string') {
     const u = String((doc.servers[0] as { url: string }).url).trim().replace(/\/+$/, '')
     if (/^https?:\/\//i.test(u)) baseUrl = u
+    else if (u.startsWith('/')) baseUrl = `${baseUrl}${u}`
   } else if (typeof doc.host === 'string' && doc.host.trim()) {
     const scheme = Array.isArray(doc.schemes) && doc.schemes.includes('http') && !doc.schemes.includes('https') ? 'http' : 'https'
     const basePath = typeof doc.basePath === 'string' ? doc.basePath.replace(/\/+$/, '') : ''
@@ -47,15 +74,20 @@ export function parseOpenApi(raw: unknown): OpenApiImportedRequest[] {
 
   const out: OpenApiImportedRequest[] = []
   for (const [pathKey, pathItem] of Object.entries(paths as Record<string, unknown>)) {
-    if (!pathItem || typeof pathItem !== 'object') continue
+    const resolvedPathItem = resolveRef(doc, pathItem)
+    if (!resolvedPathItem || typeof resolvedPathItem !== 'object') continue
     for (const method of HTTP_METHODS) {
-      const op = (pathItem as Record<string, unknown>)[method]
+      const op = (resolvedPathItem as Record<string, unknown>)[method]
       if (!op || typeof op !== 'object') continue
       const o = op as Record<string, unknown>
       const params = [
-        ...(Array.isArray((pathItem as { parameters?: unknown }).parameters) ? ((pathItem as { parameters: unknown[] }).parameters) : []),
+        ...(Array.isArray((resolvedPathItem as { parameters?: unknown }).parameters)
+          ? (resolvedPathItem as { parameters: unknown[] }).parameters
+          : []),
         ...(Array.isArray(o.parameters) ? o.parameters : [])
-      ].filter((p): p is Record<string, unknown> => !!p && typeof p === 'object')
+      ]
+        .map((p) => resolveRef(doc, p))
+        .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object')
 
       let resolvedPath = pathKey
       const query: string[] = []
@@ -67,22 +99,35 @@ export function parseOpenApi(raw: unknown): OpenApiImportedRequest[] {
         const loc = typeof p.in === 'string' ? p.in : ''
         if (!name) continue
         if (loc === 'path') resolvedPath = resolvedPath.replace(`{${name}}`, `{{${name}}}`)
-        else if (loc === 'query') query.push(`${encodeURIComponent(name)}=${encodeURIComponent(String(sampleFromSchema(p.schema ?? p) ?? '1'))}`)
-        else if (loc === 'header') headers.push([name, String(sampleFromSchema(p.schema ?? p) ?? '')])
+        else if (loc === 'query') query.push(`${encodeURIComponent(name)}=${encodeURIComponent(String(sampleFromSchema(p.schema ?? p, doc) ?? '1'))}`)
+        else if (loc === 'header') headers.push([name, String(sampleFromSchema(p.schema ?? p, doc) ?? '')])
         else if (loc === 'body' && p.schema && !body) {
-          body = JSON.stringify(sampleFromSchema(p.schema), null, 2)
+          body = JSON.stringify(sampleFromSchema(p.schema, doc), null, 2)
           headers.push(['Content-Type', 'application/json'])
         }
       }
 
       // OpenAPI 3 requestBody
       if (!body && o.requestBody && typeof o.requestBody === 'object') {
-        const content = (o.requestBody as { content?: Record<string, { schema?: unknown; example?: unknown }> }).content
-        const jsonMedia = content?.['application/json'] ?? (content ? Object.values(content)[0] : undefined)
-        if (jsonMedia) {
-          const sample = jsonMedia.example !== undefined ? jsonMedia.example : sampleFromSchema(jsonMedia.schema)
-          body = typeof sample === 'string' ? sample : JSON.stringify(sample, null, 2)
-          headers.push(['Content-Type', 'application/json'])
+        const rb = resolveRef(doc, o.requestBody) as { content?: Record<string, { schema?: unknown; example?: unknown }> } | null
+        const content = rb?.content
+        const entries = content ? Object.entries(content) : []
+        const picked =
+          entries.find(([k]) => k.toLowerCase().includes('application/json')) ??
+          entries[0]
+        if (picked) {
+          const [mediaType, mediaObj] = picked
+          const sample = mediaObj.example !== undefined ? mediaObj.example : sampleFromSchema(mediaObj.schema, doc)
+          if (mediaType.toLowerCase().includes('x-www-form-urlencoded') && sample && typeof sample === 'object' && !Array.isArray(sample)) {
+            body = Object.entries(sample as Record<string, unknown>)
+              .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v ?? ''))}`)
+              .join('&')
+          } else if (mediaType.toLowerCase().includes('json')) {
+            body = JSON.stringify(sample, null, 2)
+          } else {
+            body = typeof sample === 'string' ? sample : JSON.stringify(sample, null, 2)
+          }
+          headers.push(['Content-Type', mediaType])
         }
       }
 

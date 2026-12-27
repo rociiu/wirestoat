@@ -178,11 +178,11 @@ function htmlDecode(s: string): string {
   return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, ent: string) => {
     if (ent.startsWith('#x') || ent.startsWith('#X')) {
       const cp = parseInt(ent.slice(2), 16)
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full
     }
     if (ent.startsWith('#')) {
       const cp = parseInt(ent.slice(1), 10)
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full
     }
     return named[ent] ?? full
   })
@@ -220,14 +220,19 @@ export function runSyncTransform(op: TransformOp, input: string): string {
       for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16)
       return new TextDecoder('utf-8').decode(bytes)
     }
-    case 'unicodeEncode':
-      return [...input].map((ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')
+    case 'unicodeEncode': {
+      let out = ''
+      for (let i = 0; i < input.length; i++) out += `\\u${input.charCodeAt(i).toString(16).padStart(4, '0')}`
+      return out
+    }
     case 'unicodeDecode':
       return input.replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
     case 'jsonEscape':
       return JSON.stringify(input).slice(1, -1)
-    case 'jsonUnescape':
-      return JSON.parse(`"${input.replace(/(?<!\\)"/g, '\\"')}"`)
+    case 'jsonUnescape': {
+      const escaped = input.replace(/(\\*)(")/g, (_m, bs: string, q: string) => (bs.length % 2 === 0 ? `${bs}\\${q}` : `${bs}${q}`))
+      return JSON.parse(`"${escaped}"`)
+    }
     default:
       throw new Error(`Transform "${op}" requires async execution`)
   }

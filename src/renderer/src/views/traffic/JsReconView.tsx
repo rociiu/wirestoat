@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { JsFinding, JsFindingKind, JsReconReport, ParsedSourceMap } from '@shared/jsRecon'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { JsFinding, JsFindingKind, JsReconReport } from '@shared/jsRecon'
 import { hasScope } from '@shared/scope'
 import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { createReplayFrom } from '@/replayStore'
 import { copyText } from '@/lib/clipboard'
+import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
 import { Icon } from '@/components/Icon'
 import { CodeView } from '@/components/CodeView'
 import { Toggle } from '../network/parts'
@@ -29,6 +30,7 @@ function buildUrlForFinding(f: JsFinding): string {
 
 /** Traffic → JS Recon: passive endpoint, SPA route, GraphQL, cloud bucket, secret & source-map analyzer. */
 export function JsReconView({ lead }: { lead?: ReactNode }) {
+  const projectId = useUi((s) => s.project?.id)
   const scoped = hasScope(useUi((s) => s.scope))
   const siteFilter = useUi((s) => s.siteFilter)
   const version = useTraffic((s) => s.version)
@@ -38,27 +40,36 @@ export function JsReconView({ lead }: { lead?: ReactNode }) {
   const [kind, setKind] = useState<'all' | JsFindingKind>('all')
   const [filter, setFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(true)
-  const [selectedMap, setSelectedMap] = useState<ParsedSourceMap | null>(null)
+  const [selectedMapId, setSelectedMapId] = useState<string | null>(null)
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
+  const reqIdRef = useRef(0)
+
+  useEffect(() => {
+    setReport(null)
+    setSelectedMapId(null)
+    setSelectedFile(null)
+  }, [projectId])
 
   const refresh = useCallback(() => {
+    const gen = projectGeneration()
+    const rid = ++reqIdRef.current
     setBusy(true)
     void window.tracebit.traffic
       .jsRecon()
       .then((r) => {
+        if (!isCurrentProject(gen) || rid !== reqIdRef.current) return
         setReport(r)
-        if (r.sourceMaps.length && !selectedMap) {
-          setSelectedMap(r.sourceMaps[0])
-          setSelectedFile(r.sourceMaps[0].files[0]?.path ?? null)
-        }
       })
-      .finally(() => setBusy(false))
-  }, [selectedMap])
+      .catch(() => {})
+      .finally(() => {
+        if (rid === reqIdRef.current) setBusy(false)
+      })
+  }, [])
 
   useEffect(() => {
     const t = setTimeout(refresh, 150)
     return () => clearTimeout(t)
-  }, [version, refresh])
+  }, [version, projectId, refresh])
 
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase()
@@ -82,7 +93,7 @@ export function JsReconView({ lead }: { lead?: ReactNode }) {
     return c
   }, [report, siteFilter, scoped, inScopeOnly])
 
-  const activeMap = selectedMap ?? report?.sourceMaps[0] ?? null
+  const activeMap = (selectedMapId ? report?.sourceMaps.find((m) => m.requestId === selectedMapId) : null) ?? report?.sourceMaps[0] ?? null
   const activeSource = activeMap?.files.find((f) => f.path === selectedFile) ?? activeMap?.files[0] ?? null
 
   return (
@@ -137,7 +148,7 @@ export function JsReconView({ lead }: { lead?: ReactNode }) {
                   value={activeMap?.requestId ?? ''}
                   onChange={(e) => {
                     const m = report.sourceMaps.find((x) => x.requestId === e.target.value) ?? null
-                    setSelectedMap(m)
+                    setSelectedMapId(m?.requestId ?? null)
                     setSelectedFile(m?.files[0]?.path ?? null)
                   }}
                 >

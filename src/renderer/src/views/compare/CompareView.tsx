@@ -100,7 +100,7 @@ function BodyDiff({ a, b, r }: { a: SideData; b: SideData; r: CompareResult }) {
       </div>
       {r.body.kind === 'unavailable' ? (
         <div className="notice">{r.body.reason}</div>
-      ) : r.body.kind === 'identical' ? (
+      ) : effective === 'structure' && r.body.kind === 'identical' ? (
         <div className="muted pad">Bodies are identical{bothJson ? ' (structurally)' : ''}.</div>
       ) : effective === 'structure' && r.body.kind === 'json' ? (
         <div className="json-changes selectable">
@@ -112,6 +112,8 @@ function BodyDiff({ a, b, r }: { a: SideData; b: SideData; r: CompareResult }) {
             </div>
           ))}
         </div>
+      ) : textOps.every((o) => o.type === 'equal') ? (
+        <div className="muted pad">Bodies are identical.</div>
       ) : (
         <SideBySide ops={textOps} leftLabel="A" rightLabel="B" />
       )}
@@ -146,19 +148,28 @@ export function CompareView({ lead }: { lead?: ReactNode }) {
   }, [sa, sb])
 
   const all = useAllSources()
-  const selectFor = (which: 'a' | 'b') => (
-    <select
-      className="select grow"
-      value={srcKey(which === 'a' ? a : b)}
-      onChange={(e) => {
-        const src = all.find((s) => srcKey(s.src) === e.target.value)?.src ?? null
-        setPair(which === 'a' ? src : a, which === 'b' ? src : b)
-      }}
-    >
-      <option value="">Choose {which.toUpperCase()}…</option>
-      {all.map((s) => <option key={srcKey(s.src)} value={srcKey(s.src)}>{s.label}</option>)}
-    </select>
-  )
+  const optionsFor = (current: CompareSource | null) => {
+    const k = srcKey(current)
+    if (!current || !k || all.some((s) => srcKey(s.src) === k)) return all
+    return [{ src: current, label: describeSource(current) }, ...all]
+  }
+  const selectFor = (which: 'a' | 'b') => {
+    const current = which === 'a' ? a : b
+    const opts = optionsFor(current)
+    return (
+      <select
+        className="select grow"
+        value={srcKey(current)}
+        onChange={(e) => {
+          const src = opts.find((s) => srcKey(s.src) === e.target.value)?.src ?? null
+          setPair(which === 'a' ? src : a, which === 'b' ? src : b)
+        }}
+      >
+        <option value="">Choose {which.toUpperCase()}…</option>
+        {opts.map((s) => <option key={srcKey(s.src)} value={srcKey(s.src)}>{s.label}</option>)}
+      </select>
+    )
+  }
 
   return (
     <div className="compare-view">

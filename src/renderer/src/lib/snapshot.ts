@@ -6,6 +6,7 @@ import { useSequences } from '@/sequenceStore'
 import { useIntruder } from '@/intruderStore'
 import { useAuthz } from '@/authzStore'
 import { useOast } from '@/oastStore'
+import { useDecoder } from '@/decoderStore'
 import { nextProjectGeneration } from './projectGeneration'
 import { clearBodyCaches } from './useBody'
 import type { AppSnapshot } from '@shared/types'
@@ -26,6 +27,7 @@ export function applyAppSnapshot(s: AppSnapshot): void {
   useSequences.getState().reset()
   useAuthz.getState().reset()
   useOast.getState().reset()
+  useDecoder.getState().reset()
   useEnv.setState({ vars: [] })
   useRules.setState({ rules: [] })
   useUi.getState().applySnapshot(s)
@@ -41,6 +43,7 @@ export function applyAppSnapshot(s: AppSnapshot): void {
   useNotebook.getState().init(s.findings)
   useNotes.getState().init(s.notes)
   useSites.getState().init(s.siteStatus)
+  void useIntruder.getState().loadRuns()
   void useSequences.getState().load()
   void useAuthz.getState().load()
   void useOast.getState().load()

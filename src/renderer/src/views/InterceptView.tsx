@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ReplayRequestSnapshot } from '@shared/types'
 import {
   DEFAULT_MOCK_RESPONSE,
   formatRawResponse,
   parseRawResponse,
+  type InterceptedRequest,
   type InterceptResponseSnapshot,
   type InterceptStage
 } from '@shared/intercept'
@@ -24,6 +25,180 @@ const STAGES: Array<{ id: InterceptStage; label: string; title: string }> = [
 ]
 
 /**
+ * Keyed per intercepted item (`key={selected.id}`) so `draft` and `resRaw` initialize synchronously
+ * on the very first render, keeping RequestFields' Raw tab always in lockstep with the selected item.
+ */
+function InterceptItemEditor({ selected }: { selected: InterceptedRequest }) {
+  const [draft, setDraft] = useState<ReplayRequestSnapshot>(() => selected.request)
+  const [resRaw, setResRaw] = useState(() =>
+    selected.stage === 'response' && selected.response ? formatRawResponse(selected.response) : ''
+  )
+  const [dirty, setDirty] = useState(false)
+  const [mockMode, setMockMode] = useState(false)
+  const [mockRaw, setMockRaw] = useState(() => formatRawResponse(DEFAULT_MOCK_RESPONSE))
+
+  const forward = () => {
+    if (selected.stage === 'response') {
+      const editedRes: InterceptResponseSnapshot | undefined = dirty ? parseRawResponse(resRaw, selected.response) : undefined
+      void interceptActions.forward(selected.id, undefined, editedRes)
+    } else {
+      void interceptActions.forward(selected.id, dirty ? draft : undefined)
+    }
+  }
+
+  const sendMockDrop = () => {
+    const mock = parseRawResponse(mockRaw, DEFAULT_MOCK_RESPONSE)
+    void interceptActions.drop(selected.id, mock)
+    setMockMode(false)
+  }
+
+  const sendToRepeater = () => {
+    const snap = selected.stage === 'request' ? draft : selected.request
+    void createReplayFrom(snap)
+  }
+
+  const sendToIntruderView = async () => {
+    const snap = selected.stage === 'request' ? draft : selected.request
+    const created = await createReplayFrom(snap)
+    const id = created?.id ?? useReplay.getState().activeId
+    if (id) openIntruder(id)
+  }
+
+  return (
+    <div
+      className="ic-editor"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault()
+          if (mockMode) sendMockDrop()
+          else forward()
+        }
+      }}
+    >
+      {mockMode ? (
+        <>
+          <div className="ic-res-head">
+            <span className="badge mod">Mock response</span>
+            <span className="muted small mono grow">
+              Fulfill {selected.request.method} {selected.request.url} without reaching the server
+            </span>
+            <button className="btn sm ghost" onClick={() => setMockMode(false)}>
+              Back
+            </button>
+          </div>
+          <div className="ic-fields">
+            <textarea
+              className="textarea raw-box grow"
+              value={mockRaw}
+              spellCheck={false}
+              aria-label="Mock HTTP response"
+              onChange={(e) => setMockRaw(e.target.value)}
+            />
+          </div>
+          <div className="ic-actions">
+            <span className="muted small">Edit status line, headers, and body</span>
+            <span className="grow" />
+            <button className="btn" onClick={() => setMockMode(false)}>
+              Cancel
+            </button>
+            <button className="btn primary" onClick={sendMockDrop} title="Fulfill with mock response (⌘↩)">
+              Send Mock Response
+            </button>
+          </div>
+        </>
+      ) : selected.stage === 'response' ? (
+        <>
+          <div className="ic-res-head">
+            <span className="ic-stage response">RESPONSE</span>
+            <span className={`c-method m-${selected.request.method.toLowerCase()}`}>{selected.request.method}</span>
+            <span className="mono small grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {selected.request.url}
+            </span>
+            {selected.response?.base64Encoded && <span className="badge">binary (base64)</span>}
+          </div>
+          <div className="ic-fields">
+            <textarea
+              className="textarea raw-box grow"
+              value={resRaw}
+              spellCheck={false}
+              aria-label="Intercepted HTTP response"
+              onChange={(e) => {
+                setResRaw(e.target.value)
+                setDirty(true)
+              }}
+            />
+          </div>
+          <div className="ic-actions">
+            {dirty && <span className="badge mod">Modified</span>}
+            <button className="btn sm ghost" onClick={sendToRepeater} title="Open this request in Repeater">
+              <Icon name="repeat" size={12} /> Send to Repeater
+            </button>
+            <span className="grow" />
+            <button className="btn" onClick={() => void interceptActions.drop(selected.id)}>
+              Drop
+            </button>
+            <button className="btn" onClick={() => void interceptActions.forwardAll()} title="Forward every held item unchanged">
+              Forward All
+            </button>
+            <button className="btn primary" onClick={forward} title="Forward response (⌘↩)">
+              Forward
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="rp-line" style={{ padding: 0 }}>
+            <input
+              className="select mono method"
+              value={draft.method}
+              spellCheck={false}
+              aria-label="HTTP method"
+              onChange={(e) => (setDraft({ ...draft, method: e.target.value.toUpperCase() }), setDirty(true))}
+            />
+            <input
+              className="input mono grow"
+              value={draft.url}
+              spellCheck={false}
+              aria-label="URL"
+              onChange={(e) => (setDraft({ ...draft, url: e.target.value }), setDirty(true))}
+            />
+          </div>
+          <div className="ic-fields">
+            <RequestFields value={draft} onChange={(r) => (setDraft(r), setDirty(true))} resetKey={selected.id} initialTab="raw" />
+          </div>
+          <div className="ic-actions">
+            {dirty && <span className="badge mod">Modified</span>}
+            <button className="btn sm ghost" onClick={sendToRepeater} title="Copy this draft into a new Repeater tab">
+              <Icon name="repeat" size={12} /> Send to Repeater
+            </button>
+            <button className="btn sm ghost" onClick={() => void sendToIntruderView()} title="Copy into Repeater and open in Intruder">
+              <Icon name="target" size={12} /> Intruder
+            </button>
+            <span className="grow" />
+            <button
+              className="btn"
+              onClick={() => setMockMode(true)}
+              title="Respond to the browser with a custom mock HTTP response instead of contacting the server"
+            >
+              Mock Response…
+            </button>
+            <button className="btn" onClick={() => void interceptActions.drop(selected.id)}>
+              Drop
+            </button>
+            <button className="btn" onClick={() => void interceptActions.forwardAll()} title="Forward every held item unchanged">
+              Forward All
+            </button>
+            <button className="btn primary" onClick={forward} title="Forward (⌘↩)">
+              Forward
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/**
  * Proxy → Intercept: first-class live traffic interception workspace (Burp Proxy Intercept / Caido Intercept).
  * Lives inside the main tool pane so the Embedded Browser stays live beside it or in its own window.
  */
@@ -32,49 +207,6 @@ export function InterceptView() {
   const { scope, sessions, browserShown, browserDetached, openBrowser, toggleBrowser, openSettings, showWorkspace } = useUi()
   const scoped = hasScope(scope)
   const selected = queue.find((q) => q.id === selectedId) ?? queue[0] ?? null
-  const [draft, setDraft] = useState<ReplayRequestSnapshot | null>(null)
-  const [resRaw, setResRaw] = useState('')
-  const [dirty, setDirty] = useState(false)
-  const [mockMode, setMockMode] = useState(false)
-  const [mockRaw, setMockRaw] = useState(() => formatRawResponse(DEFAULT_MOCK_RESPONSE))
-
-  useEffect(() => {
-    setDraft(selected ? selected.request : null)
-    setResRaw(selected?.stage === 'response' && selected.response ? formatRawResponse(selected.response) : '')
-    setDirty(false)
-    setMockMode(false)
-  }, [selected?.id]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const forward = () => {
-    if (!selected) return
-    if (selected.stage === 'response') {
-      const editedRes: InterceptResponseSnapshot | undefined = dirty ? parseRawResponse(resRaw, selected.response) : undefined
-      void interceptActions.forward(selected.id, undefined, editedRes)
-    } else {
-      void interceptActions.forward(selected.id, dirty && draft ? draft : undefined)
-    }
-  }
-
-  const sendMockDrop = () => {
-    if (!selected) return
-    const mock = parseRawResponse(mockRaw, DEFAULT_MOCK_RESPONSE)
-    void interceptActions.drop(selected.id, mock)
-    setMockMode(false)
-  }
-
-  const sendToRepeater = () => {
-    if (!selected) return
-    const snap = selected.stage === 'request' && draft ? draft : selected.request
-    void createReplayFrom(snap)
-  }
-
-  const sendToIntruderView = async () => {
-    if (!selected) return
-    const snap = selected.stage === 'request' && draft ? draft : selected.request
-    await createReplayFrom(snap)
-    const id = useReplay.getState().activeId
-    if (id) openIntruder(id)
-  }
 
   return (
     <div className="intercept-view">
@@ -218,138 +350,7 @@ export function InterceptView() {
             </ul>
           </div>
 
-          {selected && draft && (
-            <div
-              className="ic-editor"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault()
-                  if (mockMode) sendMockDrop()
-                  else forward()
-                }
-              }}
-            >
-              {mockMode ? (
-                <>
-                  <div className="ic-res-head">
-                    <span className="badge mod">Mock response</span>
-                    <span className="muted small mono grow">
-                      Fulfill {selected.request.method} {selected.request.url} without reaching the server
-                    </span>
-                    <button className="btn sm ghost" onClick={() => setMockMode(false)}>
-                      Back
-                    </button>
-                  </div>
-                  <div className="ic-fields">
-                    <textarea
-                      className="textarea raw-box grow"
-                      value={mockRaw}
-                      spellCheck={false}
-                      aria-label="Mock HTTP response"
-                      onChange={(e) => setMockRaw(e.target.value)}
-                    />
-                  </div>
-                  <div className="ic-actions">
-                    <span className="muted small">Edit status line, headers, and body</span>
-                    <span className="grow" />
-                    <button className="btn" onClick={() => setMockMode(false)}>
-                      Cancel
-                    </button>
-                    <button className="btn primary" onClick={sendMockDrop} title="Fulfill with mock response (⌘↩)">
-                      Send Mock Response
-                    </button>
-                  </div>
-                </>
-              ) : selected.stage === 'response' ? (
-                <>
-                  <div className="ic-res-head">
-                    <span className="ic-stage response">RESPONSE</span>
-                    <span className={`c-method m-${selected.request.method.toLowerCase()}`}>{selected.request.method}</span>
-                    <span className="mono small grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {selected.request.url}
-                    </span>
-                    {selected.response?.base64Encoded && <span className="badge">binary (base64)</span>}
-                  </div>
-                  <div className="ic-fields">
-                    <textarea
-                      className="textarea raw-box grow"
-                      value={resRaw}
-                      spellCheck={false}
-                      aria-label="Intercepted HTTP response"
-                      onChange={(e) => {
-                        setResRaw(e.target.value)
-                        setDirty(true)
-                      }}
-                    />
-                  </div>
-                  <div className="ic-actions">
-                    {dirty && <span className="badge mod">Modified</span>}
-                    <button className="btn sm ghost" onClick={sendToRepeater} title="Open this request in Repeater">
-                      <Icon name="repeat" size={12} /> Send to Repeater
-                    </button>
-                    <span className="grow" />
-                    <button className="btn" onClick={() => void interceptActions.drop(selected.id)}>
-                      Drop
-                    </button>
-                    <button className="btn" onClick={() => void interceptActions.forwardAll()} title="Forward every held item unchanged">
-                      Forward All
-                    </button>
-                    <button className="btn primary" onClick={forward} title="Forward response (⌘↩)">
-                      Forward
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="rp-line" style={{ padding: 0 }}>
-                    <input
-                      className="select mono method"
-                      value={draft.method}
-                      spellCheck={false}
-                      aria-label="HTTP method"
-                      onChange={(e) => (setDraft({ ...draft, method: e.target.value.toUpperCase() }), setDirty(true))}
-                    />
-                    <input
-                      className="input mono grow"
-                      value={draft.url}
-                      spellCheck={false}
-                      aria-label="URL"
-                      onChange={(e) => (setDraft({ ...draft, url: e.target.value }), setDirty(true))}
-                    />
-                  </div>
-                  <div className="ic-fields">
-                    <RequestFields value={draft} onChange={(r) => (setDraft(r), setDirty(true))} resetKey={selected.id} initialTab="raw" />
-                  </div>
-                  <div className="ic-actions">
-                    {dirty && <span className="badge mod">Modified</span>}
-                    <button className="btn sm ghost" onClick={sendToRepeater} title="Copy this draft into a new Repeater tab">
-                      <Icon name="repeat" size={12} /> Send to Repeater
-                    </button>
-                    <button className="btn sm ghost" onClick={() => void sendToIntruderView()} title="Copy into Repeater and open in Intruder">
-                      <Icon name="target" size={12} /> Intruder
-                    </button>
-                    <span className="grow" />
-                    <button
-                      className="btn"
-                      onClick={() => setMockMode(true)}
-                      title="Respond to the browser with a custom mock HTTP response instead of contacting the server"
-                    >
-                      Mock Response…
-                    </button>
-                    <button className="btn" onClick={() => void interceptActions.drop(selected.id)}>
-                      Drop
-                    </button>
-                    <button className="btn" onClick={() => void interceptActions.forwardAll()} title="Forward every held item unchanged">
-                      Forward All
-                    </button>
-                    <button className="btn primary" onClick={forward} title="Forward (⌘↩)">
-                      Forward
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+          {selected && <InterceptItemEditor key={selected.id} selected={selected} />}
         </div>
       )}
     </div>

@@ -174,7 +174,8 @@ function EntryDetail({ entry }: { entry: AuthzEntry }) {
   const retest = useAuthz((s) => s.retest)
   const [cellIndex, setCellIndex] = useState(0)
   const [tab, setTab] = useState<'diff' | 'baseline' | 'target'>('diff')
-  const cell: AuthzCell | undefined = entry.cells[cellIndex] ?? entry.cells[0]
+  const safeCellIndex = cellIndex < entry.cells.length ? cellIndex : 0
+  const cell: AuthzCell | undefined = entry.cells[safeCellIndex]
 
   useEffect(() => {
     // Default to the first bypassed cell if present.
@@ -222,7 +223,7 @@ function EntryDetail({ entry }: { entry: AuthzEntry }) {
       <div className="az-detail-bar">
         <div className="az-target-tabs">
           {entry.cells.map((c, idx) => (
-            <button key={`${c.targetId ?? 'anon'}:${idx}`} className={`az-target-tab${idx === cellIndex ? ' on' : ''}`} onClick={() => setCellIndex(idx)}>
+            <button key={`${c.targetId ?? 'anon'}:${idx}`} className={`az-target-tab${idx === safeCellIndex ? ' on' : ''}`} onClick={() => setCellIndex(idx)}>
               <span className="dot" style={{ background: c.targetColor }} />
               <span>{c.targetName}</span>
               <span className={`az-pill ${c.verdict}`}>{c.status ?? 'ERR'} · {VERDICT_LABEL[c.verdict]}</span>
@@ -363,6 +364,11 @@ export function AuthzView() {
           <button className={`btn xs${filter === 'enforced' ? ' on' : ''}`} onClick={() => setFilter('enforced')}>
             Enforced {counts.enforced}
           </button>
+          {counts.error > 0 && (
+            <button className={`btn xs${filter === 'error' ? ' on' : ''}`} onClick={() => setFilter('error')}>
+              Error {counts.error}
+            </button>
+          )}
         </div>
         <input
           className="input sm grow"

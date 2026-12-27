@@ -346,7 +346,7 @@ export function DashboardView() {
                     className="de-id-pill"
                     onClick={() => {
                       actions.openPageAs(s.id)
-                      openBrowser('dock')
+                      if (!browserDetached) openBrowser('dock')
                     }}
                     title={`Open a new browser tab as ${s.name}`}
                   >
@@ -493,8 +493,8 @@ export function DashboardView() {
                     <span className="muted small mono">{compactCount(s.requests)} req · {s.endpoints} ep</span>
                     <button
                       className="btn xs ghost"
-                      onClick={() => openBrowser('dock', `https://${s.host}`)}
-                      title={`Open https://${s.host} in the Embedded Browser`}
+                      onClick={() => openBrowser('dock', `${s.scheme}://${s.host}`)}
+                      title={`Open ${s.scheme}://${s.host} in the Embedded Browser`}
                     >
                       Browse
                     </button>
@@ -571,6 +571,24 @@ export function DashboardView() {
                     <button className="btn xs ghost" onClick={() => void sendToReplay(r.id)} title="Send to Repeater">
                       Replay
                     </button>
+                  </div>
+                ))}
+                {replays.slice(0, 4).map((it) => (
+                  <div key={it.replay.id} className="dp-row">
+                    <span className={`c-method ${methodClass(it.draft.method)}`} style={{ width: 44, flex: 'none' }}>
+                      {it.draft.method}
+                    </span>
+                    <button
+                      className="dp-row-main"
+                      onClick={() => {
+                        useReplay.getState().setActive(it.replay.id)
+                        showWorkspace('replay', 'requests')
+                      }}
+                      title={it.draft.url}
+                    >
+                      {it.replay.name}
+                    </button>
+                    <span className="muted small">Repeater · {it.attempts.length} sent</span>
                   </div>
                 ))}
               </div>

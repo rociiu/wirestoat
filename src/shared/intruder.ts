@@ -155,7 +155,7 @@ export function jobLabel(values: string[], position?: number): string {
 
 /** One payload per line; blank lines are dropped but surrounding whitespace is kept. */
 export function parsePayloads(text: string): string[] {
-  return text.split('\n').filter((line) => line.trim().length > 0)
+  return text.split(/\r?\n/).filter((line) => line.trim().length > 0)
 }
 
 export interface PayloadPreset {

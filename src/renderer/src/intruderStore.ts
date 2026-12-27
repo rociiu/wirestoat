@@ -1,32 +1,74 @@
 import { create } from 'zustand'
 import type { IntruderConfig, IntruderProgress, IntruderResult, IntruderRunSummary } from '@shared/types'
+import {
+  countPositions,
+  jobCount,
+  MAX_PAYLOADS,
+  type AttackMode,
+  type GrepExtractRule,
+  type GrepMatchRule,
+  type PayloadProcessor
+} from '@shared/intruder'
 import { useUi } from './store'
 import { ipcMessage } from './lib/ipcError'
 import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
+
+export interface IntruderDraft {
+  template: string
+  baseUrl: string
+  mode: AttackMode
+  payloadTexts: string[]
+  processors: PayloadProcessor[][]
+  grepMatch: GrepMatchRule[]
+  grepExtract: GrepExtractRule[]
+  showGrep: boolean
+  encode: boolean
+  delayMs: number
+}
+
+export const defaultIntruderDraft = (): IntruderDraft => ({
+  template: '',
+  baseUrl: '',
+  mode: 'sniper',
+  payloadTexts: [''],
+  processors: [[]],
+  grepMatch: [],
+  grepExtract: [],
+  showGrep: false,
+  encode: true,
+  delayMs: 0
+})
+
+let bufferedIntruderEvents: IntruderProgress[] = []
 
 interface IntruderState {
   running: boolean
   runId: string | null
   /** The replay the current/last run was launched from. */
   replayId: string | null
+  /** Active attack editor configuration (persisted across workspace tab switches). */
+  draft: IntruderDraft
+  /** Replay id the current draft was initialized from (prevents re-initializing on remount). */
+  draftReplayId: string | null
   results: IntruderResult[]
   total: number
   selectedId: string | null
   error: string | null
   /** Non-null while a persisted run is being viewed (rather than a fresh/live one). */
   loadedRunId: string | null
-  /** Config to seed the editor from (a reloaded run); cleared once applied. */
-  seed: IntruderConfig | null
+  loadedRunName: string | null
   /** Past runs for this project, newest first. */
   runs: IntruderRunSummary[]
+  setDraft(patch: Partial<IntruderDraft> | ((prev: IntruderDraft) => IntruderDraft)): void
+  initDraftFor(replayId: string, template: string, baseUrl: string): void
   start(replayId: string, config: IntruderConfig): Promise<void>
   stop(): void
   select(id: string | null): void
+  clearRun(keepDraft?: boolean): void
   reset(): void
   loadRuns(): Promise<void>
   openRun(id: string): Promise<void>
   deleteRun(id: string): Promise<void>
-  clearSeed(): void
   /** Internal: fold a streamed update into state. */
   _ingest(p: IntruderProgress): void
 }
@@ -35,24 +77,42 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   running: false,
   runId: null,
   replayId: null,
+  draft: defaultIntruderDraft(),
+  draftReplayId: null,
   results: [],
   total: 0,
   selectedId: null,
   error: null,
   loadedRunId: null,
-  seed: null,
+  loadedRunName: null,
   runs: [],
+
+  setDraft: (patch) =>
+    set((s) => ({
+      draft: typeof patch === 'function' ? patch(s.draft) : { ...s.draft, ...patch }
+    })),
+
+  initDraftFor: (replayId, template, baseUrl) =>
+    set({
+      draftReplayId: replayId,
+      draft: { ...defaultIntruderDraft(), template, baseUrl }
+    }),
 
   start: async (replayId, config) => {
     const generation = projectGeneration()
     if (get().running) return
-    const total = config.lists.reduce((n, l) => Math.max(n, l.length), 0)
-    set({ running: true, replayId, results: [], total, selectedId: null, error: null, runId: null, loadedRunId: null })
+    bufferedIntruderEvents = []
+    const total = Math.min(MAX_PAYLOADS, jobCount(config.mode, countPositions(config.rawTemplate), config.lists))
+    set({ running: true, replayId: replayId || null, results: [], total, selectedId: null, error: null, runId: null, loadedRunId: null, loadedRunName: null })
     try {
       const runId = await window.tracebit.intruder.start(replayId, config)
       if (!isCurrentProject(generation)) return
       set({ runId })
+      const pending = bufferedIntruderEvents.filter((ev) => ev.runId === runId)
+      bufferedIntruderEvents = []
+      for (const ev of pending) get()._ingest(ev)
     } catch (e) {
+      bufferedIntruderEvents = []
       if (!isCurrentProject(generation)) return
       set({ running: false, error: ipcMessage(e) })
       useUi.getState().notify(`Intruder: ${ipcMessage(e)}`)
@@ -66,48 +126,109 @@ export const useIntruder = create<IntruderState>((set, get) => ({
 
   select: (selectedId) => set({ selectedId }),
 
-  reset: () => set({ running: false, runId: null, replayId: null, results: [], runs: [], total: 0, selectedId: null, error: null, loadedRunId: null, seed: null }),
+  clearRun: (keepDraft = false) =>
+    set((s) => ({
+      running: false,
+      runId: null,
+      results: [],
+      total: 0,
+      selectedId: null,
+      error: null,
+      loadedRunId: null,
+      loadedRunName: null,
+      ...(keepDraft ? {} : { draft: defaultIntruderDraft(), draftReplayId: null })
+    })),
+
+  reset: () => {
+    bufferedIntruderEvents = []
+    set({
+      running: false,
+      runId: null,
+      replayId: null,
+      draft: defaultIntruderDraft(),
+      draftReplayId: null,
+      results: [],
+      runs: [],
+      total: 0,
+      selectedId: null,
+      error: null,
+      loadedRunId: null,
+      loadedRunName: null
+    })
+  },
 
   loadRuns: async () => {
     const generation = projectGeneration()
-    const runs = await window.tracebit.intruder.runs()
-    if (isCurrentProject(generation)) set({ runs })
+    try {
+      const runs = await window.tracebit.intruder.runs()
+      if (isCurrentProject(generation)) set({ runs })
+    } catch {
+      /* ignore during boot */
+    }
   },
 
   openRun: async (id) => {
     const generation = projectGeneration()
-    const run = await window.tracebit.intruder.run(id)
-    if (!isCurrentProject(generation)) return
-    if (!run) {
-      useUi.getState().notify('That run is no longer available.')
-      void get().loadRuns()
-      return
+    try {
+      const run = await window.tracebit.intruder.run(id)
+      if (!isCurrentProject(generation)) return
+      if (!run) {
+        useUi.getState().notify('That run is no longer available.')
+        void get().loadRuns()
+        return
+      }
+      const cfg = run.config
+      const draft: IntruderDraft = {
+        template: cfg.rawTemplate,
+        baseUrl: cfg.baseUrl,
+        mode: cfg.mode,
+        payloadTexts: cfg.lists.length ? cfg.lists.map((l) => l.join('\n')) : [''],
+        processors: cfg.processors?.length ? cfg.processors : [[]],
+        grepMatch: cfg.grepMatch ?? [],
+        grepExtract: cfg.grepExtract ?? [],
+        showGrep: (cfg.grepMatch?.length ?? 0) > 0 || (cfg.grepExtract?.length ?? 0) > 0,
+        encode: cfg.encode,
+        delayMs: cfg.delayMs
+      }
+      set({
+        running: false,
+        runId: null,
+        replayId: run.replayId,
+        draft,
+        draftReplayId: run.replayId ?? `run:${id}`,
+        results: run.results,
+        total: run.results.length,
+        selectedId: run.results[0]?.id ?? null,
+        error: null,
+        loadedRunId: id,
+        loadedRunName: run.name
+      })
+      useUi.getState().showWorkspace('intruder')
+    } catch (e) {
+      if (isCurrentProject(generation)) useUi.getState().notify(ipcMessage(e))
     }
-    set({
-      running: false,
-      runId: null,
-      replayId: run.replayId,
-      results: run.results,
-      total: run.results.length,
-      selectedId: run.results[0]?.id ?? null,
-      error: null,
-      loadedRunId: id,
-      seed: run.config
-    })
-    useUi.getState().showWorkspace('intruder')
   },
 
   deleteRun: async (id) => {
-    await window.tracebit.intruder.deleteRun(id)
-    set((s) => (s.loadedRunId === id ? { loadedRunId: null } : {}))
-    void get().loadRuns()
+    const generation = projectGeneration()
+    try {
+      await window.tracebit.intruder.deleteRun(id)
+      if (!isCurrentProject(generation)) return
+      set((s) => (s.loadedRunId === id ? { loadedRunId: null, loadedRunName: null } : {}))
+      void get().loadRuns()
+    } catch (e) {
+      if (isCurrentProject(generation)) useUi.getState().notify(ipcMessage(e))
+    }
   },
 
-  clearSeed: () => set({ seed: null }),
-
   _ingest: (p) => {
+    const cur = get()
+    if (cur.running && !cur.runId) {
+      bufferedIntruderEvents.push(p)
+      return
+    }
     // Ignore updates from a run the store is no longer tracking (e.g. after reset).
-    if (!get().runId || p.runId !== get().runId) return
+    if (!cur.runId || p.runId !== cur.runId) return
     set((s) => {
       const results = p.results ? [...s.results, ...p.results] : s.results
       // Auto-select the first result so the response panel is never empty.
@@ -122,12 +243,13 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   }
 }))
 
-/** Open the Intruder workspace for a Repeater tab, starting a fresh configuration. */
+/** Open the Intruder workspace for a Repeater tab, starting a fresh configuration if switching requests. */
 export function openIntruder(replayId: string): void {
   const s = useIntruder.getState()
-  // Switching to a different request clears the previous run; re-opening the same one keeps it.
-  if (s.replayId !== replayId) s.reset()
-  useIntruder.setState({ replayId })
+  if (s.replayId !== replayId) {
+    s.clearRun(false)
+    useIntruder.setState({ replayId })
+  }
   void s.loadRuns()
   useUi.getState().showWorkspace('intruder')
 }

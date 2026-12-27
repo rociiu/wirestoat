@@ -10,7 +10,7 @@ import type { NetworkSettings as NetworkSettingsModel } from '@shared/types'
 import { DEFAULT_NETWORK_SETTINGS } from '@shared/importExport'
 import { formatBytes } from '@shared/format'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useUi, type SettingsSection } from '@/store'
+import { activeTab, useUi, type SettingsSection } from '@/store'
 import { isInScope } from '@shared/scope'
 import { currentHost } from '@/lib/actions'
 import { saveSession } from '@/lib/evidence'
@@ -37,8 +37,9 @@ function ScopeSettings() {
   const [pattern, setPattern] = useState('')
   const [kind, setKind] = useState<'include' | 'exclude'>('include')
   const api = window.tracebit
+  const tab = useUi(activeTab)
   const host = currentHost()
-  const suggest = host && !isInScope(scope, `http://${host}/`) ? host : null
+  const suggest = host && tab && !isInScope(scope, tab.url) ? host : null
 
   const add = (p: string, k: 'include' | 'exclude') => {
     if (!p.trim()) return
@@ -533,38 +534,60 @@ function NetworkSettingsPanel() {
       </div>
 
       <div className="id-adv" style={{ marginTop: 12 }}>
-        <div className="id-subhead" style={{ marginTop: 0 }}>
-          <span className="strong">Local HTTP/HTTPS Developer Proxy</span>
-          <button
-            className={`tb-toggle${proxy.running ? ' az-live' : ''}`}
-            onClick={() =>
-              void proxy.setConfig({
-                enabled: !proxy.running,
-                host: proxyHost.trim() || '127.0.0.1',
-                port: Number(proxyPort) || 8080,
-                mitmTls
-              })
-            }
-          >
-            <span className={`dot${proxy.running ? ' live' : ' off'}`} />
-            {proxy.running ? `Listening :${proxy.port}` : 'Start Proxy'}
-          </button>
-        </div>
-        <p className="muted small">
-          Optional local listener (off by default) to capture external CLI tools (<code>curl -x http://{proxyHost}:{proxyPort}</code>) or mobile
-          devices into Traffic tagged with a <code>Proxy</code> pill.
-        </p>
-        <div className="rule-action">
-          <input className="input sm mono" value={proxyHost} onChange={(e) => setProxyHost(e.target.value)} placeholder="127.0.0.1" spellCheck={false} />
-          <input className="input sm mono" style={{ width: 90, flex: 'none' }} type="number" min={1024} max={65535} value={proxyPort} onChange={(e) => setProxyPort(e.target.value)} />
-          <label className="check-sm" title="Decrypt HTTPS CONNECT traffic using a locally generated Tracebit Dev CA certificate">
-            <input type="checkbox" checked={mitmTls} onChange={(e) => setMitmTls(e.target.checked)} /> HTTPS MITM (Local CA)
-          </label>
-          <button className="btn sm" onClick={() => void proxy.exportCa()} title="Generate and export local CA certificate (.pem) for curl/iOS/Android">
-            Export CA (.pem)…
-          </button>
-        </div>
-        {proxy.error && <div className="notice err">{proxy.error}</div>}
+        {(() => {
+          const cleanHost = proxyHost.trim() || '127.0.0.1'
+          const parsedPort = Number(proxyPort)
+          const portValid = Number.isInteger(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535
+          const proxyDirty = proxy.running && (cleanHost !== proxy.host || parsedPort !== proxy.port || mitmTls !== proxy.mitmTls)
+          return (
+            <>
+              <div className="id-subhead" style={{ marginTop: 0, gap: 6 }}>
+                <span className="strong">Local HTTP/HTTPS Developer Proxy</span>
+                <span className="grow" />
+                {proxyDirty && (
+                  <button
+                    className="btn xs primary"
+                    disabled={!portValid}
+                    onClick={() => void proxy.setConfig({ enabled: true, host: cleanHost, port: parsedPort, mitmTls })}
+                  >
+                    Apply &amp; Restart
+                  </button>
+                )}
+                <button
+                  className={`tb-toggle${proxy.running ? ' az-live' : ''}`}
+                  disabled={!proxy.running && !portValid}
+                  onClick={() =>
+                    void proxy.setConfig({
+                      enabled: !proxy.running,
+                      host: cleanHost,
+                      port: portValid ? parsedPort : proxy.port,
+                      mitmTls
+                    })
+                  }
+                >
+                  <span className={`dot${proxy.running ? ' live' : ' off'}`} />
+                  {proxy.running ? `Listening :${proxy.port}` : 'Start Proxy'}
+                </button>
+              </div>
+              <p className="muted small">
+                Optional local listener (off by default) to capture external CLI tools (<code>curl -x http://{cleanHost}:{proxyPort || '8080'}</code>) or mobile
+                devices into Traffic tagged with a <code>Proxy</code> pill.
+              </p>
+              <div className="rule-action">
+                <input className="input sm mono" value={proxyHost} onChange={(e) => setProxyHost(e.target.value)} placeholder="127.0.0.1" spellCheck={false} />
+                <input className="input sm mono" style={{ width: 90, flex: 'none' }} type="number" min={1024} max={65535} value={proxyPort} onChange={(e) => setProxyPort(e.target.value)} />
+                <label className="check-sm" title="Decrypt HTTPS CONNECT traffic using a locally generated Tracebit Dev CA certificate">
+                  <input type="checkbox" checked={mitmTls} onChange={(e) => setMitmTls(e.target.checked)} /> HTTPS MITM (Local CA)
+                </label>
+                <button className="btn sm" onClick={() => void proxy.exportCa()} title="Generate and export local CA certificate (.pem) for curl/iOS/Android">
+                  Export CA (.pem)…
+                </button>
+              </div>
+              {!portValid && <div className="notice err">Port must be an integer between 1024 and 65535.</div>}
+              {proxy.error && <div className="notice err">{proxy.error}</div>}
+            </>
+          )
+        })()}
       </div>
     </>
   )

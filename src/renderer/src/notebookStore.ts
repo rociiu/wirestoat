@@ -1,10 +1,12 @@
 import { draftQueue, flushDrafts } from './lib/drafts'
 import { create } from 'zustand'
-import type { EvidenceInput, Finding } from '@shared/types'
+import type { EvidenceInput, Finding, FindingSeverity } from '@shared/types'
 import { useUi } from './store'
 
 type FindingPatch = Partial<
-  Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>
+  Omit<Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>, 'severity'> & {
+    severity?: FindingSeverity | null
+  }
 >
 
 interface NotebookState {
@@ -46,14 +48,21 @@ export const useNotebook = create<NotebookState>((set, get) => ({
     return f
   },
   update: (id, patch) => {
+    const { severity, ...rest } = patch
+    const localPatch: Partial<Finding> = {
+      ...rest,
+      ...('severity' in patch ? { severity: severity ?? undefined } : {})
+    }
     // Edits apply locally at once and reach the database shortly after typing stops.
-    set((s) => ({ findings: s.findings.map((f) => (f.id === id ? { ...f, ...patch } : f)) }))
+    set((s) => ({ findings: s.findings.map((f) => (f.id === id ? { ...f, ...localPatch } : f)) }))
     const project = useUi.getState().project
     if (project) enqueue(project.id, id, patch)
   },
   addEvidence: async (id, evidence) => get().put(await window.tracebit.notebook.addEvidence(id, evidence)),
   removeEvidence: async (id, evidenceId) => get().put(await window.tracebit.notebook.removeEvidence(id, evidenceId)),
   remove: async (id) => {
+    const project = useUi.getState().project
+    if (project) enqueue.cancel(project.id, id)
     await flushDrafts()
     await window.tracebit.notebook.remove(id)
     set((s) => {

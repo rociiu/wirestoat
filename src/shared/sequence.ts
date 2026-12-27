@@ -33,7 +33,7 @@ export function extractSetCookie(response: ReplayResponseSnapshot, name: string)
   return null
 }
 
-/** Simple per-run cookie jar keyed by `host -> cookieName -> value`. */
+/** Simple per-run cookie jar keyed by `host` (host-only) or `.domain` (subdomain-scoped) -> `cookieName -> value`. */
 export type SequenceCookieJar = Map<string, Map<string, string>>
 
 /** Record any `Set-Cookie` headers from `response` into `jar` for the request's host. */
@@ -52,16 +52,28 @@ export function collectSetCookies(response: ReplayResponseSnapshot, requestUrl: 
     if (eq <= 0) continue
     const cname = pair.slice(0, eq).trim()
     const cval = pair.slice(eq + 1).trim()
-    let domain = host
+    let bucketKey = host
     let expired = false
+    let rejectedDomain = false
     for (const attr of parts.slice(1)) {
-      const [ak, av = ''] = attr.split('=')
-      const lower = ak.trim().toLowerCase()
-      if (lower === 'domain' && av.trim()) domain = av.trim().replace(/^\./, '').toLowerCase()
-      if (lower === 'max-age' && Number(av.trim()) <= 0) expired = true
+      const aEq = attr.indexOf('=')
+      const lower = (aEq === -1 ? attr : attr.slice(0, aEq)).trim().toLowerCase()
+      const av = (aEq === -1 ? '' : attr.slice(aEq + 1)).trim()
+      if (lower === 'domain' && av) {
+        const d = av.replace(/^\./, '').toLowerCase()
+        if (d && (host === d || host.endsWith(`.${d}`))) bucketKey = `.${d}`
+        else rejectedDomain = true
+      } else if (lower === 'max-age' && av !== '') {
+        const secs = Number(av)
+        if (Number.isFinite(secs) && secs <= 0) expired = true
+      } else if (lower === 'expires' && av) {
+        const ts = Date.parse(av)
+        if (!Number.isNaN(ts) && ts <= Date.now()) expired = true
+      }
     }
-    let bucket = jar.get(domain)
-    if (!bucket) jar.set(domain, (bucket = new Map()))
+    if (rejectedDomain) continue
+    let bucket = jar.get(bucketKey)
+    if (!bucket) jar.set(bucketKey, (bucket = new Map()))
     if (expired || cval === '') bucket.delete(cname)
     else bucket.set(cname, cval)
   }
@@ -76,16 +88,20 @@ export function applyCookieJar(req: ReplayRequestSnapshot, jar: SequenceCookieJa
     return req
   }
   const merged = new Map<string, string>()
-  for (const [domain, cookies] of jar.entries()) {
-    if (host === domain || host.endsWith(`.${domain}`)) {
+  for (const [key, cookies] of jar.entries()) {
+    const matches = key.startsWith('.')
+      ? host === key.slice(1) || host.endsWith(key)
+      : host === key
+    if (matches) {
       for (const [k, v] of cookies) merged.set(k, v)
     }
   }
   if (!merged.size) return req
-  // Preserve explicit cookies on the request, overriding jar values with the same name.
-  const existing = req.headers.find(([k]) => k.toLowerCase() === 'cookie')?.[1]
-  if (existing) {
-    for (const [k, v] of parseCookieHeader(existing)) merged.set(k, v)
+  // Preserve all explicit Cookie headers on the request, overriding jar values with the same name.
+  for (const [hk, hv] of req.headers) {
+    if (hk.toLowerCase() === 'cookie' && hv) {
+      for (const [k, v] of parseCookieHeader(hv)) merged.set(k, v)
+    }
   }
   const cookieHeader = buildCookieHeader([...merged.entries()])
   return { ...req, headers: setHeader(req.headers, 'Cookie', cookieHeader) }
@@ -158,8 +174,13 @@ export function sanitizeSteps(v: unknown): SequenceStep[] {
       request: {
         method: typeof s.request.method === 'string' ? s.request.method : 'GET',
         url: typeof s.request.url === 'string' ? s.request.url : '',
-        headers: Array.isArray(s.request.headers) ? s.request.headers.filter((h) => Array.isArray(h) && h.length === 2) : [],
-        body: typeof s.request.body === 'string' ? s.request.body : ''
+        headers: Array.isArray(s.request.headers)
+          ? s.request.headers.filter((h): h is [string, string] => Array.isArray(h) && h.length === 2 && typeof h[0] === 'string' && typeof h[1] === 'string')
+          : [],
+        body: typeof s.request.body === 'string' ? s.request.body : '',
+        ...(typeof s.request.bodyBase64 === 'string' ? { bodyBase64: s.request.bodyBase64 } : {}),
+        ...(s.request.target && typeof s.request.target === 'object' ? { target: s.request.target } : {}),
+        ...(s.request.options && typeof s.request.options === 'object' ? { options: s.request.options } : {})
       },
       extractions: Array.isArray(s.extractions) ? s.extractions.map(sanitizeExtraction).filter((e): e is Extraction => !!e).slice(0, 20) : []
     }))

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Header, ReplayRequestSnapshot } from '@shared/types'
-import { buildCookieHeader, formatRawRequest, getHeader, getHeaders, paramsOf, parseCookieHeader, parseRawRequest, setHeader, withParams } from '@shared/http'
+import { buildCookieHeader, buildQueryString, formatRawRequest, getHeader, getHeaders, paramsOf, parseCookieHeader, parseRawRequest, setHeader, withParams } from '@shared/http'
+import { utf8Base64 } from '@shared/intercept'
 import { decodeJwt, looksLikeJwt } from '@shared/jwt'
 import { formatGraphqlBody, isGraphqlRequest, parseGraphqlBody } from '@shared/graphql'
 import { varsInRequest } from '@shared/env'
@@ -10,6 +11,13 @@ import { PairTable } from '../../views/replay/PairTable'
 
 export type RequestTab = 'params' | 'headers' | 'cookies' | 'body' | 'graphql' | 'auth' | 'raw'
 
+function decodeBasicBase64(b64: string): string {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new TextDecoder('utf-8').decode(bytes)
+}
+
 /** Authorization header → editable parts. */
 function parseAuth(value: string | undefined): { kind: 'none' | 'bearer' | 'basic' | 'other'; a: string; b: string } {
   if (!value) return { kind: 'none', a: '', b: '' }
@@ -17,7 +25,7 @@ function parseAuth(value: string | undefined): { kind: 'none' | 'bearer' | 'basi
   if (m && /^bearer$/i.test(m[1])) return { kind: 'bearer', a: m[2], b: '' }
   if (m && /^basic$/i.test(m[1])) {
     try {
-      const plain = atob(m[2])
+      const plain = decodeBasicBase64(m[2])
       const i = plain.indexOf(':')
       return { kind: 'basic', a: i < 0 ? plain : plain.slice(0, i), b: i < 0 ? '' : plain.slice(i + 1) }
     } catch {
@@ -40,7 +48,7 @@ function AuthEditor({ value, onChange }: { value: ReplayRequestSnapshot; onChang
           value={auth.kind}
           onChange={(e) => {
             const k = e.target.value
-            set(k === 'none' ? null : k === 'bearer' ? `Bearer ${auth.kind === 'bearer' ? auth.a : ''}` : k === 'basic' ? `Basic ${btoa(':')}` : auth.kind === 'none' ? '' : getHeader(value.headers, 'authorization') ?? '')
+            set(k === 'none' ? null : k === 'bearer' ? `Bearer ${auth.kind === 'bearer' ? auth.a : ''}` : k === 'basic' ? `Basic ${utf8Base64(':')}` : auth.kind === 'none' ? '' : getHeader(value.headers, 'authorization') ?? '')
           }}
         >
           <option value="none">None</option>
@@ -59,11 +67,11 @@ function AuthEditor({ value, onChange }: { value: ReplayRequestSnapshot; onChang
         <>
           <label className="field-row">
             <span>Username</span>
-            <input className="input mono" value={auth.a} spellCheck={false} onChange={(e) => set(`Basic ${btoa(`${e.target.value}:${auth.b}`)}`)} />
+            <input className="input mono" value={auth.a} spellCheck={false} onChange={(e) => set(`Basic ${utf8Base64(`${e.target.value}:${auth.b}`)}`)} />
           </label>
           <label className="field-row">
             <span>Password</span>
-            <input className="input mono" value={auth.b} spellCheck={false} onChange={(e) => set(`Basic ${btoa(`${auth.a}:${e.target.value}`)}`)} />
+            <input className="input mono" value={auth.b} spellCheck={false} onChange={(e) => set(`Basic ${utf8Base64(`${auth.a}:${e.target.value}`)}`)} />
           </label>
         </>
       )}
@@ -88,8 +96,8 @@ function AuthEditor({ value, onChange }: { value: ReplayRequestSnapshot; onChang
 }
 
 /**
- * The one request editor: Params · Headers · Cookies · Body · Auth · Raw. Used by Repeater and the
- * Intercept queue, so a request is edited the same way wherever it appears.
+ * The one request editor: Params · Headers · Cookies · Body · Auth · Raw. Used by Repeater,
+ * Automate Sequences, and the Intercept queue, so a request is edited the same way everywhere.
  */
 export function RequestFields({
   value,
@@ -104,18 +112,47 @@ export function RequestFields({
   initialTab?: RequestTab
 }) {
   const [tab, setTab] = useState<RequestTab>(initialTab)
-  const [raw, setRaw] = useState('')
+  const [raw, setRaw] = useState(() => (initialTab === 'raw' ? formatRawRequest(value) : ''))
+  const rawLocalEditRef = useRef(false)
+  const gqlLocalEditRef = useRef(false)
   const env = useEnv((s) => s.vars)
   const openSettings = useUi((s) => s.openSettings)
   const update = (patch: Partial<ReplayRequestSnapshot>) => onChange({ ...value, ...patch })
 
   useEffect(() => {
-    if (tab === 'raw') setRaw(formatRawRequest(value))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, resetKey])
+    if (tab !== 'raw') return
+    if (rawLocalEditRef.current) {
+      rawLocalEditRef.current = false
+      return
+    }
+    setRaw(formatRawRequest(value))
+  }, [tab, resetKey, value])
 
   const params = useMemo(() => paramsOf(value.url), [value.url])
   const cookies = useMemo(() => getHeaders(value.headers, 'cookie').flatMap(parseCookieHeader), [value.headers])
+
+  // Keep local draft rows for Params & Cookies so `+ Add` and blank-key edits aren't discarded mid-typing.
+  const [paramRows, setParamRows] = useState<Array<[string, string]>>(() => params)
+  const [cookieRows, setCookieRows] = useState<Array<[string, string]>>(() => cookies)
+
+  useEffect(() => {
+    setParamRows(params)
+    setCookieRows(cookies)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey])
+
+  useEffect(() => {
+    setParamRows((prev) => (buildQueryString(prev) === buildQueryString(params) ? prev : params))
+  }, [params])
+
+  useEffect(() => {
+    setCookieRows((prev) => {
+      const prevNorm = buildCookieHeader(prev.filter(([k]) => k))
+      const nextNorm = buildCookieHeader(cookies.filter(([k]) => k))
+      return prevNorm === nextNorm ? prev : cookies
+    })
+  }, [cookies])
+
   const contentType = getHeader(value.headers, 'content-type')
   const used = useMemo(() => varsInRequest(value), [value])
   const undefinedVars = used.filter((n) => !env.some((v) => v.enabled && v.name === n))
@@ -125,12 +162,14 @@ export function RequestFields({
   const [gqlVarsErr, setGqlVarsErr] = useState<string | null>(null)
 
   useEffect(() => {
-    if (tab === 'graphql' && gqlParsed) {
-      setGqlVarsDraft(gqlParsed.variables)
-      setGqlVarsErr(null)
+    if (tab !== 'graphql' || !gqlParsed) return
+    if (gqlLocalEditRef.current) {
+      gqlLocalEditRef.current = false
+      return
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, resetKey])
+    setGqlVarsDraft(gqlParsed.variables)
+    setGqlVarsErr(null)
+  }, [tab, resetKey, gqlParsed])
 
   const TABS: Array<[RequestTab, string, number | undefined]> = [
     ['params', 'Params', params.length || undefined],
@@ -166,18 +205,38 @@ export function RequestFields({
         </div>
       )}
       <div className="rp-editor">
-        {tab === 'params' && <PairTable rows={params} onChange={(rows) => update({ url: withParams(value.url, rows) })} namePlaceholder="Parameter" />}
+        {tab === 'params' && (
+          <PairTable
+            rows={paramRows}
+            onChange={(rows) => {
+              setParamRows(rows)
+              const nextUrl = withParams(value.url, rows)
+              if (nextUrl !== value.url) update({ url: nextUrl })
+            }}
+            namePlaceholder="Parameter"
+          />
+        )}
         {tab === 'headers' && <PairTable rows={value.headers} onChange={(rows) => update({ headers: rows as Header[] })} namePlaceholder="Header" />}
         {tab === 'cookies' && (
           <PairTable
-            rows={cookies}
+            rows={cookieRows}
             namePlaceholder="Cookie"
-            onChange={(rows) => update({ headers: setHeader(value.headers, 'Cookie', rows.filter(([k]) => k).length ? buildCookieHeader(rows.filter(([k]) => k)) : null) })}
+            onChange={(rows) => {
+              setCookieRows(rows)
+              const valid = rows.filter(([k]) => k)
+              update({ headers: setHeader(value.headers, 'Cookie', valid.length ? buildCookieHeader(valid) : null) })
+            }}
           />
         )}
         {tab === 'body' && (
           <>
-            <textarea className="textarea full-area" value={value.body} spellCheck={false} onChange={(e) => update({ body: e.target.value })} placeholder="Request body" />
+            <textarea
+              className="textarea full-area"
+              value={value.body}
+              spellCheck={false}
+              onChange={(e) => update({ body: e.target.value, bodyBase64: undefined })}
+              placeholder="Request body"
+            />
             <div className="muted small pad-x">{contentType ?? 'No Content-Type header'} · {value.body.length} chars · Content-Length is recalculated on send</div>
           </>
         )}
@@ -191,9 +250,18 @@ export function RequestFields({
                 spellCheck={false}
                 placeholder="query { viewer { id email } }"
                 onChange={(e) => {
+                  gqlLocalEditRef.current = true
                   const next = formatGraphqlBody(e.target.value, gqlVarsDraft, gqlParsed.operationName)
                   setGqlVarsErr(next.variablesError ?? null)
-                  update({ body: next.body, headers: getHeader(value.headers, 'content-type') ? value.headers : setHeader(value.headers, 'Content-Type', 'application/json') })
+                  // If Variables JSON is mid-edit and invalid, keep the last valid variables from value.body instead of wiping them.
+                  const bodyOut = next.variablesError
+                    ? formatGraphqlBody(e.target.value, gqlParsed.variables, gqlParsed.operationName).body
+                    : next.body
+                  update({
+                    body: bodyOut,
+                    bodyBase64: undefined,
+                    headers: getHeader(value.headers, 'content-type') ? value.headers : setHeader(value.headers, 'Content-Type', 'application/json')
+                  })
                 }}
               />
             </div>
@@ -211,7 +279,10 @@ export function RequestFields({
                   setGqlVarsDraft(e.target.value)
                   const next = formatGraphqlBody(gqlParsed.query, e.target.value, gqlParsed.operationName)
                   setGqlVarsErr(next.variablesError ?? null)
-                  if (!next.variablesError) update({ body: next.body })
+                  if (!next.variablesError) {
+                    gqlLocalEditRef.current = true
+                    update({ body: next.body, bodyBase64: undefined })
+                  }
                 }}
               />
             </div>
@@ -224,6 +295,7 @@ export function RequestFields({
             value={raw}
             spellCheck={false}
             onChange={(e) => {
+              rawLocalEditRef.current = true
               setRaw(e.target.value)
               const parsed = parseRawRequest(e.target.value, value.url, value.target ? { preserveTarget: value.target } : undefined)
               onChange({
