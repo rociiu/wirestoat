@@ -2,6 +2,10 @@ import { create } from 'zustand'
 import type { ReplayAttempt, ReplayRequest, ReplayRequestSnapshot } from '@shared/types'
 import { useUi } from './store'
 import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
+import { ipcMessage } from './lib/ipcError'
+import { openIntruder } from './intruderStore'
+
+export { ipcMessage }
 
 export interface ReplayItem {
   replay: ReplayRequest
@@ -139,12 +143,6 @@ async function loadAttempts(id: string): Promise<void> {
   }))
 }
 
-/** Electron wraps errors thrown in the main process; keep only the message. */
-export function ipcMessage(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e)
-  return msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
-
 /** Create a Replay from a captured request and show it. */
 export async function sendToReplay(requestId: string): Promise<string> {
   const replay = await window.tracebit.replay.create({ fromRequestId: requestId })
@@ -156,7 +154,6 @@ export async function sendToReplay(requestId: string): Promise<string> {
 /** Traffic → "Send to Intruder": the request becomes a Repeater tab and the Intruder workspace opens. */
 export async function sendToIntruder(requestId: string): Promise<void> {
   const replayId = await sendToReplay(requestId)
-  const { openIntruder } = await import('./intruderStore')
   openIntruder(replayId)
 }
 

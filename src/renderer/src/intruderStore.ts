@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { IntruderConfig, IntruderProgress, IntruderResult, IntruderRunSummary } from '@shared/types'
 import { useUi } from './store'
-import { ipcMessage } from './replayStore'
+import { ipcMessage } from './lib/ipcError'
 import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
 
 interface IntruderState {

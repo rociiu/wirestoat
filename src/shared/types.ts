@@ -230,6 +230,8 @@ export interface NetworkSettings {
   ignoreTlsErrors: boolean
   defaultHttp2: boolean
   defaultFollowRedirects: boolean
+  /** Disk-backed SQLite response body cache cap per project in MB (0 = memory-only). */
+  bodyCacheMaxMb: number
 }
 
 export interface ReplayRequestSnapshot {

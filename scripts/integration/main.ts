@@ -119,6 +119,26 @@ void app.whenReady().then(async () => {
     assert.equal(final.response?.status, 200)
     console.log('PASS native redirect hop capture')
 
+    // Phase 6: verify disk-backed response body persistence from Chromium capture.
+    await waitFor(() => !!db.getResponseBody(c.workspace.project.id, captured.id), 'disk response body persisted')
+    assert.ok(db.getResponseBody(c.workspace.project.id, captured.id)!.body.includes('sid=alice'))
+    console.log('PASS disk-backed response body persistence from Chromium capture')
+
+    // Phase 2: verify CDP response-stage interception + response body rewrite.
+    await c.setIntercept({ enabled: true, stage: 'response' })
+    const respIntercepted = wc.executeJavaScript('fetch("/echo").then(r=>r.json())')
+    await waitFor(() => c.interceptState().queue.some((q) => q.stage === 'response' && q.request.url.endsWith('/echo')), 'response-stage interception')
+    const heldResp = c.interceptState().queue.find((q) => q.stage === 'response' && q.request.url.endsWith('/echo'))!
+    await c.forwardIntercepted(heldResp.id, undefined, {
+      status: 200,
+      statusText: 'OK',
+      headers: [['content-type', 'application/json']],
+      body: JSON.stringify({ rewritten: true })
+    })
+    assert.equal((await respIntercepted).rewritten, true)
+    await c.setIntercept({ enabled: false, stage: 'request' })
+    console.log('PASS native CDP response-stage interception and rewrite')
+
     const finding = await c.createFinding('Saved proof', [{ kind: 'request', requestId: captured.id, url: captured.url, summary: 'Alice response' }])
     c.clearTraffic()
     const imported = db.importProject(db.exportProject(c.workspace.project.id))
@@ -126,6 +146,29 @@ void app.whenReady().then(async () => {
     const saved = finding.evidence[0].snapshot!
     assert.ok(evidenceSnapshotText(saved).includes('sid=alice'))
     console.log('PASS evidence after Clear Traffic and export/import')
+
+    // Phase 5/6: verify optional local HTTP proxy captures external requests + persists disk body.
+    const probe = http.createServer()
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+    const proxyPort = (probe.address() as AddressInfo).port
+    await new Promise<void>((resolve) => probe.close(() => resolve()))
+    const proxyState = await c.setProxyConfig({ enabled: true, host: '127.0.0.1', port: proxyPort, mitmTls: false })
+    assert.equal(proxyState.running, true)
+    const proxiedBody = await new Promise<string>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: proxyPort, method: 'GET', path: `${base}/echo?via=proxy`, headers: { Host: new URL(base).host } }, (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (ch) => chunks.push(ch))
+        res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+      })
+      req.on('error', reject)
+      req.end()
+    })
+    assert.ok(proxiedBody.includes('/echo'))
+    await waitFor(() => c.traffic.all().some((r) => r.source === 'proxy' && r.path === '/echo'), 'local proxy traffic capture')
+    const proxiedReq = c.traffic.all().find((r) => r.source === 'proxy' && r.path === '/echo')!
+    assert.ok(db.getResponseBody(c.workspace.project.id, proxiedReq.id)?.body.includes('/echo'))
+    await c.setProxyConfig({ enabled: false })
+    console.log('PASS local HTTP proxy capture and disk body persistence')
 
     const seq = db.createSequence(c.workspace.project.id, 'Stop test')
     db.updateSequence(seq.id, { steps: [{ id: 'hang', name: 'hang', request: { method: 'GET', url: `${base}/hang`, headers: [], body: '' }, extractions: [] }] })
@@ -154,8 +197,9 @@ void app.whenReady().then(async () => {
     window = undefined
     const reopened = new TracebitDb(dbPath)
     assert.ok(reopened.listFindings(originalProject)[0].evidence[0].snapshot?.responseBody)
+    assert.ok(reopened.getResponseBody(originalProject, proxiedReq.id)?.body.includes('/echo'))
     reopened.close()
-    console.log('PASS saved evidence after reopening SQLite')
+    console.log('PASS saved evidence and disk response bodies survive reopening SQLite')
     app.exit(0)
   } catch (error) {
     console.error(error)

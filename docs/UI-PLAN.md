@@ -28,9 +28,9 @@ How the features fit into the app without crowding it. For the current, checkabl
 
 | Group | Items |
 |---|---|
-| **Workspace** | Browser · Traffic (Requests / Actions / Endpoints / WebSockets) · Sitemap · Findings · Notes · Page (Overview / Observations / Storage) |
-| **Testing** | Repeater · Intruder · Automate |
-| **Utilities** | Decoder · Comparer |
+| **Workspace** | Browser · Traffic (Requests / Actions / Endpoints / WebSockets / JS Recon) · Sitemap · Findings · Notes · Page (Overview / Observations / Storage / DOM & `postMessage`) |
+| **Testing** | Repeater · Intruder · Automate · Authz |
+| **Utilities** | Decoder · Comparer · OAST |
 | **Project** | Sites · Sessions · Settings |
 
 ## The browser is infrastructure
@@ -48,7 +48,7 @@ Send to Decoder · Copy as…**
 
 ## Settings (one sheet)
 
-Scope · Identities · Environment · Rules · Project (rename, export/import, delete). Opened from the
+Scope · Identities · Environment · Rules · Network · OAST · Appearance · Project (rename, export/import, delete). Opened from the
 sidebar, the ⌘K palette, and by clicking state chips.
 
 ## Keyboard
@@ -75,7 +75,6 @@ The UI says **Identity / Session** (Alice, Bob, Anonymous) — what the storage 
 2. **Identities** — per-session auth capture, Replay As, comparison matrix. ✅
 3. **Understand** — Endpoints, Actions, WebSockets, Sitemap, Findings, Notes. ✅
 4. **Observe** — Observations, Page Overview, global search. ✅
-5. **Depth & automation** — Intercept, Environment, match/modify Rules (incl. live traffic), site
-   triage, multi-position Intruder with persisted runs, Automate sequences, import/export. ✅
-
-Remaining opt-in depth: DOM sources/sinks and `postMessage` tracing.
+5. **Depth & automation** — Intercept (request/response), Environment, Match & Replace Rules (live traffic), site
+   triage, multi-position Intruder with persisted runs, Automate sequences with cookie jar & `On 401` macros, import/export. ✅
+6. **Bug-bounty & daily-driver suite** — Live Auto-Authz, Decoder pipeline + JWT HS256 workbench, WS persistence & client, JS Recon, GraphQL introspection & editor, opt-in DOM/`postMessage` monitor, extended Storage, BYO OAST, local HTTP/HTTPS proxy, structured redacted reports, disk-backed body cache, Traffic annotations & filters, Dark/Light theme. ✅

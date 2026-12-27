@@ -5,6 +5,7 @@ import { sanitizeAuthzConfig, type AuthzConfig, type AuthzEntry } from '@shared/
 import { sanitizeOastConfig, type OastCallback, type OastConfig, type OastPayloadRecord } from '@shared/oast'
 import type {
   AttemptIdentity,
+  BodyResult,
   BrowserSession,
   Evidence,
   EvidenceInput,
@@ -110,6 +111,17 @@ CREATE TABLE IF NOT EXISTS sequence_runs (
   results TEXT NOT NULL, vars TEXT NOT NULL, created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_seq_runs_project ON sequence_runs(project_id, created_at);
+CREATE TABLE IF NOT EXISTS response_bodies (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  base64 INTEGER NOT NULL DEFAULT 0,
+  size_bytes INTEGER NOT NULL,
+  truncated INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_response_bodies_project_ts ON response_bodies(project_id, created_at);
 `
 
 /** Keep at most this many captured requests per project; oldest are pruned. */
@@ -386,7 +398,11 @@ export class TracebitDb {
       rules: this.getRules(projectId),
       siteStatus: this.getSiteStatus(projectId),
       intruderRuns: this.listIntruderRuns(projectId).map((s) => this.getIntruderRun(s.id)).filter((r): r is NonNullable<typeof r> => !!r),
-      sequences: this.listSequences(projectId)
+      sequences: this.listSequences(projectId),
+      networkSettings: this.getNetworkSettings(projectId),
+      identityConfig: this.getIdentityConfig(projectId),
+      authzConfig: { ...this.getAuthzConfig(projectId), enabled: false },
+      oastConfig: { ...this.getOastConfig(projectId), enabled: false, authHeader: '' }
     }
   }
 
@@ -415,18 +431,42 @@ export class TracebitDb {
       for (const r of d.replays)
         this.run('INSERT INTO replay_requests (id, project_id, name, source_request_id, request, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', r.id, id, r.name, r.sourceRequestId ?? null, JSON.stringify(r.request), r.createdAt, r.updatedAt)
       for (const a of d.attempts)
-        this.run('INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms, identity, full_response) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', a.id, a.replayId, a.number, JSON.stringify(a.request), a.response ? JSON.stringify(capResponse(a.response)) : null, a.error ?? null, a.sentAt, a.durationMs, a.identity ? JSON.stringify(a.identity) : null, a.response ? JSON.stringify(a.response) : null)
-      for (const f of d.findings)
-        this.run('INSERT INTO findings (id, project_id, title, status, notes, tags, evidence, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', f.id, id, f.title, f.status, f.notes, JSON.stringify(f.tags), JSON.stringify(f.evidence), f.createdAt, f.updatedAt)
+        this.run(
+          'INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms, identity, applied_rules, full_response) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          a.id, a.replayId, a.number, JSON.stringify(a.request), a.response ? JSON.stringify(capResponse(a.response)) : null, a.error ?? null, a.sentAt, a.durationMs,
+          a.identity ? JSON.stringify(a.identity) : null,
+          a.appliedRules?.length ? JSON.stringify(a.appliedRules) : null,
+          a.response ? JSON.stringify(a.response) : null
+        )
+      for (const f of d.findings) {
+        const meta = {
+          severity: f.severity,
+          cvssScore: f.cvssScore,
+          cvssVector: f.cvssVector,
+          cwe: f.cwe,
+          asset: f.asset,
+          steps: f.steps,
+          impact: f.impact,
+          remediation: f.remediation
+        }
+        this.run(
+          'INSERT INTO findings (id, project_id, title, status, notes, tags, evidence, report_meta, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          f.id, id, f.title, f.status, f.notes, JSON.stringify(f.tags), JSON.stringify(f.evidence), JSON.stringify(meta), f.createdAt, f.updatedAt
+        )
+      }
       for (const n of d.notes)
         this.run('INSERT INTO notes (id, project_id, title, body, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', n.id, id, n.title, n.body, JSON.stringify(n.links), n.createdAt, n.updatedAt)
       for (const run of d.intruderRuns)
         this.run('INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', run.id, id, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(run.results), run.results.length, run.createdAt)
       for (const seq of d.sequences)
-        this.run('INSERT INTO sequences (id, project_id, name, steps, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', seq.id, id, seq.name, JSON.stringify(seq.steps), seq.createdAt, seq.updatedAt)
+        this.run('INSERT INTO sequences (id, project_id, name, steps, options, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', seq.id, id, seq.name, JSON.stringify(seq.steps), seq.options ? JSON.stringify(seq.options) : null, seq.createdAt, seq.updatedAt)
       if (d.env.length) this.setMeta(`env:${id}`, JSON.stringify(d.env))
       if (d.rules.length) this.setMeta(`rules:${id}`, JSON.stringify(d.rules))
       if (Object.keys(d.siteStatus).length) this.setMeta(`sites:${id}`, JSON.stringify(d.siteStatus))
+      if (d.networkSettings) this.setMeta(`net:${id}`, JSON.stringify(d.networkSettings))
+      if (d.identityConfig) this.setMeta(`idcfg:${id}`, JSON.stringify(d.identityConfig))
+      if (d.authzConfig) this.setMeta(`authzcfg:${id}`, JSON.stringify(d.authzConfig))
+      if (d.oastConfig) this.setMeta(`oastcfg:${id}`, JSON.stringify(d.oastConfig))
     })
     return project
   }
@@ -733,8 +773,98 @@ export class TracebitDb {
   }
 
   clearRequests(projectId: string, tabId?: string): void {
+    this.clearResponseBodies(projectId, tabId)
     if (tabId) this.run('DELETE FROM requests WHERE project_id = ? AND tab_id = ?', projectId, tabId)
     else this.run('DELETE FROM requests WHERE project_id = ?', projectId)
+  }
+
+  // ---- disk-backed response bodies (optional per-project MB cap) ------------
+
+  saveResponseBody(projectId: string, requestId: string, result: BodyResult, maxMb: number): void {
+    if (maxMb <= 0) return
+    const maxBytes = Math.max(0, Math.floor(maxMb * 1024 * 1024))
+    const storedBytes = Buffer.byteLength(result.body, 'utf8')
+    const maxSingle = Math.min(2 * 1024 * 1024, maxBytes)
+    if (storedBytes === 0 || storedBytes > maxSingle) return
+    this.tx(() => {
+      this.run(
+        `INSERT OR REPLACE INTO response_bodies (project_id, request_id, body, base64, size_bytes, truncated, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        projectId,
+        requestId,
+        result.body,
+        result.base64Encoded ? 1 : 0,
+        storedBytes,
+        result.truncated ? 1 : 0,
+        Date.now()
+      )
+      this.pruneResponseBodiesTx(projectId, maxBytes)
+    })
+  }
+
+  getResponseBody(projectId: string, requestId: string): BodyResult | undefined {
+    const row = this.all(
+      'SELECT body, base64, size_bytes, truncated FROM response_bodies WHERE project_id = ? AND request_id = ?',
+      projectId,
+      requestId
+    )[0]
+    if (!row) return undefined
+    const body = row.body as string
+    const base64Encoded = !!row.base64
+    const pad = base64Encoded ? (body.endsWith('==') ? 2 : body.endsWith('=') ? 1 : 0) : 0
+    const size = base64Encoded ? Math.floor((body.length * 3) / 4) - pad : Number(row.size_bytes)
+    return { body, base64Encoded, size, truncated: !!row.truncated }
+  }
+
+  listTextResponseBodies(projectId: string, limit = 5000): Array<{ requestId: string; body: string }> {
+    return this.all(
+      'SELECT request_id, body FROM response_bodies WHERE project_id = ? AND base64 = 0 ORDER BY created_at DESC LIMIT ?',
+      projectId,
+      limit
+    ).map((r) => ({ requestId: r.request_id as string, body: r.body as string }))
+  }
+
+  responseBodyStats(projectId: string): { count: number; bytes: number } {
+    const row = this.all('SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes), 0) AS b FROM response_bodies WHERE project_id = ?', projectId)[0]
+    return { count: Number(row?.n ?? 0), bytes: Number(row?.b ?? 0) }
+  }
+
+  clearResponseBodies(projectId: string, tabId?: string): void {
+    if (tabId) {
+      this.run(
+        'DELETE FROM response_bodies WHERE project_id = ? AND request_id IN (SELECT id FROM requests WHERE project_id = ? AND tab_id = ?)',
+        projectId,
+        projectId,
+        tabId
+      )
+    } else {
+      this.run('DELETE FROM response_bodies WHERE project_id = ?', projectId)
+    }
+  }
+
+  pruneResponseBodies(projectId: string, maxMb: number): void {
+    const maxBytes = Math.max(0, Math.floor(maxMb * 1024 * 1024))
+    if (maxBytes <= 0) {
+      this.clearResponseBodies(projectId)
+      return
+    }
+    this.tx(() => this.pruneResponseBodiesTx(projectId, maxBytes))
+  }
+
+  private pruneResponseBodiesTx(projectId: string, maxBytes: number): void {
+    const row = this.all('SELECT COALESCE(SUM(size_bytes), 0) AS total FROM response_bodies WHERE project_id = ?', projectId)[0]
+    let total = Number(row?.total ?? 0)
+    if (total <= maxBytes) return
+    const oldest = this.all(
+      'SELECT request_id, size_bytes FROM response_bodies WHERE project_id = ? ORDER BY created_at ASC, rowid ASC',
+      projectId
+    )
+    const del = this.db.prepare('DELETE FROM response_bodies WHERE project_id = ? AND request_id = ?')
+    for (const r of oldest) {
+      if (total <= maxBytes) break
+      del.run(projectId, r.request_id as string)
+      total -= Number(r.size_bytes)
+    }
   }
 
   // ---- replay -------------------------------------------------------------

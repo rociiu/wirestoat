@@ -4,6 +4,7 @@ import type {
   Finding,
   IntruderRun,
   NetworkRequest,
+  NetworkSettings,
   Note,
   NoteLink,
   ReplayAttempt,
@@ -14,11 +15,15 @@ import type {
 import type { EnvVar } from './env'
 import type { Rule } from './rules'
 import type { SiteStatusMap } from './sites'
+import { sanitizeIdentityConfig, type IdentityConfig } from './identity'
+import { sanitizeAuthzConfig, type AuthzConfig } from './authz'
+import { sanitizeOastConfig, type OastConfig } from './oast'
+import { sanitizeNetworkSettings } from './importExport'
 
 /** Bump when the on-disk shape changes incompatibly. */
-export const EXPORT_VERSION = 1
+export const EXPORT_VERSION = 2
 
-/** A whole project serialized to a portable document. Captured auth headers are deliberately excluded. */
+/** A whole project serialized to a portable document. Captured auth headers and OAST auth secrets are deliberately excluded. */
 export interface ProjectExport {
   version: number
   exportedAt: number
@@ -35,6 +40,10 @@ export interface ProjectExport {
   siteStatus: SiteStatusMap
   intruderRuns: IntruderRun[]
   sequences: Sequence[]
+  networkSettings?: NetworkSettings
+  identityConfig?: IdentityConfig
+  authzConfig?: AuthzConfig
+  oastConfig?: OastConfig
 }
 
 function arr<T>(v: unknown): T[] {
@@ -64,7 +73,11 @@ export function sanitizeExport(v: unknown): ProjectExport | null {
     rules: arr<Rule>(d.rules),
     siteStatus: d.siteStatus && typeof d.siteStatus === 'object' ? (d.siteStatus as SiteStatusMap) : {},
     intruderRuns: arr<IntruderRun>(d.intruderRuns),
-    sequences: arr<Sequence>(d.sequences)
+    sequences: arr<Sequence>(d.sequences),
+    ...(d.networkSettings && typeof d.networkSettings === 'object' ? { networkSettings: sanitizeNetworkSettings(d.networkSettings) } : {}),
+    ...(d.identityConfig && typeof d.identityConfig === 'object' ? { identityConfig: sanitizeIdentityConfig(d.identityConfig) } : {}),
+    ...(d.authzConfig && typeof d.authzConfig === 'object' ? { authzConfig: sanitizeAuthzConfig(d.authzConfig) } : {}),
+    ...(d.oastConfig && typeof d.oastConfig === 'object' ? { oastConfig: { ...sanitizeOastConfig(d.oastConfig), authHeader: '' } } : {})
   }
 }
 
@@ -166,6 +179,29 @@ export function remapExport(doc: ProjectExport, newProjectId: string, newId: () 
       id: newId(),
       projectId: pid,
       steps: seq.steps.map((st) => ({ ...st, id: newId() }))
-    }))
+    })),
+    ...(doc.identityConfig
+      ? {
+          identityConfig: {
+            ...doc.identityConfig,
+            crossOriginMaps: doc.identityConfig.crossOriginMaps.map((m) => ({ ...m, id: newId() })),
+            bodyQueryRules: doc.identityConfig.bodyQueryRules.map((r) => ({
+              ...r,
+              id: newId(),
+              values: Object.fromEntries(Object.entries(r.values).map(([sid, val]) => [mapId(maps.sessions, sid) ?? sid, val]))
+            }))
+          }
+        }
+      : {}),
+    ...(doc.authzConfig
+      ? {
+          authzConfig: {
+            ...doc.authzConfig,
+            enabled: false,
+            baselineSessionId: doc.authzConfig.baselineSessionId ? (mapId(maps.sessions, doc.authzConfig.baselineSessionId) ?? null) : null,
+            testTargets: (doc.authzConfig.testTargets ?? []).map((sid) => (sid ? (mapId(maps.sessions, sid) ?? null) : null))
+          }
+        }
+      : {})
   }
 }

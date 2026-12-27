@@ -9,6 +9,7 @@ import { useProxy } from '@/proxyStore'
 import { applyTheme, loadTheme, type ThemeMode } from '@/lib/theme'
 import type { NetworkSettings as NetworkSettingsModel } from '@shared/types'
 import { DEFAULT_NETWORK_SETTINGS } from '@shared/importExport'
+import { formatBytes } from '@shared/format'
 import { useEffect, useState } from 'react'
 import { useUi, type SettingsSection } from '@/store'
 import { isInScope } from '@shared/scope'
@@ -523,6 +524,7 @@ function NetworkSettingsPanel() {
   const proxy = useProxy()
   const [saved, setSaved] = useState<NetworkSettingsModel>(DEFAULT_NETWORK_SETTINGS)
   const [draft, setDraft] = useState<NetworkSettingsModel>(DEFAULT_NETWORK_SETTINGS)
+  const [cacheStats, setCacheStats] = useState<{ count: number; bytes: number }>({ count: 0, bytes: 0 })
   const [proxyHost, setProxyHost] = useState(proxy.host)
   const [proxyPort, setProxyPort] = useState(String(proxy.port))
   const [mitmTls, setMitmTls] = useState(proxy.mitmTls)
@@ -536,10 +538,11 @@ function NetworkSettingsPanel() {
 
   useEffect(() => {
     let live = true
-    void window.tracebit.network.get().then((s) => {
+    void Promise.all([window.tracebit.network.get(), window.tracebit.network.bodyCacheStats()]).then(([s, st]) => {
       if (!live) return
       setSaved(s)
       setDraft(s)
+      setCacheStats(st)
       setLoading(false)
     })
     return () => {
@@ -553,10 +556,16 @@ function NetworkSettingsPanel() {
       const next = await window.tracebit.network.set(draft)
       setSaved(next)
       setDraft(next)
+      setCacheStats(await window.tracebit.network.bodyCacheStats())
       notify('Network settings saved')
     } catch (e) {
       notify(ipcMessage(e))
     }
+  }
+  const clearCache = async () => {
+    const st = await window.tracebit.network.clearBodyCache()
+    setCacheStats(st)
+    notify('Disk response body cache cleared')
   }
 
   if (loading) return <div className="muted pad">Loading network settings…</div>
@@ -612,6 +621,25 @@ function NetworkSettingsPanel() {
           />
           Follow redirects by default
         </label>
+        <div className="field-row">
+          <span>Disk body cache</span>
+          <input
+            className="input sm mono"
+            style={{ width: 78, flex: 'none' }}
+            type="number"
+            min={0}
+            max={500}
+            value={draft.bodyCacheMaxMb}
+            onChange={(e) => setDraft({ ...draft, bodyCacheMaxMb: Math.max(0, Math.min(500, Number(e.target.value) || 0)) })}
+          />
+          <span className="muted small">
+            MB per project (0 = memory only) · {cacheStats.count} cached ({formatBytes(cacheStats.bytes)})
+          </span>
+          <span className="grow" />
+          <button className="btn xs ghost" disabled={cacheStats.count === 0} onClick={() => void clearCache()}>
+            Clear
+          </button>
+        </div>
       </div>
       <div className="env-actions" style={{ marginTop: 12 }}>
         <span className="grow" />

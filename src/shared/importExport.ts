@@ -7,18 +7,21 @@ export const DEFAULT_NETWORK_SETTINGS: NetworkSettings = {
   proxyBypass: 'localhost,127.0.0.1,::1',
   ignoreTlsErrors: false,
   defaultHttp2: false,
-  defaultFollowRedirects: false
+  defaultFollowRedirects: false,
+  bodyCacheMaxMb: 50
 }
 
 export function sanitizeNetworkSettings(v: unknown): NetworkSettings {
   if (!v || typeof v !== 'object') return { ...DEFAULT_NETWORK_SETTINGS }
   const o = v as Partial<NetworkSettings>
+  const mbRaw = typeof o.bodyCacheMaxMb === 'number' && Number.isFinite(o.bodyCacheMaxMb) ? Math.round(o.bodyCacheMaxMb) : DEFAULT_NETWORK_SETTINGS.bodyCacheMaxMb
   return {
     upstreamProxy: typeof o.upstreamProxy === 'string' ? o.upstreamProxy.trim().slice(0, 300) : '',
     proxyBypass: typeof o.proxyBypass === 'string' ? o.proxyBypass.trim().slice(0, 500) : DEFAULT_NETWORK_SETTINGS.proxyBypass,
     ignoreTlsErrors: o.ignoreTlsErrors === true,
     defaultHttp2: o.defaultHttp2 === true,
-    defaultFollowRedirects: o.defaultFollowRedirects === true
+    defaultFollowRedirects: o.defaultFollowRedirects === true,
+    bodyCacheMaxMb: Math.max(0, Math.min(500, mbRaw))
   }
 }
 

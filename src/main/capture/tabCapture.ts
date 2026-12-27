@@ -18,6 +18,7 @@ export interface TabCaptureDeps {
   onDomMonitor?: (state: DomMonitorState) => void
   /** CDP `Fetch.requestPaused` (only while interception is on). `sessionId` is the child session, if any. */
   onPaused?: (params: any, sessionId: string | undefined) => void
+  onBodyCached?: (requestId: string, body: BodyResult) => void
   bodies: ByteLru<BodyResult>
 }
 
@@ -188,6 +189,7 @@ export class TabCapture {
       truncated
     }
     this.deps.bodies.set(id, result, Buffer.byteLength(result.body))
+    this.deps.onBodyCached?.(id, result)
     return result
   }
 

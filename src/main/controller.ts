@@ -174,7 +174,10 @@ export class Controller {
       isInScope: this.inScope,
       ignoreTlsErrors: () => this.networkSettings().ignoreTlsErrors,
       onRequest: (req, body) => {
-        if (body) this.bodies.set(req.id, body, Buffer.byteLength(body.body))
+        if (body) {
+          this.bodies.set(req.id, body, Buffer.byteLength(body.body))
+          this.persistBody(req.id, body)
+        }
         this.traffic.upsert(req)
         this.auth.observe(req)
         this.maybeQueueAutoAuthz(req)
@@ -247,6 +250,7 @@ export class Controller {
       onError: (error) => this.tabs.setCaptureError(tab.id, error),
       onDomMonitor: (state) => this.send(CH.domMonitor, state),
       onPaused: (params, cdpSession) => this.onPaused(tab, capture, params, cdpSession),
+      onBodyCached: (reqId, body) => this.persistBody(reqId, body),
       bodies: this.bodies
     })
     this.captures.set(tab.id, capture)
@@ -281,6 +285,7 @@ export class Controller {
       },
       onWsFrame: (frame) => this.ws.add(frame),
       onPaused: (params, cdpSession) => this.onPaused({ id: popupId, sessionId }, capture, params, cdpSession),
+      onBodyCached: (reqId, body) => this.persistBody(reqId, body),
       bodies: this.bodies
     })
     this.captures.set(popupId, capture)
@@ -329,8 +334,15 @@ export class Controller {
 
   async setNetworkSettings(settings: NetworkSettings): Promise<NetworkSettings> {
     const saved = this.db.setNetworkSettings(this.workspace.project.id, settings)
+    this.db?.pruneResponseBodies?.(this.workspace.project.id, saved.bodyCacheMaxMb)
     await this.syncSessionProxies()
     return saved
+  }
+
+  private persistBody(requestId: string, body: BodyResult): void {
+    const maxMb = this.networkSettings().bodyCacheMaxMb
+    if (maxMb <= 0) return
+    this.db?.saveResponseBody?.(this.workspace.project.id, requestId, body, maxMb)
   }
 
   private async syncSessionProxies(): Promise<void> {
@@ -800,6 +812,11 @@ export class Controller {
   async getBody(id: string): Promise<BodyResult | { error: string }> {
     const cached = this.bodies.get(id)
     if (cached) return cached
+    const persisted = this.db?.getResponseBody?.(this.workspace.project.id, id)
+    if (persisted) {
+      this.bodies.set(id, persisted, Buffer.byteLength(persisted.body))
+      return persisted
+    }
     const req = this.traffic.get(id)
     if (!req) return { error: 'Request not found' }
     const capture = this.captures.get(req.tabId)
@@ -850,7 +867,10 @@ export class Controller {
       isInScope: this.inScope,
       newId: randomUUID
     })
-    for (const [id, b] of bodies) this.bodies.set(id, b, Buffer.byteLength(b.body))
+    for (const [id, b] of bodies) {
+      this.bodies.set(id, b, Buffer.byteLength(b.body))
+      this.persistBody(id, b)
+    }
     for (const r of requests) {
       const tagged: NetworkRequest = { ...r, source: 'import' }
       this.traffic.upsert(tagged)
@@ -905,7 +925,11 @@ export class Controller {
   // ---- observations & body search ---------------------------------------------
 
   private cachedText(id: string): string | undefined {
-    const b = this.bodies.get(id)
+    let b = this.bodies.get(id)
+    if (!b) {
+      b = this.db?.getResponseBody?.(this.workspace.project.id, id)
+      if (b) this.bodies.set(id, b, Buffer.byteLength(b.body))
+    }
     return b && !b.base64Encoded ? b.body : undefined
   }
 
@@ -1119,6 +1143,15 @@ export class Controller {
       if (snip) {
         seen.add(id)
         out.push({ requestId: id, snippet: snip })
+        if (out.length >= limit) return out
+      }
+    }
+    for (const row of this.db?.listTextResponseBodies?.(this.workspace.project.id) ?? []) {
+      if (seen.has(row.requestId) || !this.traffic.get(row.requestId)) continue
+      const snip = testText(row.body)
+      if (snip) {
+        seen.add(row.requestId)
+        out.push({ requestId: row.requestId, snippet: snip })
         if (out.length >= limit) return out
       }
     }
@@ -2243,6 +2276,12 @@ export class Controller {
       },
       'network.get': () => this.networkSettings(),
       'network.set': (settings) => this.setNetworkSettings(settings as NetworkSettings),
+      'network.bodyCacheStats': () => this.db.responseBodyStats(this.workspace.project.id),
+      'network.clearBodyCache': () => {
+        this.bodies.clear()
+        this.db.clearResponseBodies(this.workspace.project.id)
+        return this.db.responseBodyStats(this.workspace.project.id)
+      },
       'sites.get': () => this.db.getSiteStatus(this.workspace.project.id),
       'sites.set': (host, status, inScope) => this.setSiteStatus(str(host, 'host'), status as SiteStatus, inScope === true),
       'intercept.state': () => this.interceptState(),

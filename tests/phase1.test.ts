@@ -309,7 +309,8 @@ describe('Phase 1 — HTTP transport (Host decoupling, redirects, binary, proxy,
       proxyBypass: 'localhost',
       ignoreTlsErrors: true,
       defaultHttp2: true,
-      defaultFollowRedirects: true
+      defaultFollowRedirects: true,
+      bodyCacheMaxMb: 50
     })
     expect(db.getNetworkSettings(proj.id)).toEqual(saved)
     db.close()

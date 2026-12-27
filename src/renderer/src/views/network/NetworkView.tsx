@@ -45,7 +45,7 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
             ref={search}
             value={net.query}
             onChange={(e) => net.setQuery(e.target.value)}
-            placeholder="Filter…  method:POST  status:4xx  host:api.example.com  identity:alice"
+            placeholder="Filter…  method:POST  status:4xx  host:api.example.com  color:red  has:note  source:proxy"
             spellCheck={false}
             onKeyDown={(e) => e.key === 'Escape' && (net.setQuery(''), search.current?.blur())}
           />
@@ -59,9 +59,9 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
       </div>
       <div className="net-filters">
         <div className="chips">
-          {QUICK_FILTERS.map((f, i) => (
+          {QUICK_FILTERS.filter((f) => f.group !== 'meta' || counts[f.id] > 0 || net.quick === f.id).map((f, i, arr) => (
             <span key={f.id} className="chip-slot">
-              {i > 0 && f.group !== QUICK_FILTERS[i - 1].group && <span className="chip-sep" />}
+              {i > 0 && f.group !== arr[i - 1].group && <span className="chip-sep" />}
               <button className={`chip${net.quick === f.id ? ' on' : ''}${f.group === 'status' ? ` st-${f.id}` : ''}`} onClick={() => net.setQuick(f.id)} disabled={!counts[f.id] && net.quick !== f.id}>
                 {f.label}
                 {f.id !== 'all' && counts[f.id] > 0 && <span className="chip-n">{counts[f.id]}</span>}

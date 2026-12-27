@@ -195,6 +195,8 @@ export interface TracebitApi {
   network: {
     get(): Promise<NetworkSettings>
     set(settings: NetworkSettings): Promise<NetworkSettings>
+    bodyCacheStats(): Promise<{ count: number; bytes: number }>
+    clearBodyCache(): Promise<{ count: number; bytes: number }>
   }
   sequence: {
     list(): Promise<Sequence[]>
@@ -329,7 +331,7 @@ export const INVOKE_METHODS = [
   'wsClient.list', 'wsClient.frames', 'wsClient.connect', 'wsClient.send', 'wsClient.close',
   'env.get', 'env.set',
   'rules.get', 'rules.set',
-  'network.get', 'network.set',
+  'network.get', 'network.set', 'network.bodyCacheStats', 'network.clearBodyCache',
   'sites.get', 'sites.set',
   'browser.setDetached', 'browser.allowCertHost',
   'sequence.list', 'sequence.create', 'sequence.update', 'sequence.remove', 'sequence.run', 'sequence.stop',

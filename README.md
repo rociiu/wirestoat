@@ -16,44 +16,45 @@ authorized to test.
 | | |
 |---|---|
 | **Browser** | Chromium (bundled with Electron): tabs, address bar, back/forward/reload/stop, HTTPS indicator, title, favicon. |
-| **Traffic** | Every request/response the page makes, via the Chrome DevTools Protocol — method, host, path, query, status, MIME + resource type, size, duration, timestamp. Virtualized, batched, lazy bodies. |
+| **Traffic** | Every request/response the page makes via CDP (plus optional local HTTP/HTTPS proxy and HAR import) — method, host, path, query, status, MIME + resource type, size, duration, timestamp, row highlight color tags, and inline notes. Virtualized, batched, with configurable SQLite disk body caching. |
 | **Inspector** | Request · Response · Headers · Cookies · Timing · Initiator, Pretty/Raw toggles, syntax highlighting (JSON, HTML/XML, JS, CSS, GraphQL). |
 | **Initiator** | Shows *why* a request happened: `button #add-to-cart → click handler → cart.ts:84 → fetch("/api/cart") → POST /api/cart`, using the CDP stack trace plus a tamper-proof click/submit tracker. |
-| **Filter & scope** | Free text over URL + headers, plus `method:` `status:` `host:` `type:` `path:` `mime:` `header:` clauses; quick type chips; include/exclude host scope (Settings → Scope) with an `IN SCOPE` / `OUT OF SCOPE` badge and "In scope only". |
-| **Replay** | Right-click → *Send to Replay*. Edit method, URL, query params, headers, cookies, body (or raw text), send with Tracebit's own HTTP client, keep every attempt and restore any of them. |
-| **Actions** | Traffic grouped by what you did: each click, form submit, key press or page load, with the requests it caused (Traffic → Actions). |
-| **Endpoints** | The API inferred from traffic: host → resource → `GET /api/orders/:id`, GraphQL grouped by operation, status history and which identity got which status; send any endpoint to Replay or Replay As. |
-| **WebSockets** | Connections and their sent / received messages (in memory only), filter, pretty-print, send to Decoder. Appears once a WebSocket is seen. |
-| **Page** | *Overview*: identity, scope, auth in use, API calls, GraphQL, WebSockets, storage, scripts and observations for the current page. *Observations*: passive checks on captured traffic — cookie flags, security headers, CSP, CORS, version banners, source maps, stack traces, exposed API docs, JWT/Basic/OAuth usage, tokens in URLs, GraphQL and WebSocket endpoints. Leads to verify, not verdicts; nothing is sent. |
-| **Notebook** | Findings with status, tags, notes and evidence — requests, Replay attempts, Replay As comparisons, endpoints, WebSocket messages, page screenshots. *Save to Notebook…* works on each of them; *Copy as Markdown* exports a finding. |
-| **Replay As** | Re-send a request once per identity (plus *No credentials*): Tracebit swaps in each identity's cookie jar and the auth headers (Authorization, API keys, CSRF tokens) its own pages last sent to that host, then shows a matrix — status, size, time and *Baseline / Same / Different* against the first identity — with one-click Compare. Only runs against in-scope hosts. |
-| **Compare** | Any two Replay attempts (or captured responses): status, size, duration, headers, and a structural JSON diff (`added` / `removed` / `changed`) or side-by-side text diff. |
-| **Storage** | Cookies (name, value, domain, path, secure, httpOnly, sameSite, expires), Local Storage, Session Storage — copy, edit, delete, send to Decoder. |
-| **Decoder** | Detects JWTs, decodes header/payload/signature, formats `iat`/`exp`/`nbf`. Decoding is **not** verification and the UI says so. |
-| **Identities** | Isolated browser profiles (Default, Alice, Admin, Anonymous…) with separate cookies, storage and cache; ephemeral identities are wiped on quit. The tab's identity is always visible in the toolbar and status bar; *Open this page as…* duplicates a tab under another identity. |
-| **Projects** | Local SQLite storage for projects, identities, scope, request metadata, Replay requests and history. No cloud, no account, no analytics. |
-| **Command palette** | `⌘K` searches captured URLs, response bodies still cached in memory, findings and Replay tabs and runs any command (switch identity, add the current site to scope, dock the panel…). |
+| **Filter & scope** | Free text over URL, headers, and notes, plus `method:` `status:` `host:` `type:` `path:` `mime:` `header:` `scope:` `identity:` `color:` `note:` `source:` `has:` clauses; quick type/status/meta chips; path, scheme, glob & regex scope rules (`Settings → Scope`). |
+| **Intercept & Rules** | Request, Response, or Both stage interception with inline header/body edits, Send to Repeater, and Mock Response drop. Live Match & Replace rules for request URL/headers/body and response headers/body (with `{{vars}}` and quick presets). |
+| **Repeater** | Right-click → *Send to Repeater*, import `curl`, or import OpenAPI 3.x / Swagger 2.0 specs. Decoupled TCP/TLS target vs `Host` header, HTTP/2, redirect following, binary bodies, upstream proxy (HTTP/HTTPS/SOCKS5), `On 401` session refresh macros, and copy as cURL / Python / JS `fetch` / `ffuf`. |
+| **Auto-Authz & Replay As** | Background authorization matrix (*Testing → Authz*) that automatically replays in-scope requests under selected identities + anonymous credentials with customizable enforcement detectors, plus on-demand *Replay As…* and one-click Compare / Save to Finding. |
+| **Actions & Endpoints** | Traffic grouped by browser action (*Traffic → Actions*) and inferred API inventory (*Traffic → Endpoints*) with inline GraphQL Schema Introspection and contextual GraphQL Query + Variables editor. |
+| **WebSockets & JS Recon** | Persisted WebSocket frames + standalone RFC 6455 WS Client (*Traffic → WebSockets*), and passive JS Recon (*Traffic → JS Recon*) extracting endpoints, SPA routes, GraphQL ops, cloud buckets, masked secrets, and `.map` source maps. |
+| **Page** | *Overview*, split *Bounty Leads & Observations*, extended *Storage* (Cookies, Local/Session Storage, IndexedDB, Cache Storage, Service Workers with cross-storage search), and opt-in *DOM & `postMessage`* inspector. |
+| **Automate & Parameterized Runner** | Multi-step request chains with per-run cookie jar, redirect following, `Set-Cookie`/JSON/regex extraction, persisted run history, and Save to Env; plus parameterized runner with `.txt` wordlists, generators, transform chains, and Grep Match/Extract. |
+| **Decoder & OAST** | Chained Encoder/Decoder/Hash/HMAC pipeline + standard JWT HS256 Sign/Verify workbench (*Utilities → Decoder*), and BYO OAST / webhook callback monitor with `{{oast}}` auto-correlation (*Utilities → OAST*). |
+| **Findings & Reports** | Structured security findings with Severity, CVSS v3.1 calculator, CWE, Asset, Steps, Impact, Remediation, frozen evidence, live Token/Cookie/JWT/PII redaction preview, and folder bundle export (`report.md` + `screenshot-N.png`). |
+| **Local Developer Proxy** | Optional local HTTP/HTTPS proxy (*Settings → Network*, off by default) with local OpenSSL CA export (`.pem`) to capture CLI tools or mobile clients into Traffic tagged with a `Proxy` pill. |
+| **Identities & Projects** | Isolated browser profiles with custom auth header rules, cross-origin auth mapping, Dark/Light theme, local SQLite storage with portable `.tracebit.json` export/import, and `⌘K` palette with regex `/pattern/` body & header search. |
 
 More screenshots: [Replay](docs/screenshots/replay.png) ·
 [Compare](docs/screenshots/compare.png) · [Decoder](docs/screenshots/decoder.png)
 
 ## Requirements
 
-* macOS (development build targets Apple Silicon and Intel; Linux/Windows are untested)
-* Node.js **22.13 or newer** (uses the built-in `node:sqlite`; developed on Node 23) and npm
+* macOS, Linux, or Windows (developed on macOS; `package`, `package:linux`, and `package:win` scripts included)
+* Node.js **22.13 or newer** (uses the built-in `node:sqlite`) and npm
 
 Electron 44 (Chromium) is installed by `npm install`. There are **no native modules** to compile.
 
 ## Commands
 
 ```bash
-npm install        # install dependencies (downloads Electron)
-npm run dev        # launch Tracebit with hot reload
-npm test           # unit tests (vitest)
-npm run typecheck  # tsc for main/preload/shared and for the renderer
-npm run build      # production build into ./out
-npm run package    # build + unsigned macOS .app in ./dist/mac-*/Tracebit.app
-npm run demo-target # local practice target on http://localhost:4173
+npm install             # install dependencies (downloads Electron)
+npm run dev             # launch Tracebit with hot reload
+npm test                # unit & loopback tests (vitest)
+npm run test:integration # native Electron end-to-end integration tests
+npm run typecheck       # tsc for main/preload/shared and for the renderer
+npm run build           # production build into ./out
+npm run package         # build + macOS .app in ./dist/
+npm run package:linux   # build + Linux AppImage/dir in ./dist/
+npm run package:win     # build + Windows portable/dir in ./dist/
+npm run demo-target     # local practice target on http://localhost:4173
 ```
 
 If `npm install` skips the Electron download (some CI setups block postinstall scripts), run
@@ -102,18 +103,24 @@ sheet, opened from any status-bar item. See [docs/UI-PLAN.md](docs/UI-PLAN.md) f
 ## Filter syntax
 
 ```
-login                        free text: URL and headers (case-insensitive)
+login                        free text: URL, headers, and notes (case-insensitive)
 method:POST                  exact method
 status:403  status:4xx       exact / class;  status:>=400  status:200-299
 host:api.example.com         substring; host:*.example.com globs
 path:/graphql   mime:json
 type:xhr                     xhr|fetch|doc|js|css|img|font|media|ws|other
 header:authorization         header present;  header:x-role=admin  name=value substring
-scope:in                     only in-scope
+scope:in                     only in-scope (or scope:out)
 identity:alice               requests made by an identity (name substring)
+color:red   color:any        highlighted Traffic row color tag
+note:idor                    inline analyst note substring
+source:proxy                 browser | proxy | import
+has:note    has:color        also has:body, has:error
 -status:200                  a leading - negates any term
 method:GET method:POST       same field = OR;  different fields = AND
 ```
+
+In the `⌘K` command palette, wrap a query in `/pattern/flags` (e.g. `/api[_-]?key/i`) for regex search across headers and cached/disk-backed response bodies.
 
 ## Project layout
 
@@ -147,21 +154,8 @@ preload exposes one allow-listed bridge; the main process only answers IPC from 
 Captured content is only ever rendered as escaped text (or an `<img>` data URL), never as HTML, and
 the production UI ships with a strict CSP.
 
-## Known limitations (MVP)
+## Notes & boundaries
 
-* Capture uses CDP, not a proxy: you see what Chromium reports (decoded headers, CDP's header order and
-  casing), not raw wire bytes, and there is no HTTPS interception or custom CA — by design.
-* Replay speaks HTTP/1.1 only and does not follow redirects or keep cookies.
-* WebSocket messages are kept in memory only (2,000 per connection, 64 KB per message) and cannot be
-  replayed yet.
-* Response bodies are held by Chromium; text bodies up to 768 KB are cached eagerly, everything else
-  is fetched on demand and can be evicted (Tracebit then says so).
-* Captured request bodies are persisted when available. Browser response bodies remain evictable;
-  saved Notebook evidence freezes available bodies and explicitly marks missing data. Replay stores
-  full responses up to its 20 MB safety limit, with 256 KB previews; Intruder uses a 1 MB limit.
-* Unsigned dev build; no auto-update, no Windows/Linux packaging.
-
-## Non-goals
-
-No Chromium fork, scanner, crawler, extension
-marketplace, AI assistant, cloud sync, accounts, custom MITM CA or Burp extension compatibility.
+* Primary browser capture uses CDP (zero CA trust setup needed); the optional local HTTP/HTTPS proxy (*Settings → Network*, off by default) uses OpenSSL when HTTPS MITM is enabled.
+* Disk-backed response body caching defaults to 50 MB per project (*Settings → Network*, set to `0` for memory-only); saved Findings freeze evidence bodies independently.
+* Unsigned local builds; no auto-update, no cloud sync, no telemetry, and no active vulnerability scanner or exploit generator.

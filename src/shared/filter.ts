@@ -1,10 +1,10 @@
 import { isApiRequest } from './endpoints'
 import type { NetworkRequest, ResourceType } from './types'
 
-export type QuickFilter = 'all' | 'xhr' | 'api' | 'doc' | 'js' | 'css' | 'img' | 'ws' | '2xx' | '3xx' | '4xx' | '5xx'
+export type QuickFilter = 'all' | 'xhr' | 'api' | 'doc' | 'js' | 'css' | 'img' | 'ws' | '2xx' | '3xx' | '4xx' | '5xx' | 'tagged' | 'proxy'
 
-/** Type chips, then status-class chips (the UI renders them as two groups). */
-export const QUICK_FILTERS: Array<{ id: QuickFilter; label: string; group: 'type' | 'status' }> = [
+/** Type chips, status-class chips, then progressive meta chips (rendered as groups). */
+export const QUICK_FILTERS: Array<{ id: QuickFilter; label: string; group: 'type' | 'status' | 'meta' }> = [
   { id: 'all', label: 'All', group: 'type' },
   { id: 'xhr', label: 'XHR', group: 'type' },
   { id: 'api', label: 'API', group: 'type' },
@@ -16,7 +16,9 @@ export const QUICK_FILTERS: Array<{ id: QuickFilter; label: string; group: 'type
   { id: '2xx', label: '2xx', group: 'status' },
   { id: '3xx', label: '3xx', group: 'status' },
   { id: '4xx', label: '4xx', group: 'status' },
-  { id: '5xx', label: '5xx', group: 'status' }
+  { id: '5xx', label: '5xx', group: 'status' },
+  { id: 'tagged', label: 'Tagged', group: 'meta' },
+  { id: 'proxy', label: 'Proxy', group: 'meta' }
 ]
 
 const TYPE_GROUPS: Record<'xhr' | 'doc' | 'js' | 'css' | 'img' | 'ws', ResourceType[]> = {
@@ -48,8 +50,21 @@ const TYPE_ALIASES: Record<string, ResourceType[]> = {
   preflight: ['Preflight']
 }
 
-export type FilterField = 'method' | 'status' | 'host' | 'type' | 'path' | 'mime' | 'header' | 'scope' | 'identity'
-const FIELDS = new Set<string>(['method', 'status', 'host', 'type', 'path', 'mime', 'header', 'scope', 'identity'])
+export type FilterField =
+  | 'method'
+  | 'status'
+  | 'host'
+  | 'type'
+  | 'path'
+  | 'mime'
+  | 'header'
+  | 'scope'
+  | 'identity'
+  | 'color'
+  | 'note'
+  | 'source'
+  | 'has'
+const FIELDS = new Set<string>(['method', 'status', 'host', 'type', 'path', 'mime', 'header', 'scope', 'identity', 'color', 'note', 'source', 'has'])
 
 export interface FieldClause {
   field: FilterField
@@ -149,6 +164,18 @@ function clauseMatches(req: NetworkRequest, c: FieldClause, identities: Identity
       const all = [...req.headers, ...(req.response?.headers ?? [])]
       return all.some(([k, x]) => k.toLowerCase() === name && (val === undefined || x.toLowerCase().includes(val)))
     }
+    case 'color':
+      return v === 'any' ? !!req.tagColor : (req.tagColor ?? '') === v
+    case 'note':
+      return (req.note ?? '').toLowerCase().includes(v)
+    case 'source':
+      return (req.source ?? 'browser').toLowerCase() === v
+    case 'has':
+      if (v === 'note') return !!req.note?.trim()
+      if (v === 'color' || v === 'tag') return !!req.tagColor
+      if (v === 'body' || v === 'post') return req.hasPostData || !!req.postData
+      if (v === 'error' || v === 'fail') return !!req.failed
+      return false
   }
 }
 
@@ -158,6 +185,7 @@ function haystack(req: NetworkRequest): string {
   let h = haystackCache.get(req)
   if (h === undefined) {
     const lines = [req.url, req.method]
+    if (req.note) lines.push(req.note)
     for (const [k, v] of req.headers) lines.push(`${k}: ${v}`)
     if (req.response) for (const [k, v] of req.response.headers) lines.push(`${k}: ${v}`)
     h = lines.join('\n').toLowerCase()
@@ -169,6 +197,8 @@ function haystack(req: NetworkRequest): string {
 export function matchesQuick(req: NetworkRequest, quick: QuickFilter): boolean {
   if (quick === 'all') return true
   if (quick === 'api') return isApiRequest(req)
+  if (quick === 'tagged') return !!req.tagColor || !!req.note?.trim()
+  if (quick === 'proxy') return req.source === 'proxy'
   const m = quick.match(/^([2-5])xx$/)
   if (m) return !!req.response && Math.floor(req.response.status / 100) === Number(m[1])
   return TYPE_GROUPS[quick as keyof typeof TYPE_GROUPS].includes(req.resourceType)
