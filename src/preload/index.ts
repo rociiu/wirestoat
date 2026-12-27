@@ -38,7 +38,8 @@ api.on = {
   sequence: subscribe(CH.sequence) as Fn,
   authz: subscribe(CH.authz) as Fn,
   domMonitor: subscribe(CH.domMonitor) as Fn,
-  oast: subscribe(CH.oast) as Fn
+  oast: subscribe(CH.oast) as Fn,
+  proxy: subscribe(CH.proxy) as Fn
 }
 
 contextBridge.exposeInMainWorld('tracebit', api)

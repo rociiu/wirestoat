@@ -25,7 +25,7 @@ export interface SubViews {
   sites: 'sites'
 }
 
-export type SettingsSection = 'scope' | 'identities' | 'environment' | 'rules' | 'network' | 'oast' | 'project'
+export type SettingsSection = 'scope' | 'identities' | 'environment' | 'rules' | 'network' | 'oast' | 'appearance' | 'project'
 /** Where the browser docks relative to the active tool. */
 export type BrowserDock = 'top' | 'left' | 'right'
 

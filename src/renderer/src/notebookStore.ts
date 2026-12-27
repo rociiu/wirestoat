@@ -2,6 +2,10 @@ import { create } from 'zustand'
 import type { EvidenceInput, Finding } from '@shared/types'
 import { useUi } from './store'
 
+type FindingPatch = Partial<
+  Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>
+>
+
 interface NotebookState {
   findings: Finding[]
   selectedId: string | null
@@ -10,14 +14,14 @@ interface NotebookState {
   /** Apply a finding returned by the main process (create or update). */
   put(f: Finding | undefined): void
   create(title: string, evidence?: EvidenceInput[]): Promise<Finding>
-  update(id: string, patch: Partial<Pick<Finding, 'title' | 'status' | 'notes' | 'tags'>>): void
+  update(id: string, patch: FindingPatch): void
   addEvidence(id: string, evidence: EvidenceInput): Promise<void>
   removeEvidence(id: string, evidenceId: string): Promise<void>
   remove(id: string): Promise<void>
 }
 
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const pending = new Map<string, Partial<Pick<Finding, 'title' | 'status' | 'notes' | 'tags'>>>()
+const pending = new Map<string, FindingPatch>()
 
 export const useNotebook = create<NotebookState>((set, get) => ({
   findings: [],

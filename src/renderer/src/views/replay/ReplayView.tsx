@@ -8,7 +8,7 @@ import { RequestFields } from '@/components/request/RequestFields'
 import { useEnv } from '@/envStore'
 import { useSequences } from '@/sequenceStore'
 import { formatBytes, formatDuration } from '@shared/format'
-import { newBlankReplay, openReplayAs, useReplay, type ReplayItem } from '@/replayStore'
+import { ipcMessage, newBlankReplay, openReplayAs, useReplay, type ReplayItem } from '@/replayStore'
 import { openIntruder } from '@/intruderStore'
 import { useUi } from '@/store'
 import { hasScope, isInScope } from '@shared/scope'
@@ -419,10 +419,20 @@ function CopyRequestMenu({ req }: { req: ReplayRequestSnapshot }) {
 }
 
 export function ReplayView({ lead }: { lead?: ReactNode }) {
-  const { items, activeId, setActive, remove, rename, send } = useReplay()
+  const { items, activeId, setActive, remove, rename, send, add } = useReplay()
   const workspaceTab = useUi((s) => s.workspaceTab)
   const openDialog = useUi((s) => s.openDialog)
+  const notify = useUi((s) => s.notify)
   const item = items.find((i) => i.replay.id === activeId)
+  const importOpenApi = () =>
+    void window.tracebit.replay
+      .importOpenApi()
+      .then((res) => {
+        if (!res) return
+        for (const r of res.replays) add(r)
+        notify(`Imported ${res.replays.length} OpenAPI operation(s)`)
+      })
+      .catch((e) => notify(ipcMessage(e)))
 
   useEffect(() => {
     if (workspaceTab !== 'replay') return
@@ -447,6 +457,7 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
             <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
               <button className="btn" onClick={() => void newBlankReplay()}>New blank request</button>
               <button className="btn" onClick={() => openDialog({ kind: 'importCurl' })}>Import cURL…</button>
+              <button className="btn" onClick={importOpenApi}>Import OpenAPI…</button>
             </div>
           </div>
         </div>
@@ -478,6 +489,9 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
         <span className="grow" />
         <button className="btn sm ghost" onClick={() => openDialog({ kind: 'importCurl' })} title="Import a cURL command as a new Repeater tab">
           Import cURL…
+        </button>
+        <button className="btn sm ghost" onClick={importOpenApi} title="Import OpenAPI 3.x or Swagger 2.0 JSON into Repeater tabs">
+          Import OpenAPI…
         </button>
         <EnvChip />
         {item && <CopyRequestMenu req={item.draft} />}

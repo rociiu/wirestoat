@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { NetworkRequest } from '@shared/types'
+import type { NetworkRequest, RequestColorTag } from '@shared/types'
 import { getHeader } from '@shared/http'
 import { siteOf } from '@shared/sites'
 import { useUi } from '@/store'
@@ -45,8 +45,20 @@ export function useRequestNumbers(): Map<string, number> {
   }, [version])
 }
 
+const TAG_COLORS: Array<{ id: RequestColorTag; label: string }> = [
+  { id: 'red', label: 'Red' },
+  { id: 'orange', label: 'Orange' },
+  { id: 'yellow', label: 'Yellow' },
+  { id: 'green', label: 'Green' },
+  { id: 'blue', label: 'Blue' },
+  { id: 'purple', label: 'Purple' }
+]
+
 /** The same verbs on a request wherever it is listed. */
 export function requestMenuItems(r: NetworkRequest): MenuItem[] {
+  const annotate = (patch: { color?: RequestColorTag | null; note?: string }) =>
+    void window.tracebit.traffic.setAnnotation(r.id, patch)
+
   return [
     { label: 'Send to Repeater', hint: '⇧⌘R', onClick: () => void sendToReplay(r.id) },
     { label: 'Send to Intruder', onClick: () => void sendToIntruder(r.id) },
@@ -55,6 +67,20 @@ export function requestMenuItems(r: NetworkRequest): MenuItem[] {
     { label: 'Compare With…', onClick: () => openComparePicker({ kind: 'request', id: r.id }) },
     { label: 'Add to Finding…', onClick: () => saveRequest(r) },
     { label: 'Add to Note…', onClick: () => addRequestToNote(r) },
+    { separator: true },
+    { heading: 'Highlight & Note' },
+    ...TAG_COLORS.map((c) => ({
+      label: `${r.tagColor === c.id ? '✓ ' : '   '}Highlight ${c.label}`,
+      onClick: () => annotate({ color: r.tagColor === c.id ? null : c.id })
+    })),
+    ...(r.tagColor ? [{ label: '   Clear Highlight', onClick: () => annotate({ color: null }) }] : []),
+    {
+      label: r.note ? 'Edit Inline Note…' : 'Add Inline Note…',
+      onClick: () => {
+        const next = window.prompt('Inline note for this request (blank to clear):', r.note ?? '')
+        if (next !== null) annotate({ note: next })
+      }
+    },
     { separator: true },
     { label: 'Open in Browser', disabled: r.method !== 'GET', onClick: () => actions.openInBrowser(r) },
     { label: 'Copy URL', onClick: () => void actions.copyUrl(r) },

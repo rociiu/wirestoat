@@ -5,6 +5,8 @@ import { randomId } from '@/lib/id'
 import { isResponseAction, RULE_PRESETS, type Rule, type RuleAction, type RuleActionType } from '@shared/rules'
 import { DEFAULT_IDENTITY_CONFIG, type BodyQueryAuthRule, type CrossOriginAuthMap, type IdentityConfig } from '@shared/identity'
 import { DEFAULT_OAST_CONFIG, type OastConfig } from '@shared/oast'
+import { useProxy } from '@/proxyStore'
+import { applyTheme, loadTheme, type ThemeMode } from '@/lib/theme'
 import type { NetworkSettings as NetworkSettingsModel } from '@shared/types'
 import { DEFAULT_NETWORK_SETTINGS } from '@shared/importExport'
 import { useEffect, useState } from 'react'
@@ -25,6 +27,7 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
   { id: 'rules', label: 'Rules', hint: 'Rewrite outgoing & live requests' },
   { id: 'network', label: 'Network', hint: 'Upstream proxy, TLS, HTTP/2' },
   { id: 'oast', label: 'OAST', hint: 'BYO callback / webhook monitor' },
+  { id: 'appearance', label: 'Appearance', hint: 'Dark / Light theme' },
   { id: 'project', label: 'Project', hint: 'Name and local data' }
 ]
 
@@ -517,9 +520,19 @@ function RulesSettings() {
 
 function NetworkSettingsPanel() {
   const notify = useUi((s) => s.notify)
+  const proxy = useProxy()
   const [saved, setSaved] = useState<NetworkSettingsModel>(DEFAULT_NETWORK_SETTINGS)
   const [draft, setDraft] = useState<NetworkSettingsModel>(DEFAULT_NETWORK_SETTINGS)
+  const [proxyHost, setProxyHost] = useState(proxy.host)
+  const [proxyPort, setProxyPort] = useState(String(proxy.port))
+  const [mitmTls, setMitmTls] = useState(proxy.mitmTls)
   const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    setProxyHost(proxy.host)
+    setProxyPort(String(proxy.port))
+    setMitmTls(proxy.mitmTls)
+  }, [proxy.host, proxy.port, proxy.mitmTls])
 
   useEffect(() => {
     let live = true
@@ -604,6 +617,64 @@ function NetworkSettingsPanel() {
         <span className="grow" />
         <button className="btn sm primary" disabled={!dirty} onClick={() => void save()}>
           Save
+        </button>
+      </div>
+
+      <div className="id-adv" style={{ marginTop: 12 }}>
+        <div className="id-subhead" style={{ marginTop: 0 }}>
+          <span className="strong">Local HTTP/HTTPS Developer Proxy</span>
+          <button
+            className={`tb-toggle${proxy.running ? ' az-live' : ''}`}
+            onClick={() =>
+              void proxy.setConfig({
+                enabled: !proxy.running,
+                host: proxyHost.trim() || '127.0.0.1',
+                port: Number(proxyPort) || 8080,
+                mitmTls
+              })
+            }
+          >
+            <span className={`dot${proxy.running ? ' live' : ' off'}`} />
+            {proxy.running ? `Listening :${proxy.port}` : 'Start Proxy'}
+          </button>
+        </div>
+        <p className="muted small">
+          Optional local listener (off by default) to capture external CLI tools (<code>curl -x http://{proxyHost}:{proxyPort}</code>) or mobile
+          devices into Traffic tagged with a <code>Proxy</code> pill.
+        </p>
+        <div className="rule-action">
+          <input className="input sm mono" value={proxyHost} onChange={(e) => setProxyHost(e.target.value)} placeholder="127.0.0.1" spellCheck={false} />
+          <input className="input sm mono" style={{ width: 90, flex: 'none' }} type="number" min={1024} max={65535} value={proxyPort} onChange={(e) => setProxyPort(e.target.value)} />
+          <label className="check-sm" title="Decrypt HTTPS CONNECT traffic using a locally generated Tracebit Dev CA certificate">
+            <input type="checkbox" checked={mitmTls} onChange={(e) => setMitmTls(e.target.checked)} /> HTTPS MITM (Local CA)
+          </label>
+          <button className="btn sm" onClick={() => void proxy.exportCa()} title="Generate and export local CA certificate (.pem) for curl/iOS/Android">
+            Export CA (.pem)…
+          </button>
+        </div>
+        {proxy.error && <div className="notice err">{proxy.error}</div>}
+      </div>
+    </>
+  )
+}
+
+function AppearanceSettingsPanel() {
+  const [theme, setTheme] = useState<ThemeMode>(() => loadTheme())
+  const choose = (next: ThemeMode) => {
+    setTheme(next)
+    applyTheme(next)
+  }
+  return (
+    <>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Choose how Tracebit looks. Theme preference is saved locally and applies immediately across all workspaces.
+      </p>
+      <div className="seg" style={{ alignSelf: 'flex-start' }}>
+        <button className={`btn sm${theme === 'dark' ? ' primary' : ''}`} onClick={() => choose('dark')}>
+          Dark
+        </button>
+        <button className={`btn sm${theme === 'light' ? ' primary' : ''}`} onClick={() => choose('light')}>
+          Light
         </button>
       </div>
     </>
@@ -751,6 +822,7 @@ export function Settings({ section }: { section: SettingsSection }) {
           {section === 'rules' && <RulesSettings />}
           {section === 'network' && <NetworkSettingsPanel />}
           {section === 'oast' && <OastSettingsPanel />}
+          {section === 'appearance' && <AppearanceSettingsPanel />}
           {section === 'project' && <ProjectSettings />}
         </section>
       </div>

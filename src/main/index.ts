@@ -43,7 +43,7 @@ function createWindow(): void {
   })
 
   const db = new TracebitDb(join(app.getPath('userData'), 'tracebit.db'))
-  controller = new Controller(db, ui)
+  controller = new Controller(db, ui, undefined, join(app.getPath('userData'), 'ca'))
   registerIpc(ui, controller)
   const c = controller
   installMenu({

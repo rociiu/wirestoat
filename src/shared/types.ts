@@ -175,6 +175,27 @@ export interface NetworkRequest {
   /** Id of the previous hop when this request is the target of a redirect. */
   redirectedFrom?: string
   inScope: boolean
+  /** Where this request originated (default: browser). */
+  source?: 'browser' | 'proxy' | 'import'
+  /** Optional user highlight color tag on Traffic rows. */
+  tagColor?: RequestColorTag
+  /** Optional inline analyst note attached to this request. */
+  note?: string
+}
+
+export type RequestColorTag = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple'
+
+export interface LocalProxyConfig {
+  enabled: boolean
+  host: string
+  port: number
+  mitmTls: boolean
+}
+
+export interface LocalProxyState extends LocalProxyConfig {
+  running: boolean
+  caPath?: string
+  error?: string | null
 }
 
 /** Explicit connection destination decoupled from the HTTP Host header. */
@@ -480,6 +501,9 @@ export interface WsFrame {
 export const FINDING_STATUSES = ['Investigating', 'Confirmed', 'False Positive', 'Informational', 'Resolved'] as const
 export type FindingStatus = (typeof FINDING_STATUSES)[number]
 
+export const FINDING_SEVERITIES = ['Critical', 'High', 'Medium', 'Low', 'Informational'] as const
+export type FindingSeverity = (typeof FINDING_SEVERITIES)[number]
+
 /**
  * A piece of evidence. `summary` is stored with it so the finding stays readable
  * after the underlying request or attempt is gone.
@@ -547,6 +571,14 @@ export interface Finding {
   projectId: string
   title: string
   status: FindingStatus
+  severity?: FindingSeverity
+  cvssScore?: number
+  cvssVector?: string
+  cwe?: string
+  asset?: string
+  steps?: string
+  impact?: string
+  remediation?: string
   notes: string
   tags: string[]
   evidence: Evidence[]

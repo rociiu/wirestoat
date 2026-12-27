@@ -88,9 +88,11 @@ const Row = memo(function Row({
       case 'path':
         return (
           <span key={id} className="c-path">
+            {req.source === 'proxy' && <span className="src-pill" title="Captured via Local Proxy">Proxy</span>}
             <span className="p">{req.path}</span>
             {req.query && <span className="q">?{req.query}</span>}
             {showHost && <span className="h">{req.host}</span>}
+            {req.note && <span className="note-pill" title={req.note}>✎ {req.note}</span>}
           </span>
         )
       case 'status':
@@ -116,7 +118,7 @@ const Row = memo(function Row({
   }
   return (
     <div
-      className={`req-row ${statusClass(req)}${selected ? ' selected' : ''}${req.inScope ? '' : ' out-scope'}`}
+      className={`req-row ${statusClass(req)}${selected ? ' selected' : ''}${req.inScope ? '' : ' out-scope'}${req.tagColor ? ` tag-${req.tagColor}` : ''}`}
       style={{ gridTemplateColumns: template(cols) }}
       onMouseDown={(e) => e.button === 0 && onSelect(req.id)}
       onContextMenu={(e) => {
@@ -124,7 +126,7 @@ const Row = memo(function Row({
         onSelect(req.id)
         onContext(req.id, e.clientX, e.clientY)
       }}
-      title={`${req.method} ${req.url}`}
+      title={`${req.method} ${req.url}${req.note ? `\nNote: ${req.note}` : ''}`}
     >
       {cols.map((c) => cell(c.id))}
     </div>

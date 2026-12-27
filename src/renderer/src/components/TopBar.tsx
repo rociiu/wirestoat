@@ -7,6 +7,8 @@ import { useNet } from '@/netStore'
 import { useIntercept } from '@/interceptStore'
 import { authzBypassCount, useAuthz } from '@/authzStore'
 import { useOast } from '@/oastStore'
+import { useProxy } from '@/proxyStore'
+import { formatShortcut } from '@/lib/theme'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
 import { compactCount } from './Sidebar'
@@ -149,6 +151,22 @@ function OastChip() {
   )
 }
 
+function ProxyChip() {
+  const { running, host, port } = useProxy()
+  const openSettings = useUi((s) => s.openSettings)
+  if (!running) return null
+  return (
+    <button
+      className="tb-state no-drag az-live"
+      onClick={() => openSettings('network')}
+      title={`Local HTTP/HTTPS developer proxy listening on ${host}:${port}`}
+    >
+      <span className="dot live" />
+      Proxy :{port}
+    </button>
+  )
+}
+
 /** Persistent testing state and layout. Capture is state, not a destination. */
 export function TopBar() {
   const { workspaceTab, browserShown, browserDock, toggleBrowser, setLayout, showWorkspace, setPaletteOpen, browserDetached, toggleBrowserDetached } = useUi()
@@ -167,13 +185,14 @@ export function TopBar() {
       </button>
       <InterceptToggle />
       <AuthzChip />
+      <ProxyChip />
       <OastChip />
       <ScopeFilter />
       <SiteFilter />
       <span className="grow" />
       <button className="tb-select no-drag" onClick={() => setPaletteOpen(true)} title="Search and run any command">
         <Icon name="search" size={12} />
-        Search <span className="kbd">⌘K</span>
+        Search <span className="kbd">{formatShortcut('⌘K')}</span>
       </button>
       {!browserOnly && !browserDetached && (
         <div className="seg no-drag" role="group" aria-label="Browser position">

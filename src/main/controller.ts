@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { BaseWindow, dialog, session as electronSession, type BrowserWindow, type Session, type WebContents } from 'electron'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import type {
   AppSnapshot,
   BodyMatch,
@@ -9,11 +11,14 @@ import type {
   CookieInfo,
   DomStorageSnapshot,
   EvidenceInput,
+  LocalProxyConfig,
+  LocalProxyState,
   NetworkRequest,
   NetworkSettings,
   IdentityAuthPreview,
   IntruderConfig,
   IntruderResult,
+  RequestColorTag,
   ReplayAttempt,
   ReplayRequest,
   ReplayRequestSnapshot,
@@ -65,6 +70,8 @@ import {
 import { resolveRequest, substitute, type EnvVar } from '@shared/env'
 import { applyResponseRules, applyRules, hasLiveRequestRules, hasLiveResponseRules, liveRules, type Rule } from '@shared/rules'
 import { DEFAULT_NETWORK_SETTINGS, parseHar } from '@shared/importExport'
+import { parseOpenApi } from '@shared/openapi'
+import { findingToMarkdown } from '@shared/notebook'
 import type { Note, NoteLinkInput } from '@shared/types'
 import {
   applyPayloadProcessors,
@@ -96,6 +103,7 @@ import { TrafficStore } from './capture/trafficStore'
 import { TracebitDb } from './db/database'
 import { NodeHttpEngine, type HttpEngine } from './replay/engine'
 import { WsClientManager } from './replay/wsClient'
+import { LocalProxyServer } from './proxy/localProxy'
 import { runDecoderStep, signJwtHs256, verifyJwtHs256 } from './decoder/crypto'
 import { ByteLru } from './util/lru'
 import { Workspace } from './workspace'
@@ -118,6 +126,7 @@ export class Controller {
   readonly auth: AuthTracker
   readonly ws: WsFrameStore
   readonly wsClient: WsClientManager
+  readonly localProxy: LocalProxyServer
   private captures = new Map<string, TabCapture>()
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
   /** The one in-flight Intruder run, if any. Only one runs at a time. */
@@ -145,7 +154,8 @@ export class Controller {
   constructor(
     readonly db: TracebitDb,
     private ui: BrowserWindow,
-    private engine: HttpEngine = new NodeHttpEngine()
+    private engine: HttpEngine = new NodeHttpEngine(),
+    caDir = join(tmpdir(), 'tracebit-ca')
   ) {
     this.workspace = new Workspace(db)
     this.traffic = new TrafficStore({
@@ -159,6 +169,18 @@ export class Controller {
     })
     this.ws.reset(db.listWsFrames(this.workspace.project.id))
     this.wsClient = new WsClientManager((ev) => this.send(CH.wsClient, ev))
+    this.localProxy = new LocalProxyServer(caDir, {
+      defaultSessionId: () => this.workspace.defaultSession().id,
+      isInScope: this.inScope,
+      ignoreTlsErrors: () => this.networkSettings().ignoreTlsErrors,
+      onRequest: (req, body) => {
+        if (body) this.bodies.set(req.id, body, Buffer.byteLength(body.body))
+        this.traffic.upsert(req)
+        this.auth.observe(req)
+        this.maybeQueueAutoAuthz(req)
+      },
+      onStateChange: (state) => this.send(CH.proxy, state)
+    })
     this.auth = new AuthTracker(
       (sessionId, host, changed, at) => this.db.saveSeenAuth(sessionId, host, changed, at),
       () => this.identityConfig().customAuthHeaders
@@ -830,11 +852,54 @@ export class Controller {
     })
     for (const [id, b] of bodies) this.bodies.set(id, b, Buffer.byteLength(b.body))
     for (const r of requests) {
-      this.traffic.upsert(r)
-      this.auth.observe(r)
+      const tagged: NetworkRequest = { ...r, source: 'import' }
+      this.traffic.upsert(tagged)
+      this.auth.observe(tagged)
     }
     this.traffic.flushNow()
     return { count: requests.length }
+  }
+
+  /** Set or clear a highlight color tag and/or inline note on a captured request. */
+  setRequestAnnotation(id: string, patch: { color?: RequestColorTag | null; note?: string }): NetworkRequest | null {
+    const req = this.traffic.get(id)
+    if (!req) return null
+    const validColors = new Set<RequestColorTag>(['red', 'orange', 'yellow', 'green', 'blue', 'purple'])
+    const nextColor =
+      patch.color === null ? undefined : patch.color && validColors.has(patch.color) ? patch.color : req.tagColor
+    const nextNote = patch.note !== undefined ? (patch.note.trim() ? patch.note.trim().slice(0, 500) : undefined) : req.note
+    const updated: NetworkRequest = { ...req, tagColor: nextColor, note: nextNote }
+    this.traffic.upsert(updated)
+    this.traffic.flushNow()
+    return updated
+  }
+
+  // ---- local developer proxy ------------------------------------------------
+
+  proxyState(): LocalProxyState {
+    return this.localProxy.state()
+  }
+
+  async setProxyConfig(patch: Partial<LocalProxyConfig>): Promise<LocalProxyState> {
+    const cur = this.localProxy.state()
+    return this.localProxy.applyConfig({
+      enabled: patch.enabled ?? cur.enabled,
+      host: patch.host ?? cur.host,
+      port: patch.port ?? cur.port,
+      mitmTls: patch.mitmTls ?? cur.mitmTls
+    })
+  }
+
+  async exportProxyCa(): Promise<{ path: string } | null> {
+    const { certPem } = await this.localProxy.ensureCa()
+    const res = await dialog.showSaveDialog(this.ui, {
+      title: 'Export Tracebit Local CA Certificate',
+      defaultPath: 'tracebit-local-ca.pem',
+      filters: [{ name: 'PEM Certificate', extensions: ['pem', 'crt'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    await writeFile(res.filePath, certPem, 'utf8')
+    return { path: res.filePath }
   }
 
   // ---- observations & body search ---------------------------------------------
@@ -1019,18 +1084,53 @@ export class Controller {
     return this.oastState()
   }
 
-  /** Response bodies still cached in memory that contain `query` (case-insensitive). */
-  searchBodies(query: string, limit = 20): BodyMatch[] {
-    const q = query.trim().toLowerCase()
-    if (q.length < 3) return []
+  /** Search response headers and cached response bodies (plain text or `/regex/flags`). */
+  searchBodies(query: string, limit = 30): BodyMatch[] {
+    const trimmed = query.trim()
+    if (trimmed.length < 3) return []
+    let regex: RegExp | null = null
+    const rm = trimmed.match(/^\/(.+)\/([gimsuy]*)$/)
+    if (rm) {
+      try {
+        regex = new RegExp(rm[1], rm[2].includes('i') ? rm[2] : `${rm[2]}i`)
+      } catch {
+        return []
+      }
+    }
+    const lower = trimmed.toLowerCase()
     const out: BodyMatch[] = []
+    const seen = new Set<string>()
+    const testText = (text: string): string | null => {
+      if (regex) {
+        const m = regex.exec(text)
+        if (!m) return null
+        const start = Math.max(0, m.index - 40)
+        return `${start ? '…' : ''}${text.slice(start, m.index + m[0].length + 60).replace(/\s+/g, ' ')}`
+      }
+      const i = text.toLowerCase().indexOf(lower)
+      if (i === -1) return null
+      const start = Math.max(0, i - 40)
+      return `${start ? '…' : ''}${text.slice(start, i + lower.length + 60).replace(/\s+/g, ' ')}`
+    }
+
     for (const [id, b] of this.bodies.entries()) {
       if (b.base64Encoded || !this.traffic.get(id)) continue
-      const i = b.body.toLowerCase().indexOf(q)
-      if (i === -1) continue
-      const start = Math.max(0, i - 40)
-      out.push({ requestId: id, snippet: `${start ? '…' : ''}${b.body.slice(start, i + q.length + 60).replace(/\s+/g, ' ')}` })
-      if (out.length >= limit) break
+      const snip = testText(b.body)
+      if (snip) {
+        seen.add(id)
+        out.push({ requestId: id, snippet: snip })
+        if (out.length >= limit) return out
+      }
+    }
+    for (const req of this.traffic.all()) {
+      if (seen.has(req.id)) continue
+      const hdrText = [...req.headers, ...(req.response?.headers ?? [])].map(([k, v]) => `${k}: ${v}`).join('\n')
+      const snip = testText(hdrText)
+      if (snip) {
+        seen.add(req.id)
+        out.push({ requestId: req.id, snippet: `[Header] ${snip}` })
+        if (out.length >= limit) return out
+      }
     }
     return out
   }
@@ -1179,6 +1279,62 @@ export class Controller {
     const evidence = await this.preserveEvidence(input)
     if (this.workspace.project.id !== projectId) throw new Error('Project changed while evidence was being saved')
     return this.db.addEvidence(id, evidence)
+  }
+
+  /** Export a finding as a folder bundle (`report.md` + embedded screenshots) with optional credential/PII redaction. */
+  async exportFindingBundle(id: string, opts?: { redact?: boolean; targetDir?: string }): Promise<{ dir: string; files: string[] } | null> {
+    const f = this.db.getFinding(id)
+    if (!f || f.projectId !== this.workspace.project.id) throw new Error('Finding not found in this project')
+    let parentDir = opts?.targetDir
+    if (!parentDir) {
+      const res = await dialog.showOpenDialog(this.ui, {
+        title: 'Choose folder for exported report bundle',
+        properties: ['openDirectory', 'createDirectory']
+      })
+      if (res.canceled || !res.filePaths[0]) return null
+      parentDir = res.filePaths[0]
+    }
+    const slug = f.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'finding'
+    const bundleDir = join(parentDir, `${slug}-report`)
+    await mkdir(bundleDir, { recursive: true })
+    const screenshotFiles = new Map<string, string>()
+    const files: string[] = []
+    let shotNum = 0
+    for (const ev of f.evidence) {
+      if (ev.kind !== 'screenshot') continue
+      const m = ev.dataUrl.match(/^data:image\/(jpeg|png);base64,(.+)$/)
+      if (!m) continue
+      const ext = m[1] === 'png' ? 'png' : 'jpg'
+      const filename = `screenshot-${++shotNum}.${ext}`
+      await writeFile(join(bundleDir, filename), Buffer.from(m[2], 'base64'))
+      screenshotFiles.set(ev.id, filename)
+      files.push(filename)
+    }
+    const md = findingToMarkdown(f, { redact: opts?.redact !== false, screenshotFiles })
+    await writeFile(join(bundleDir, 'report.md'), md, 'utf8')
+    files.unshift('report.md')
+    return { dir: bundleDir, files }
+  }
+
+  /** Import an OpenAPI 3.x or Swagger 2.0 JSON file into Repeater requests. */
+  async importOpenApi(): Promise<{ replays: ReplayRequest[] } | null> {
+    const res = await dialog.showOpenDialog(this.ui, {
+      title: 'Import OpenAPI / Swagger JSON',
+      properties: ['openFile'],
+      filters: [{ name: 'OpenAPI JSON', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    let raw: unknown
+    try {
+      raw = JSON.parse(await readFile(res.filePaths[0], 'utf8'))
+    } catch {
+      throw new Error('Could not read that file as JSON.')
+    }
+    const items = parseOpenApi(raw)
+    if (!items.length) throw new Error('No HTTP operations found in this OpenAPI document.')
+    const projectId = this.workspace.project.id
+    const replays = items.map((it) => this.db.createReplay(projectId, it.name, it.request))
+    return { replays }
   }
 
   // ---- replay ----------------------------------------------------------------
@@ -2068,10 +2224,15 @@ export class Controller {
       'traffic.getPostData': (id) => this.getPostData(str(id, 'id')),
       'traffic.clear': (tabId) => this.clearTraffic(typeof tabId === 'string' ? tabId : undefined),
       'traffic.importHar': () => this.importHar(),
+      'traffic.setAnnotation': (id, patch) => this.setRequestAnnotation(str(id, 'id'), (patch ?? {}) as { color?: RequestColorTag | null; note?: string }),
+      'proxy.state': () => this.proxyState(),
+      'proxy.setConfig': (patch) => this.setProxyConfig((patch ?? {}) as Partial<LocalProxyConfig>),
+      'proxy.exportCa': () => this.exportProxyCa(),
 
       'replay.create': (opts) => this.createReplay(opts ?? {}),
       'replay.update': (id, patch) => this.db.updateReplay(str(id, 'id'), patch ?? {}),
       'replay.remove': (id) => this.db.removeReplay(str(id, 'id')),
+      'replay.importOpenApi': () => this.importOpenApi(),
       'env.get': () => this.env(),
       'env.set': (vars) => this.db.setEnv(this.workspace.project.id, vars as EnvVar[]),
       'rules.get': () => this.rules(),
@@ -2150,6 +2311,7 @@ export class Controller {
       'notebook.addEvidence': (id, evidence) => this.addFindingEvidence(str(id, 'id'), evidence),
       'notebook.removeEvidence': (id, evidenceId) => this.db.removeEvidence(str(id, 'id'), str(evidenceId, 'evidenceId')),
       'notebook.remove': (id) => this.db.removeFinding(str(id, 'id')),
+      'notebook.exportBundle': (id, opts) => this.exportFindingBundle(str(id, 'id'), opts ?? undefined),
       'notes.list': () => this.db.listNotes(this.workspace.project.id),
       'notes.create': (title, links) =>
         this.db.createNote(this.workspace.project.id, str(title, 'title'), Array.isArray(links) ? links.map((l) => this.checkNoteLink(l)) : []),
@@ -2176,6 +2338,7 @@ export class Controller {
     this.cancelAllAuthz()
     this.stopOastPoller()
     this.wsClient.closeAll()
+    void this.localProxy.stop()
     this.traffic.flushNow()
     this.ws.flushNow()
     this.tabs.closeAll()

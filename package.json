@@ -10,6 +10,8 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "package": "electron-vite build && electron-builder --mac --dir",
+    "package:linux": "electron-vite build && electron-builder --linux --dir",
+    "package:win": "electron-vite build && electron-builder --win --dir",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -53,6 +55,19 @@
       "icon": "build/icon.png",
       "identity": null,
       "hardenedRuntime": false
+    },
+    "linux": {
+      "category": "Development",
+      "target": [
+        "AppImage",
+        "dir"
+      ]
+    },
+    "win": {
+      "target": [
+        "portable",
+        "dir"
+      ]
     },
     "asar": true
   },

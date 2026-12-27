@@ -4,7 +4,8 @@ import type { NetworkRequest } from '@shared/types'
 import { activeTab, useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useNet } from '@/netStore'
-import { newBlankReplay, openReplayAs, replayAsFromRequest, sendToReplay, useReplay } from '@/replayStore'
+import { newBlankReplay, openReplayAs, replayAsFromRequest, sendToReplay, useReplay, ipcMessage } from '@/replayStore'
+import { formatShortcut } from '@/lib/theme'
 import { changeProject } from '@/lib/snapshot'
 import { saveRequest } from '@/lib/evidence'
 import { useNotebook } from '@/notebookStore'
@@ -92,6 +93,21 @@ function commands(): Command[] {
     },
     { group: 'Repeater', label: 'New blank Repeater request', run: () => void newBlankReplay() },
     { group: 'Repeater', label: 'Import cURL into Repeater…', run: () => ui.openDialog({ kind: 'importCurl' }) },
+    {
+      group: 'Repeater',
+      label: 'Import OpenAPI / Swagger JSON…',
+      detail: 'Create Repeater requests from an OpenAPI spec',
+      run: () =>
+        void window.tracebit.replay
+          .importOpenApi()
+          .then((res) => {
+            if (!res) return
+            for (const r of res.replays) useReplay.getState().add(r)
+            ui.showWorkspace('replay', 'requests')
+            ui.notify(`Imported ${res.replays.length} OpenAPI operation(s) into Repeater`)
+          })
+          .catch((e) => ui.notify(ipcMessage(e)))
+    },
     ...(useReplay.getState().activeId
       ? [{ group: 'Repeater', label: 'Replay As…', detail: 'Current Repeater tab, once per identity', run: () => openReplayAs(useReplay.getState().activeId!) }]
       : []),
@@ -104,6 +120,7 @@ function commands(): Command[] {
     { group: 'Project', label: 'Rules…', detail: 'Rewrite outgoing requests', run: () => ui.openSettings('rules') },
     { group: 'Project', label: 'Network & Proxy…', detail: 'Upstream proxy, TLS, HTTP/2', run: () => ui.openSettings('network') },
     { group: 'Project', label: 'OAST Settings…', detail: 'BYO callback / webhook monitor', run: () => ui.openSettings('oast') },
+    { group: 'Project', label: 'Appearance / Theme…', detail: 'Switch between Dark and Light mode', run: () => ui.openSettings('appearance') },
 
     ...ui.sessions
       .filter((s) => s.id !== identity?.id)
@@ -338,7 +355,7 @@ function PaletteDialog() {
                 <button className={`pal-item${i === index ? ' on' : ''}`} onMouseMove={() => i !== index && setIndex(i)} onClick={() => run(c)}>
                   <span className="pal-label">{c.label}</span>
                   {c.detail && <span className="pal-detail">{c.detail}</span>}
-                  {c.hint && <span className="kbd">{c.hint}</span>}
+                  {c.hint && <span className="kbd">{formatShortcut(c.hint)}</span>}
                 </button>
               </div>
             )

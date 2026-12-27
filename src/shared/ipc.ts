@@ -28,10 +28,13 @@ import type {
   IntruderProgress,
   IntruderRun,
   IntruderRunSummary,
+  LocalProxyConfig,
+  LocalProxyState,
   NetworkRequest,
   NetworkSettings,
   Project,
   ProjectStats,
+  RequestColorTag,
   Sequence,
   SequenceOptions,
   SequenceRunRecord,
@@ -106,6 +109,14 @@ export interface TracebitApi {
     searchBodies(query: string): Promise<BodyMatch[]>
     /** Import a HAR 1.2 archive via native file dialog. Returns count imported, or null if cancelled. */
     importHar(): Promise<{ count: number } | null>
+    /** Set or clear a Traffic row highlight color tag and/or inline note. */
+    setAnnotation(id: string, patch: { color?: RequestColorTag | null; note?: string }): Promise<NetworkRequest | null>
+  }
+  proxy: {
+    state(): Promise<LocalProxyState>
+    setConfig(patch: Partial<LocalProxyConfig>): Promise<LocalProxyState>
+    /** Export the local CA certificate (.pem) via save dialog. */
+    exportCa(): Promise<{ path: string } | null>
   }
   graphql: {
     /** Run standard GraphQL Introspection against an in-scope endpoint. */
@@ -132,6 +143,8 @@ export interface TracebitApi {
     attempts(id: string): Promise<ReplayAttempt[]>
     /** Replay As: one attempt per identity (null = no credentials). */
     sendAs(id: string, request: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]>
+    /** Import OpenAPI 3.x / Swagger 2.0 JSON into Repeater tabs. */
+    importOpenApi(): Promise<{ replays: ReplayRequest[] } | null>
   }
   intruder: {
     /** Start a run; results stream back over `on.intruder`. Returns the run id. */
@@ -229,12 +242,17 @@ export interface TracebitApi {
   notebook: {
     list(): Promise<Finding[]>
     create(title: string, evidence?: EvidenceInput[]): Promise<Finding>
-    update(id: string, patch: Partial<Pick<Finding, 'title' | 'status' | 'notes' | 'tags'>>): Promise<Finding | undefined>
+    update(
+      id: string,
+      patch: Partial<Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>>
+    ): Promise<Finding | undefined>
     addEvidence(id: string, evidence: EvidenceInput): Promise<Finding | undefined>
     removeEvidence(id: string, evidenceId: string): Promise<Finding | undefined>
     remove(id: string): Promise<void>
     /** JPEG of the tab's page, or null for blank / non-http tabs. */
     screenshot(tabId: string): Promise<{ dataUrl: string; url: string } | null>
+    /** Export finding as a folder bundle containing report.md + screenshot image files (with optional redaction). */
+    exportBundle(id: string, opts?: { redact?: boolean }): Promise<{ dir: string; files: string[] } | null>
   }
   storage: {
     cookies(tabId: string, all?: boolean): Promise<CookieInfo[]>
@@ -258,6 +276,7 @@ export interface TracebitApi {
     authz(cb: (state: AuthzState) => void): () => void
     domMonitor(cb: (state: DomMonitorState) => void): () => void
     oast(cb: (state: OastState) => void): () => void
+    proxy(cb: (state: LocalProxyState) => void): () => void
   }
 }
 
@@ -287,7 +306,8 @@ export const CH = {
   sequence: 'tracebit:sequence',
   authz: 'tracebit:authz',
   domMonitor: 'tracebit:domMonitor',
-  oast: 'tracebit:oast'
+  oast: 'tracebit:oast',
+  proxy: 'tracebit:proxy'
 } as const
 
 /** Request/response methods exposed through the preload bridge (allow-list). */
@@ -298,11 +318,12 @@ export const INVOKE_METHODS = [
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
   'tab.reload', 'tab.stop', 'tab.setSession',
-  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.jsRecon', 'traffic.searchBodies', 'traffic.importHar',
+  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.jsRecon', 'traffic.searchBodies', 'traffic.importHar', 'traffic.setAnnotation',
+  'proxy.state', 'proxy.setConfig', 'proxy.exportCa',
   'graphql.introspect',
   'domMonitor.state', 'domMonitor.setEnabled', 'domMonitor.clear',
   'oast.state', 'oast.setConfig', 'oast.generate', 'oast.poll', 'oast.clear',
-  'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.cancel', 'replay.attempts', 'replay.sendAs',
+  'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.cancel', 'replay.attempts', 'replay.sendAs', 'replay.importOpenApi',
   'intruder.start', 'intruder.stop', 'intruder.runs', 'intruder.run', 'intruder.deleteRun', 'intruder.loadListFile',
   'decoder.runStep', 'decoder.signJwtHs256', 'decoder.verifyJwtHs256',
   'wsClient.list', 'wsClient.frames', 'wsClient.connect', 'wsClient.send', 'wsClient.close',
@@ -317,7 +338,7 @@ export const INVOKE_METHODS = [
   'identity.preview', 'identity.getConfig', 'identity.setConfig',
   'authz.state', 'authz.setConfig', 'authz.clear', 'authz.retest', 'authz.testRequest',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
-  'notebook.remove', 'notebook.screenshot',
+  'notebook.remove', 'notebook.screenshot', 'notebook.exportBundle',
   'notes.list', 'notes.create', 'notes.update', 'notes.addLink', 'notes.removeLink', 'notes.remove',
   'storage.cookies', 'storage.setCookie', 'storage.removeCookie', 'storage.domStorage', 'storage.extended',
   'storage.setItem', 'storage.removeItem'

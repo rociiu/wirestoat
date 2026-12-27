@@ -35,7 +35,7 @@ import { sanitizeNetworkSettings } from '@shared/importExport'
 import { remapExport, sanitizeExport, EXPORT_VERSION, type ProjectExport } from '@shared/transfer'
 import { sanitizeSteps } from '@shared/sequence'
 import type { Sequence, SequenceOptions, SequenceRunRecord, SequenceStep, WsFrame } from '@shared/types'
-import { FINDING_STATUSES, MAX_STORED_BODY_BYTES } from '@shared/types'
+import { FINDING_SEVERITIES, FINDING_STATUSES, MAX_STORED_BODY_BYTES, type FindingSeverity } from '@shared/types'
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -147,6 +147,8 @@ export class TracebitDb {
     if (!cols.has('applied_rules')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN applied_rules TEXT')
     const seqCols = new Set(this.all('PRAGMA table_info(sequences)').map((r) => r.name as string))
     if (!seqCols.has('options')) this.db.exec('ALTER TABLE sequences ADD COLUMN options TEXT')
+    const findCols = new Set(this.all('PRAGMA table_info(findings)').map((r) => r.name as string))
+    if (!findCols.has('report_meta')) this.db.exec('ALTER TABLE findings ADD COLUMN report_meta TEXT')
     if (!this.getMeta('complete-request-bodies')) {
       // Old bodies at the old limit may have been silently shortened. Fail closed.
       for (const row of this.all('SELECT id, data FROM requests')) {
@@ -897,18 +899,54 @@ export class TracebitDb {
     return f
   }
 
-  updateFinding(id: string, patch: Partial<Pick<Finding, 'title' | 'status' | 'notes' | 'tags'>>): Finding | undefined {
+  updateFinding(
+    id: string,
+    patch: Partial<Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>>
+  ): Finding | undefined {
     const f = this.getFinding(id)
     if (!f) return undefined
+    const severity: FindingSeverity | undefined =
+      patch.severity !== undefined
+        ? (FINDING_SEVERITIES as readonly string[]).includes(patch.severity)
+          ? patch.severity
+          : undefined
+        : f.severity
     const next: Finding = {
       ...f,
       title: patch.title !== undefined ? patch.title.trim() || f.title : f.title,
       status: patch.status && (FINDING_STATUSES as readonly string[]).includes(patch.status) ? patch.status : f.status,
+      severity,
+      cvssScore: patch.cvssScore !== undefined ? patch.cvssScore : f.cvssScore,
+      cvssVector: patch.cvssVector !== undefined ? patch.cvssVector : f.cvssVector,
+      cwe: patch.cwe !== undefined ? patch.cwe : f.cwe,
+      asset: patch.asset !== undefined ? patch.asset : f.asset,
+      steps: patch.steps !== undefined ? patch.steps : f.steps,
+      impact: patch.impact !== undefined ? patch.impact : f.impact,
+      remediation: patch.remediation !== undefined ? patch.remediation : f.remediation,
       notes: patch.notes ?? f.notes,
       tags: patch.tags ? [...new Set(patch.tags.map((t) => t.trim()).filter(Boolean))] : f.tags,
       updatedAt: Date.now()
     }
-    this.run('UPDATE findings SET title = ?, status = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?', next.title, next.status, next.notes, JSON.stringify(next.tags), next.updatedAt, id)
+    const meta = {
+      severity: next.severity,
+      cvssScore: next.cvssScore,
+      cvssVector: next.cvssVector,
+      cwe: next.cwe,
+      asset: next.asset,
+      steps: next.steps,
+      impact: next.impact,
+      remediation: next.remediation
+    }
+    this.run(
+      'UPDATE findings SET title = ?, status = ?, notes = ?, tags = ?, report_meta = ?, updated_at = ? WHERE id = ?',
+      next.title,
+      next.status,
+      next.notes,
+      JSON.stringify(next.tags),
+      JSON.stringify(meta),
+      next.updatedAt,
+      id
+    )
     return next
   }
 
@@ -1029,11 +1067,27 @@ function withEvidenceId(e: EvidenceInput, at: number): Evidence {
 }
 
 function toFinding(r: Row): Finding {
+  let meta: Record<string, unknown> = {}
+  if (typeof r.report_meta === 'string' && r.report_meta) {
+    try {
+      meta = JSON.parse(r.report_meta) as Record<string, unknown>
+    } catch {
+      /* ignore */
+    }
+  }
   return {
     id: r.id as string,
     projectId: r.project_id as string,
     title: r.title as string,
     status: r.status as FindingStatus,
+    ...(typeof meta.severity === 'string' ? { severity: meta.severity as FindingSeverity } : {}),
+    ...(typeof meta.cvssScore === 'number' ? { cvssScore: meta.cvssScore } : {}),
+    ...(typeof meta.cvssVector === 'string' ? { cvssVector: meta.cvssVector } : {}),
+    ...(typeof meta.cwe === 'string' ? { cwe: meta.cwe } : {}),
+    ...(typeof meta.asset === 'string' ? { asset: meta.asset } : {}),
+    ...(typeof meta.steps === 'string' ? { steps: meta.steps } : {}),
+    ...(typeof meta.impact === 'string' ? { impact: meta.impact } : {}),
+    ...(typeof meta.remediation === 'string' ? { remediation: meta.remediation } : {}),
     notes: r.notes as string,
     tags: JSON.parse(r.tags as string) as string[],
     evidence: JSON.parse(r.evidence as string) as Evidence[],
