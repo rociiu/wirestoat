@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Header, ReplayRequestSnapshot } from '@shared/types'
 import { buildCookieHeader, formatRawRequest, getHeader, getHeaders, paramsOf, parseCookieHeader, parseRawRequest, setHeader, withParams } from '@shared/http'
 import { decodeJwt, looksLikeJwt } from '@shared/jwt'
+import { formatGraphqlBody, isGraphqlRequest, parseGraphqlBody } from '@shared/graphql'
 import { varsInRequest } from '@shared/env'
 import { useEnv } from '@/envStore'
 import { useUi } from '@/store'
 import { PairTable } from '../../views/replay/PairTable'
 
-export type RequestTab = 'params' | 'headers' | 'cookies' | 'body' | 'auth' | 'raw'
+export type RequestTab = 'params' | 'headers' | 'cookies' | 'body' | 'graphql' | 'auth' | 'raw'
 
 /** Authorization header → editable parts. */
 function parseAuth(value: string | undefined): { kind: 'none' | 'bearer' | 'basic' | 'other'; a: string; b: string } {
@@ -118,12 +119,25 @@ export function RequestFields({
   const contentType = getHeader(value.headers, 'content-type')
   const used = useMemo(() => varsInRequest(value), [value])
   const undefinedVars = used.filter((n) => !env.some((v) => v.enabled && v.name === n))
+  const showGql = useMemo(() => isGraphqlRequest(value), [value])
+  const gqlParsed = useMemo(() => (tab === 'graphql' ? parseGraphqlBody(value.body) : null), [tab, value.body])
+  const [gqlVarsDraft, setGqlVarsDraft] = useState('{}')
+  const [gqlVarsErr, setGqlVarsErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (tab === 'graphql' && gqlParsed) {
+      setGqlVarsDraft(gqlParsed.variables)
+      setGqlVarsErr(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, resetKey])
 
   const TABS: Array<[RequestTab, string, number | undefined]> = [
     ['params', 'Params', params.length || undefined],
     ['headers', 'Headers', value.headers.length || undefined],
     ['cookies', 'Cookies', cookies.length || undefined],
     ['body', 'Body', value.body ? 1 : undefined],
+    ...(showGql || tab === 'graphql' ? ([['graphql', 'GraphQL', undefined]] as Array<[RequestTab, string, number | undefined]>) : []),
     ['auth', 'Auth', getHeader(value.headers, 'authorization') ? 1 : undefined],
     ['raw', 'Raw', undefined]
   ]
@@ -166,6 +180,42 @@ export function RequestFields({
             <textarea className="textarea full-area" value={value.body} spellCheck={false} onChange={(e) => update({ body: e.target.value })} placeholder="Request body" />
             <div className="muted small pad-x">{contentType ?? 'No Content-Type header'} · {value.body.length} chars · Content-Length is recalculated on send</div>
           </>
+        )}
+        {tab === 'graphql' && gqlParsed && (
+          <div className="gql-editor">
+            <div className="gql-pane">
+              <div className="sec-title">Query / Mutation</div>
+              <textarea
+                className="textarea full-area"
+                value={gqlParsed.query}
+                spellCheck={false}
+                placeholder="query { viewer { id email } }"
+                onChange={(e) => {
+                  const next = formatGraphqlBody(e.target.value, gqlVarsDraft, gqlParsed.operationName)
+                  setGqlVarsErr(next.variablesError ?? null)
+                  update({ body: next.body, headers: getHeader(value.headers, 'content-type') ? value.headers : setHeader(value.headers, 'Content-Type', 'application/json') })
+                }}
+              />
+            </div>
+            <div className="gql-pane">
+              <div className="sec-title">
+                Variables (JSON)
+                {gqlVarsErr && <span style={{ color: 'var(--warn)', marginLeft: 8, textTransform: 'none' }}>{gqlVarsErr}</span>}
+              </div>
+              <textarea
+                className="textarea full-area"
+                value={gqlVarsDraft}
+                spellCheck={false}
+                placeholder='{ "id": "1" }'
+                onChange={(e) => {
+                  setGqlVarsDraft(e.target.value)
+                  const next = formatGraphqlBody(gqlParsed.query, e.target.value, gqlParsed.operationName)
+                  setGqlVarsErr(next.variablesError ?? null)
+                  if (!next.variablesError) update({ body: next.body })
+                }}
+              />
+            </div>
+          </div>
         )}
         {tab === 'auth' && <AuthEditor value={value} onChange={onChange} />}
         {tab === 'raw' && (

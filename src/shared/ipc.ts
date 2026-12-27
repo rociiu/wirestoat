@@ -1,4 +1,7 @@
 import type { Observation } from './observations'
+import type { JsReconReport } from './jsRecon'
+import type { GraphqlSchemaSummary } from './graphql'
+import type { OastConfig, OastPayloadRecord, OastState } from './oast'
 import type { TransformOp } from './decode'
 import type { InterceptResponseSnapshot, InterceptStage, InterceptState } from './intercept'
 import type { AuthzConfig, AuthzState } from './authz'
@@ -13,8 +16,10 @@ import type {
   BrowserSession,
   BrowserTab,
   CookieInfo,
+  DomMonitorState,
   DomStorageSnapshot,
   EvidenceInput,
+  ExtendedStorageSnapshot,
   Finding,
   Note,
   NoteLinkInput,
@@ -96,9 +101,27 @@ export interface TracebitApi {
     wsFrames(requestId: string): Promise<WsFrame[]>
     /** Passive observations over captured traffic (and cached bodies). */
     observations(): Promise<Observation[]>
+    /** Passive JS Recon over captured scripts, inline JS, and source maps. */
+    jsRecon(): Promise<JsReconReport>
     searchBodies(query: string): Promise<BodyMatch[]>
     /** Import a HAR 1.2 archive via native file dialog. Returns count imported, or null if cancelled. */
     importHar(): Promise<{ count: number } | null>
+  }
+  graphql: {
+    /** Run standard GraphQL Introspection against an in-scope endpoint. */
+    introspect(url: string, opts?: { sessionId?: string }): Promise<GraphqlSchemaSummary>
+  }
+  domMonitor: {
+    state(tabId: string): Promise<DomMonitorState>
+    setEnabled(tabId: string, enabled: boolean): Promise<DomMonitorState>
+    clear(tabId: string): Promise<DomMonitorState>
+  }
+  oast: {
+    state(): Promise<OastState>
+    setConfig(config: Partial<OastConfig>): Promise<OastState>
+    generate(label?: string, sourceUrl?: string): Promise<OastPayloadRecord>
+    poll(): Promise<OastState>
+    clear(): Promise<OastState>
   }
   replay: {
     create(opts: { fromRequestId?: string; request?: ReplayRequestSnapshot; name?: string }): Promise<ReplayRequest>
@@ -218,6 +241,7 @@ export interface TracebitApi {
     setCookie(tabId: string, cookie: CookieInfo): Promise<void>
     removeCookie(tabId: string, cookie: CookieInfo): Promise<void>
     domStorage(tabId: string): Promise<DomStorageSnapshot | null>
+    extended(tabId: string): Promise<ExtendedStorageSnapshot | null>
     setItem(tabId: string, kind: 'local' | 'session', key: string, value: string): Promise<void>
     removeItem(tabId: string, kind: 'local' | 'session', key: string): Promise<void>
   }
@@ -232,6 +256,8 @@ export interface TracebitApi {
     intercept(cb: (state: InterceptState) => void): () => void
     sequence(cb: (progress: SequenceRunProgress) => void): () => void
     authz(cb: (state: AuthzState) => void): () => void
+    domMonitor(cb: (state: DomMonitorState) => void): () => void
+    oast(cb: (state: OastState) => void): () => void
   }
 }
 
@@ -259,7 +285,9 @@ export const CH = {
   intruder: 'tracebit:intruder',
   intercept: 'tracebit:intercept',
   sequence: 'tracebit:sequence',
-  authz: 'tracebit:authz'
+  authz: 'tracebit:authz',
+  domMonitor: 'tracebit:domMonitor',
+  oast: 'tracebit:oast'
 } as const
 
 /** Request/response methods exposed through the preload bridge (allow-list). */
@@ -270,7 +298,10 @@ export const INVOKE_METHODS = [
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
   'tab.reload', 'tab.stop', 'tab.setSession',
-  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.searchBodies', 'traffic.importHar',
+  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.jsRecon', 'traffic.searchBodies', 'traffic.importHar',
+  'graphql.introspect',
+  'domMonitor.state', 'domMonitor.setEnabled', 'domMonitor.clear',
+  'oast.state', 'oast.setConfig', 'oast.generate', 'oast.poll', 'oast.clear',
   'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.cancel', 'replay.attempts', 'replay.sendAs',
   'intruder.start', 'intruder.stop', 'intruder.runs', 'intruder.run', 'intruder.deleteRun', 'intruder.loadListFile',
   'decoder.runStep', 'decoder.signJwtHs256', 'decoder.verifyJwtHs256',
@@ -288,7 +319,7 @@ export const INVOKE_METHODS = [
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
   'notebook.remove', 'notebook.screenshot',
   'notes.list', 'notes.create', 'notes.update', 'notes.addLink', 'notes.removeLink', 'notes.remove',
-  'storage.cookies', 'storage.setCookie', 'storage.removeCookie', 'storage.domStorage',
+  'storage.cookies', 'storage.setCookie', 'storage.removeCookie', 'storage.domStorage', 'storage.extended',
   'storage.setItem', 'storage.removeItem'
 ] as const
 

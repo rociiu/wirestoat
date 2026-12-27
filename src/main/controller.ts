@@ -36,6 +36,18 @@ import {
   type AuthzState
 } from '@shared/authz'
 import { observe, type Observation } from '@shared/observations'
+import { runJsRecon, type JsReconReport } from '@shared/jsRecon'
+import { INTROSPECTION_QUERY, parseIntrospection, type GraphqlSchemaSummary } from '@shared/graphql'
+import {
+  buildOastPayload,
+  DEFAULT_OAST_CONFIG,
+  normalizePolledCallbacks,
+  sanitizeOastConfig,
+  type OastCallback,
+  type OastConfig,
+  type OastPayloadRecord,
+  type OastState
+} from '@shared/oast'
 import { replayFromCaptured, replayName } from '@shared/replay'
 import { parseRawRequest } from '@shared/http'
 import {
@@ -123,6 +135,12 @@ export class Controller {
   private authzInFlight = new Set<AbortController>()
   private authzQueue: Array<() => Promise<void>> = []
   private authzRunning = 0
+  /** BYO OAST / Callback monitor state & poller. */
+  private oastPayloads: OastPayloadRecord[] = []
+  private oastCallbacks: OastCallback[] = []
+  private oastLastPollAt?: number
+  private oastLastError: string | null = null
+  private oastTimer: NodeJS.Timeout | null = null
 
   constructor(
     readonly db: TracebitDb,
@@ -148,6 +166,10 @@ export class Controller {
     this.auth.reset(db.listSeenAuth(this.workspace.project.id))
     this.authzEntries = db.listAuthzEntries(this.workspace.project.id)
     for (const e of this.authzEntries) this.authzSeenKeys.add(authzDedupKey(e.method, e.url))
+    const oastData = db.getOastData(this.workspace.project.id)
+    this.oastPayloads = oastData.payloads
+    this.oastCallbacks = oastData.callbacks
+    this.syncOastPoller()
     this.tabs = new TabManager(ui as unknown as BaseWindow, {
       getSession: (id) => this.workspace.session(id),
       attached: (tab) => this.onTabAttached(tab),
@@ -201,6 +223,7 @@ export class Controller {
       },
       onWsFrame: (frame) => this.ws.add(frame),
       onError: (error) => this.tabs.setCaptureError(tab.id, error),
+      onDomMonitor: (state) => this.send(CH.domMonitor, state),
       onPaused: (params, cdpSession) => this.onPaused(tab, capture, params, cdpSession),
       bodies: this.bodies
     })
@@ -700,6 +723,7 @@ export class Controller {
     this.bodies.clear()
     this.ws.clear()
     this.wsClient?.closeAll()
+    this.stopOastPoller?.()
     action()
     this.traffic.reset(restored(this.db.listRequests(this.workspace.project.id, RESTORE_LIMIT)))
     this.ws.reset?.(this.db?.listWsFrames?.(this.workspace.project.id) ?? [])
@@ -710,6 +734,15 @@ export class Controller {
       this.authzTriggeredIds?.clear()
       for (const e of this.authzEntries) this.authzSeenKeys?.add(authzDedupKey(e.method, e.url))
       this.broadcastAuthz?.()
+    }
+    if (this.oastPayloads) {
+      const oastData = this.db?.getOastData?.(this.workspace.project.id) ?? { payloads: [], callbacks: [] }
+      this.oastPayloads = oastData.payloads
+      this.oastCallbacks = oastData.callbacks
+      this.oastLastPollAt = undefined
+      this.oastLastError = null
+      this.syncOastPoller?.()
+      this.broadcastOast?.()
     }
     void this.syncSessionProxies()
     this.ensureTab()
@@ -813,6 +846,177 @@ export class Controller {
 
   observations(): Observation[] {
     return observe(this.traffic.all(), (id) => this.cachedText(id))
+  }
+
+  jsRecon(): JsReconReport {
+    return runJsRecon(this.traffic.all(), (id) => this.cachedText(id))
+  }
+
+  /** Run standard GraphQL introspection against an in-scope endpoint. */
+  async introspectGraphql(urlStr: string, opts?: { sessionId?: string }): Promise<GraphqlSchemaSummary> {
+    let url: URL
+    try {
+      url = new URL(urlStr)
+    } catch {
+      throw new Error('Invalid GraphQL URL')
+    }
+    if (!hasScope(this.workspace.scope)) throw new Error('Set a project scope before running GraphQL introspection.')
+    if (!isInScope(this.workspace.scope, url.href)) throw new Error(`${url.host} is outside the project scope.`)
+
+    let req: ReplayRequestSnapshot = {
+      method: 'POST',
+      url: url.href,
+      headers: [
+        ['Content-Type', 'application/json'],
+        ['Accept', 'application/json']
+      ],
+      body: JSON.stringify({ query: INTROSPECTION_QUERY, operationName: 'IntrospectionQuery' })
+    }
+    if (opts?.sessionId) {
+      const session = this.workspace.session(opts.sessionId)
+      if (session) {
+        const creds = await this.credentialsFor(session, url)
+        const idCfg = this.identityConfig()
+        req = applyCredentials(req, creds, {
+          customAuthHeaders: idCfg.customAuthHeaders,
+          bodyQueryRules: idCfg.bodyQueryRules,
+          sessionId: session.id
+        }).request
+      }
+    }
+    const env = this.env()
+    req = applyRules(req, this.rules(), { env }).request
+    const sent = await this.engine.send(req, this.transportOptions({ maxBodyBytes: 10 * 1024 * 1024 }))
+    if (sent.error || !sent.response) throw new Error(sent.error ?? 'Introspection request failed')
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(sent.response.body)
+    } catch {
+      throw new Error(`Endpoint returned HTTP ${sent.response.status} (not JSON)`)
+    }
+    return parseIntrospection(parsed, url.href)
+  }
+
+  // ---- BYO OAST / Callback monitor ------------------------------------------
+
+  oastConfig(): OastConfig {
+    return this.db?.getOastConfig?.(this.workspace.project.id) ?? { ...DEFAULT_OAST_CONFIG }
+  }
+
+  oastState(): OastState {
+    return {
+      config: this.oastConfig(),
+      payloads: this.oastPayloads,
+      callbacks: this.oastCallbacks,
+      lastPollAt: this.oastLastPollAt,
+      lastError: this.oastLastError
+    }
+  }
+
+  private broadcastOast(): void {
+    this.send(CH.oast, this.oastState())
+  }
+
+  private stopOastPoller(): void {
+    if (this.oastTimer) {
+      clearInterval(this.oastTimer)
+      this.oastTimer = null
+    }
+  }
+
+  private syncOastPoller(): void {
+    this.stopOastPoller()
+    const cfg = this.oastConfig()
+    if (!cfg.enabled || !cfg.pollUrl) return
+    this.oastTimer = setInterval(() => {
+      void this.pollOast().catch(() => {})
+    }, cfg.pollIntervalSec * 1000)
+  }
+
+  setOastConfig(patch: Partial<OastConfig>): OastState {
+    const cur = this.oastConfig()
+    const next = sanitizeOastConfig({ ...cur, ...patch })
+    this.db.setOastConfig(this.workspace.project.id, next)
+    this.oastLastError = null
+    this.syncOastPoller()
+    this.broadcastOast()
+    return this.oastState()
+  }
+
+  generateOastPayload(label = 'Manual', sourceUrl?: string): OastPayloadRecord {
+    const cfg = this.oastConfig()
+    if (!cfg.baseDomain) throw new Error('Configure an OAST domain or webhook URL in Settings → OAST first.')
+    const tag = `tb${randomUUID().replace(/-/g, '').slice(0, 10)}`
+    const payload = buildOastPayload(cfg, tag)
+    const rec: OastPayloadRecord = { id: randomUUID(), tag, payload, label: label.slice(0, 120), sourceUrl, createdAt: Date.now() }
+    this.oastPayloads = [rec, ...this.oastPayloads].slice(0, 200)
+    this.db.setOastData(this.workspace.project.id, { payloads: this.oastPayloads, callbacks: this.oastCallbacks })
+    this.broadcastOast()
+    return rec
+  }
+
+  /** Env list augmented with an auto-generated `{{oast}}` variable when OAST is configured and the request references it. */
+  private envWithOast(request: ReplayRequestSnapshot, label: string): EnvVar[] {
+    const base = this.env()
+    if (base.some((v) => v.enabled && v.name === 'oast')) return base
+    const raw = `${request.url}\n${request.headers.map(([k, v]) => `${k}:${v}`).join('\n')}\n${request.body}`
+    if (!/\{\{\s*oast\s*\}\}/.test(raw)) return base
+    const cfg = this.oastConfig()
+    if (!cfg.baseDomain) return base
+    const rec = this.generateOastPayload(label, request.url)
+    return [...base, { name: 'oast', value: rec.payload, enabled: true }]
+  }
+
+  async pollOast(): Promise<OastState> {
+    const projectId = this.workspace.project.id
+    const cfg = this.oastConfig()
+    if (!cfg.pollUrl) {
+      this.oastLastError = 'Set a Poll URL in Settings → OAST to fetch callbacks.'
+      this.broadcastOast()
+      return this.oastState()
+    }
+    const headers: Array<[string, string]> = [['Accept', 'application/json']]
+    if (cfg.authHeader) headers.push(['Authorization', cfg.authHeader])
+    const res = await this.engine.send(
+      { method: 'GET', url: cfg.pollUrl, headers, body: '' },
+      this.transportOptions({ timeoutMs: 12_000, maxBodyBytes: 4 * 1024 * 1024 })
+    )
+    if (this.workspace.project.id !== projectId) return this.oastState()
+    this.oastLastPollAt = Date.now()
+    if (res.error || !res.response) {
+      this.oastLastError = res.error ?? 'Polling failed'
+      this.broadcastOast()
+      return this.oastState()
+    }
+    if (res.response.status >= 400) {
+      this.oastLastError = `Poll endpoint returned HTTP ${res.response.status}`
+      this.broadcastOast()
+      return this.oastState()
+    }
+    try {
+      const parsed = JSON.parse(res.response.body)
+      const incoming = normalizePolledCallbacks(parsed, this.oastPayloads)
+      const known = new Set(this.oastCallbacks.map((c) => c.id))
+      const fresh = incoming.filter((c) => !known.has(c.id))
+      if (fresh.length) {
+        this.oastCallbacks = [...fresh, ...this.oastCallbacks].sort((a, b) => b.timestamp - a.timestamp).slice(0, 500)
+        this.db.setOastData(projectId, { payloads: this.oastPayloads, callbacks: this.oastCallbacks })
+      }
+      this.oastLastError = null
+    } catch {
+      this.oastLastError = 'Poll endpoint did not return valid JSON'
+    }
+    this.broadcastOast()
+    return this.oastState()
+  }
+
+  clearOast(): OastState {
+    this.oastPayloads = []
+    this.oastCallbacks = []
+    this.oastLastError = null
+    this.db.setOastData(this.workspace.project.id, { payloads: [], callbacks: [] })
+    this.broadcastOast()
+    return this.oastState()
   }
 
   /** Response bodies still cached in memory that contain `query` (case-insensitive). */
@@ -1002,7 +1206,7 @@ export class Controller {
     if (!this.db.listReplays(projectId).some((r) => r.id === id)) throw new Error('Replay does not belong to this project')
     this.db.updateReplay(id, { request })
     // The tab keeps `{{vars}}`; the attempt records what actually went out (after vars and rules).
-    let env = this.env()
+    let env = this.envWithOast(request, `Repeater ${request.method}`)
     let { request: resolved, applied } = applyRules(resolveRequest(request, env), this.rules(), { env, strictVars: true })
     const sentAt = Date.now()
     const abort = new AbortController()
@@ -1820,6 +2024,28 @@ export class Controller {
     return origin && capture ? capture.domStorage(origin) : null
   }
 
+  async extendedStorage(tabId: string): Promise<import('@shared/types').ExtendedStorageSnapshot | null> {
+    const origin = this.originOf(tabId)
+    const capture = this.captures.get(tabId)
+    return origin && capture ? capture.extendedStorage(origin) : null
+  }
+
+  domMonitorState(tabId: string): import('@shared/types').DomMonitorState {
+    const capture = this.captures.get(tabId)
+    return capture ? capture.domMonitorState() : { tabId, enabled: false, events: [] }
+  }
+
+  async setDomMonitor(tabId: string, enabled: boolean): Promise<import('@shared/types').DomMonitorState> {
+    const capture = this.captures.get(tabId)
+    if (!capture) return { tabId, enabled: false, events: [] }
+    return capture.setDomMonitor(enabled)
+  }
+
+  clearDomMonitor(tabId: string): import('@shared/types').DomMonitorState {
+    const capture = this.captures.get(tabId)
+    return capture ? capture.clearDomMonitor() : { tabId, enabled: false, events: [] }
+  }
+
   async setStorageItem(tabId: string, kind: 'local' | 'session', key: string, value: string): Promise<void> {
     const origin = this.originOf(tabId)
     if (origin) await this.captures.get(tabId)?.setStorageItem(origin, kind, key, value)
@@ -1904,7 +2130,18 @@ export class Controller {
       'wsClient.close': (id) => this.wsClient.close(str(id, 'id')),
       'traffic.wsFrames': (id) => this.ws.get(str(id, 'id')),
       'traffic.observations': () => this.observations(),
+      'traffic.jsRecon': () => this.jsRecon(),
       'traffic.searchBodies': (query) => this.searchBodies(str(query, 'query')),
+      'graphql.introspect': (url, opts) => this.introspectGraphql(str(url, 'url'), opts ?? undefined),
+      'domMonitor.state': (tabId) => this.domMonitorState(str(tabId, 'tabId')),
+      'domMonitor.setEnabled': (tabId, enabled) => this.setDomMonitor(str(tabId, 'tabId'), !!enabled),
+      'domMonitor.clear': (tabId) => this.clearDomMonitor(str(tabId, 'tabId')),
+      'oast.state': () => this.oastState(),
+      'oast.setConfig': (patch) => this.setOastConfig((patch ?? {}) as Partial<OastConfig>),
+      'oast.generate': (label, sourceUrl) =>
+        this.generateOastPayload(typeof label === 'string' ? label : undefined, typeof sourceUrl === 'string' ? sourceUrl : undefined),
+      'oast.poll': () => this.pollOast(),
+      'oast.clear': () => this.clearOast(),
 
       'notebook.list': () => this.db.listFindings(this.workspace.project.id),
       'notebook.create': (title, evidence) =>
@@ -1926,6 +2163,7 @@ export class Controller {
       'storage.setCookie': (tabId, c) => this.setCookie(str(tabId, 'tabId'), c),
       'storage.removeCookie': (tabId, c) => this.removeCookie(str(tabId, 'tabId'), c),
       'storage.domStorage': (tabId) => this.domStorage(str(tabId, 'tabId')),
+      'storage.extended': (tabId) => this.extendedStorage(str(tabId, 'tabId')),
       'storage.setItem': (tabId, k, key, value) => this.setStorageItem(str(tabId, 'tabId'), kind(k), str(key, 'key'), str(value, 'value')),
       'storage.removeItem': (tabId, k, key) => this.removeStorageItem(str(tabId, 'tabId'), kind(k), str(key, 'key'))
     }
@@ -1936,6 +2174,7 @@ export class Controller {
     if (this.sequenceRun) this.stopSequence(this.sequenceRun.id)
     this.cancelAllReplays()
     this.cancelAllAuthz()
+    this.stopOastPoller()
     this.wsClient.closeAll()
     this.traffic.flushNow()
     this.ws.flushNow()

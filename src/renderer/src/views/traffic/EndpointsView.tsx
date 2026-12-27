@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { buildEndpoints, groupEndpoints, type Endpoint } from '@shared/endpoints'
+import { buildSampleOperation, formatTypeRef, type GraphqlSchemaSummary } from '@shared/graphql'
 import { hasScope } from '@shared/scope'
 import type { NetworkRequest } from '@shared/types'
 import { useUi } from '@/store'
 import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
-import { replayAsFromRequest, sendToReplay } from '@/replayStore'
+import { createReplayFrom, ipcMessage, replayAsFromRequest, sendToReplay } from '@/replayStore'
 import { Icon } from '@/components/Icon'
 import { methodClass } from '@/lib/requests'
 import { endpointLabel, saveEndpoint } from '@/lib/evidence'
@@ -36,6 +37,9 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
   const [filter, setFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(true)
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [schema, setSchema] = useState<GraphqlSchemaSummary | null>(null)
+  const [introspecting, setIntrospecting] = useState(false)
+  const notify = useUi((s) => s.notify)
 
   const endpoints = useMemo(() => buildEndpoints(all), [all])
   const shown = endpoints.filter(
@@ -49,6 +53,35 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
     const { map } = useTraffic.getState()
     return selected.requestIds.map((id) => map.get(id)).filter((r): r is NetworkRequest => !!r)
   }, [selected])
+
+  const introspect = async () => {
+    const latest = requests[0]
+    if (!latest) return
+    setIntrospecting(true)
+    try {
+      const res = await window.tracebit.graphql.introspect(latest.url, { sessionId: latest.sessionId })
+      setSchema(res)
+      notify(`Loaded GraphQL schema (${res.queries.length} queries, ${res.mutations.length} mutations)`)
+    } catch (e) {
+      notify(`Introspection: ${ipcMessage(e)}`)
+    } finally {
+      setIntrospecting(false)
+    }
+  }
+
+  const openSampleOp = (kind: 'query' | 'mutation', fieldName: string) => {
+    if (!schema) return
+    const built = buildSampleOperation(schema, kind, fieldName)
+    void createReplayFrom(
+      {
+        method: 'POST',
+        url: schema.url,
+        headers: [['Content-Type', 'application/json']],
+        body: JSON.stringify({ query: built.query, operationName: built.operationName, variables: JSON.parse(built.variables) }, null, 2)
+      },
+      `GQL ${built.operationName}`
+    )
+  }
 
   const toggle = (host: string) =>
     setCollapsed((c) => {
@@ -115,6 +148,11 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
               {selected.queryParams.length ? ` · params: ${selected.queryParams.join(', ')}` : ''}
             </span>
             <span className="grow" />
+            {selected.kind === 'graphql' && (
+              <button className="btn sm primary" disabled={introspecting} onClick={() => void introspect()} title="Run standard GraphQL Introspection (in-scope) and explore schema">
+                {introspecting ? 'Introspecting…' : 'Introspect Schema'}
+              </button>
+            )}
             <button className="btn sm" onClick={() => void sendToReplay(selected.requestIds[0])} title="Send the most recent request to Replay">
               Send to Repeater
             </button>
@@ -124,6 +162,45 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
             <button className="btn sm ghost" onClick={() => saveEndpoint(selected)}>Add to Finding…</button>
             <button className="btn sm ghost" onClick={() => addEndpointToNote(selected, endpointLabel(selected))}>Add to Note…</button>
           </div>
+          {schema && selected.kind === 'graphql' && (
+            <div className="gql-schema-box">
+              <div className="sec-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                GraphQL Schema · {schema.queries.length} queries · {schema.mutations.length} mutations · {schema.types.length} types
+                <span className="grow" />
+                <button className="icon-btn xs" onClick={() => setSchema(null)} title="Hide schema explorer">
+                  <Icon name="close" size={11} />
+                </button>
+              </div>
+              <div className="gql-schema-cols">
+                <div>
+                  <div className="muted small" style={{ marginBottom: 4 }}>Queries</div>
+                  {schema.queries.map((q) => (
+                    <div className="gql-field-row" key={q.name}>
+                      <span className="mono small grow" title={q.description ?? ''}>
+                        <b>{q.name}</b>
+                        {q.args.length ? `(${q.args.map((a) => `${a.name}: ${formatTypeRef(a.type)}`).join(', ')})` : ''}:{' '}
+                        <span className="muted">{formatTypeRef(q.type)}</span>
+                      </span>
+                      <button className="btn xs" onClick={() => openSampleOp('query', q.name)}>Repeater</button>
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <div className="muted small" style={{ marginBottom: 4 }}>Mutations</div>
+                  {schema.mutations.map((m) => (
+                    <div className="gql-field-row" key={m.name}>
+                      <span className="mono small grow" title={m.description ?? ''}>
+                        <b>{m.name}</b>
+                        {m.args.length ? `(${m.args.map((a) => `${a.name}: ${formatTypeRef(a.type)}`).join(', ')})` : ''}:{' '}
+                        <span className="muted">{formatTypeRef(m.type)}</span>
+                      </span>
+                      <button className="btn xs" onClick={() => openSampleOp('mutation', m.name)}>Repeater</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
           <RequestSplit requests={requests} all={all} pageHost={selected.host} />
         </>
       ) : (

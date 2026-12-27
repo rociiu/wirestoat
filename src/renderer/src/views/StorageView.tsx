@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import type { CookieInfo, DomStorageSnapshot, StorageItem } from '@shared/types'
+import type { CookieInfo, DomStorageSnapshot, ExtendedStorageSnapshot, StorageItem } from '@shared/types'
 import { findJwt } from '@shared/jwt'
 import { activeTab, useUi } from '@/store'
 import { Icon } from '@/components/Icon'
@@ -7,7 +7,7 @@ import { copyText } from '@/lib/clipboard'
 import { sendToDecoder } from '@/decoderStore'
 import { Toggle } from './network/parts'
 
-type Kind = 'cookies' | 'local' | 'session'
+type Kind = 'cookies' | 'local' | 'session' | 'indexeddb' | 'caches' | 'sw'
 
 function EditableValue({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
   const [editing, setEditing] = useState(false)
@@ -55,7 +55,7 @@ function ValueActions({ value, onDelete }: { value: string; onDelete: () => void
 
 function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId: string; reload: () => void }) {
   const api = window.tracebit
-  if (!cookies.length) return <div className="panel-empty">No cookies for this page in this session.</div>
+  if (!cookies.length) return <div className="panel-empty">No cookies match for this page/session.</div>
   return (
     <table className="grid selectable">
       <thead>
@@ -89,7 +89,7 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
   return (
     <>
       {items.length === 0 ? (
-        <div className="panel-empty" style={{ minHeight: 100 }}>{kind === 'local' ? 'Local' : 'Session'} storage is empty for this origin.</div>
+        <div className="panel-empty" style={{ minHeight: 100 }}>{kind === 'local' ? 'Local' : 'Session'} storage has no matching items.</div>
       ) : (
         <table className="grid selectable">
           <thead><tr><th>Key</th><th>Value</th><th /></tr></thead>
@@ -125,12 +125,15 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
 export function StorageView({ lead }: { lead?: ReactNode }) {
   const tab = useUi(activeTab)
   const page = useUi((s) => s.subViews.page)
-  const kind: Kind = page === 'local' || page === 'session' ? page : 'cookies'
+  const kind: Kind =
+    page === 'local' || page === 'session' || page === 'indexeddb' || page === 'caches' || page === 'sw' ? page : 'cookies'
   const setSubView = useUi((s) => s.setSubView)
   const setKind = (k: Kind) => setSubView('page', k)
   const [allCookies, setAllCookies] = useState(false)
   const [cookies, setCookies] = useState<CookieInfo[]>([])
   const [dom, setDom] = useState<DomStorageSnapshot | null>(null)
+  const [ext, setExt] = useState<ExtendedStorageSnapshot | null>(null)
+  const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const tabId = tab?.id
   const url = tab?.url
@@ -140,16 +143,29 @@ export function StorageView({ lead }: { lead?: ReactNode }) {
     if (!tabId) return
     setBusy(true)
     const api = window.tracebit
-    void Promise.all([api.storage.cookies(tabId, allCookies), api.storage.domStorage(tabId)])
-      .then(([c, d]) => (setCookies(c), setDom(d)))
+    void Promise.all([api.storage.cookies(tabId, allCookies), api.storage.domStorage(tabId), api.storage.extended(tabId)])
+      .then(([c, d, e]) => (setCookies(c), setDom(d), setExt(e)))
       .finally(() => setBusy(false))
   }, [tabId, allCookies])
 
-  // Refresh when the tab, its URL or its loading state changes.
   useEffect(reload, [reload, url, loading])
 
   if (!tab) return <div className="panel-empty">No active tab.</div>
   const httpPage = /^https?:/.test(tab.url)
+  const q = query.trim().toLowerCase()
+  const filteredCookies = q ? cookies.filter((c) => `${c.name} ${c.value} ${c.domain}`.toLowerCase().includes(q)) : cookies
+  const filteredLocal = q ? (dom?.local ?? []).filter((i) => `${i.key} ${i.value}`.toLowerCase().includes(q)) : (dom?.local ?? [])
+  const filteredSession = q ? (dom?.session ?? []).filter((i) => `${i.key} ${i.value}`.toLowerCase().includes(q)) : (dom?.session ?? [])
+  const filteredIdb = q
+    ? (ext?.indexedDb ?? []).filter((d) => `${d.name} ${d.stores.map((s) => `${s.name} ${s.sample.join(' ')}`).join(' ')}`.toLowerCase().includes(q))
+    : (ext?.indexedDb ?? [])
+  const filteredCaches = q
+    ? (ext?.caches ?? []).filter((c) => `${c.name} ${c.urls.join(' ')}`.toLowerCase().includes(q))
+    : (ext?.caches ?? [])
+  const filteredSw = q
+    ? (ext?.serviceWorkers ?? []).filter((w) => `${w.scope} ${w.scriptURL} ${w.state}`.toLowerCase().includes(q))
+    : (ext?.serviceWorkers ?? [])
+
   return (
     <div className="storage-view">
       <div className="storage-head">
@@ -159,15 +175,19 @@ export function StorageView({ lead }: { lead?: ReactNode }) {
           onChange={(v) => setKind(v as Kind)}
           options={[
             { id: 'cookies', label: `Cookies · ${cookies.length}` },
-            { id: 'local', label: `Local Storage · ${dom?.local.length ?? 0}` },
-            { id: 'session', label: `Session Storage · ${dom?.session.length ?? 0}` }
+            { id: 'local', label: `Local · ${dom?.local.length ?? 0}` },
+            { id: 'session', label: `Session · ${dom?.session.length ?? 0}` },
+            { id: 'indexeddb', label: `IndexedDB · ${ext?.indexedDb.length ?? 0}` },
+            { id: 'caches', label: `Cache · ${ext?.caches.length ?? 0}` },
+            { id: 'sw', label: `SW · ${ext?.serviceWorkers.length ?? 0}` }
           ]}
         />
         <span className="grow" />
+        <input className="input sm" style={{ width: 170 }} value={query} placeholder="Search storage…" spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
         <button className={`icon-btn sm${busy ? ' spin' : ''}`} onClick={reload} title="Refresh"><Icon name="refresh" size={13} /></button>
       </div>
       <div className="storage-sub">
-        <span className="muted mono small grow">{dom?.origin ?? (httpPage ? '' : 'no origin')}</span>
+        <span className="muted mono small grow">{dom?.origin ?? ext?.origin ?? (httpPage ? '' : 'no origin')}</span>
         {kind === 'cookies' && (
           <label className="check-sm" title="Show every cookie in this browser session, not just those sent to the current page">
             <input type="checkbox" checked={allCookies} onChange={(e) => setAllCookies(e.target.checked)} /> Whole session
@@ -178,9 +198,75 @@ export function StorageView({ lead }: { lead?: ReactNode }) {
         {!httpPage && kind !== 'cookies' ? (
           <div className="panel-empty">Open an http(s) page to inspect its storage.</div>
         ) : kind === 'cookies' ? (
-          <CookieTable cookies={cookies} tabId={tab.id} reload={reload} />
+          <CookieTable cookies={filteredCookies} tabId={tab.id} reload={reload} />
+        ) : kind === 'local' || kind === 'session' ? (
+          <ItemTable items={kind === 'local' ? filteredLocal : filteredSession} kind={kind} tabId={tab.id} reload={reload} />
+        ) : kind === 'indexeddb' ? (
+          filteredIdb.length === 0 ? (
+            <div className="panel-empty">No IndexedDB databases found for this origin.</div>
+          ) : (
+            <div className="dec-pipe">
+              {filteredIdb.map((db) => (
+                <div className="dec-step-card" key={db.name}>
+                  <div className="dec-step-head">
+                    <span className="mono strong">{db.name}</span>
+                    <span className="tag">v{db.version}</span>
+                    <span className="muted small">{db.stores.length} store(s)</span>
+                  </div>
+                  {db.stores.map((s) => (
+                    <div key={s.name} style={{ paddingLeft: 8 }}>
+                      <div className="small mono">
+                        <b>{s.name}</b> <span className="muted">({s.count} records)</span>
+                      </div>
+                      {s.sample.map((row, idx) => (
+                        <pre key={idx} className="dec-step-out selectable" style={{ marginTop: 4 }}>{row}</pre>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )
+        ) : kind === 'caches' ? (
+          filteredCaches.length === 0 ? (
+            <div className="panel-empty">No Cache Storage buckets found for this origin.</div>
+          ) : (
+            <div className="dec-pipe">
+              {filteredCaches.map((c) => (
+                <div className="dec-step-card" key={c.name}>
+                  <div className="dec-step-head">
+                    <span className="mono strong">{c.name}</span>
+                    <span className="muted small">{c.urls.length} cached URL(s)</span>
+                  </div>
+                  <div className="mlist">
+                    {c.urls.map((u) => (
+                      <div className="mrow" key={u}>
+                        <span className="mono small grow ellipsis">{u}</span>
+                        <button className="btn xs ghost" onClick={() => copyText(u, 'URL copied')}>Copy</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : filteredSw.length === 0 ? (
+          <div className="panel-empty">No Service Workers registered for this origin.</div>
         ) : (
-          <ItemTable items={(kind === 'local' ? dom?.local : dom?.session) ?? []} kind={kind} tabId={tab.id} reload={reload} />
+          <table className="grid selectable">
+            <thead>
+              <tr><th>Scope</th><th>Script URL</th><th>State</th></tr>
+            </thead>
+            <tbody>
+              {filteredSw.map((w) => (
+                <tr key={w.scope}>
+                  <td className="mono strong">{w.scope}</td>
+                  <td className="mono">{w.scriptURL || '—'}</td>
+                  <td><span className="tag">{w.state}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </div>
     </div>

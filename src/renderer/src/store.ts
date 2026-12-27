@@ -5,26 +5,27 @@ import type { AppSnapshot, BrowserSession, BrowserTab, EvidenceInput, NoteLinkIn
  * Top-level workspaces, reached from the sidebar. 'browser' is the browser on its own (no tool);
  * every other workspace is a tool that the browser can be docked next to.
  */
-export type WorkspaceTab = 'browser' | 'traffic' | 'sitemap' | 'replay' | 'intruder' | 'authz' | 'automate' | 'page' | 'notebook' | 'notes' | 'decoder' | 'sites'
+export type WorkspaceTab = 'browser' | 'traffic' | 'sitemap' | 'replay' | 'intruder' | 'authz' | 'automate' | 'page' | 'notebook' | 'notes' | 'decoder' | 'oast' | 'sites'
 
 /** The sub-view shown inside each workspace. */
 export interface SubViews {
   browser: 'browser'
-  traffic: 'requests' | 'actions' | 'endpoints' | 'websockets'
+  traffic: 'requests' | 'actions' | 'endpoints' | 'websockets' | 'jsrecon'
   sitemap: 'sitemap'
   replay: 'requests' | 'compare'
   intruder: 'intruder'
   authz: 'authz'
   automate: 'automate'
   /** Storage kinds are sub-views of the Storage section. */
-  page: 'overview' | 'observations' | 'cookies' | 'local' | 'session'
+  page: 'overview' | 'observations' | 'cookies' | 'local' | 'session' | 'indexeddb' | 'caches' | 'sw' | 'dom'
   notebook: 'findings'
   notes: 'notes'
   decoder: 'decoder'
+  oast: 'oast'
   sites: 'sites'
 }
 
-export type SettingsSection = 'scope' | 'identities' | 'environment' | 'rules' | 'network' | 'project'
+export type SettingsSection = 'scope' | 'identities' | 'environment' | 'rules' | 'network' | 'oast' | 'project'
 /** Where the browser docks relative to the active tool. */
 export type BrowserDock = 'top' | 'left' | 'right'
 
@@ -135,7 +136,7 @@ export const useUi = create<UiState>((set, get) => ({
   workspaceTab: 'traffic',
   browserDetached: false,
   lastTool: 'traffic',
-  subViews: { browser: 'browser', traffic: 'requests', sitemap: 'sitemap', replay: 'requests', intruder: 'intruder', authz: 'authz', automate: 'automate', page: 'overview', notebook: 'findings', notes: 'notes', decoder: 'decoder', sites: 'sites' },
+  subViews: { browser: 'browser', traffic: 'requests', sitemap: 'sitemap', replay: 'requests', intruder: 'intruder', authz: 'authz', automate: 'automate', page: 'overview', notebook: 'findings', notes: 'notes', decoder: 'decoder', oast: 'oast', sites: 'sites' },
   siteFilter: null,
   paletteOpen: false,
   overlays: 0,

@@ -4,6 +4,7 @@ import { useRules } from '@/rulesStore'
 import { randomId } from '@/lib/id'
 import { isResponseAction, RULE_PRESETS, type Rule, type RuleAction, type RuleActionType } from '@shared/rules'
 import { DEFAULT_IDENTITY_CONFIG, type BodyQueryAuthRule, type CrossOriginAuthMap, type IdentityConfig } from '@shared/identity'
+import { DEFAULT_OAST_CONFIG, type OastConfig } from '@shared/oast'
 import type { NetworkSettings as NetworkSettingsModel } from '@shared/types'
 import { DEFAULT_NETWORK_SETTINGS } from '@shared/importExport'
 import { useEffect, useState } from 'react'
@@ -23,6 +24,7 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
   { id: 'environment', label: 'Environment', hint: '{{variables}} for requests' },
   { id: 'rules', label: 'Rules', hint: 'Rewrite outgoing & live requests' },
   { id: 'network', label: 'Network', hint: 'Upstream proxy, TLS, HTTP/2' },
+  { id: 'oast', label: 'OAST', hint: 'BYO callback / webhook monitor' },
   { id: 'project', label: 'Project', hint: 'Name and local data' }
 ]
 
@@ -608,6 +610,111 @@ function NetworkSettingsPanel() {
   )
 }
 
+function OastSettingsPanel() {
+  const notify = useUi((s) => s.notify)
+  const [saved, setSaved] = useState<OastConfig>(DEFAULT_OAST_CONFIG)
+  const [draft, setDraft] = useState<OastConfig>(DEFAULT_OAST_CONFIG)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let live = true
+    void window.tracebit.oast.state().then((st) => {
+      if (!live) return
+      setSaved(st.config)
+      setDraft(st.config)
+      setLoading(false)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
+  const save = async () => {
+    try {
+      const next = await window.tracebit.oast.setConfig(draft)
+      setSaved(next.config)
+      setDraft(next.config)
+      notify('OAST settings saved')
+    } catch (e) {
+      notify(ipcMessage(e))
+    }
+  }
+
+  if (loading) return <div className="muted pad">Loading OAST settings…</div>
+
+  return (
+    <>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Connect your own callback collector (Interactsh-compatible server or custom JSON webhook endpoint). Use <code>{'{{oast}}'}</code> in Repeater
+        or generate correlation payloads in <b>Utilities → OAST</b>.
+      </p>
+      <div className="set-list" style={{ gap: 10 }}>
+        <label className="field-row">
+          <span>Mode</span>
+          <select className="select" value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value as OastConfig['mode'] })}>
+            <option value="webhook">Webhook / JSON Poller</option>
+            <option value="interactsh">Interactsh-compatible</option>
+          </select>
+        </label>
+        <label className="field-row">
+          <span>Callback base</span>
+          <input
+            className="input mono grow"
+            value={draft.baseDomain}
+            placeholder={draft.mode === 'interactsh' ? 'abc123.oast.pro' : 'https://hooks.example.com/in'}
+            spellCheck={false}
+            onChange={(e) => setDraft({ ...draft, baseDomain: e.target.value })}
+          />
+        </label>
+        <label className="field-row">
+          <span>Poll URL</span>
+          <input
+            className="input mono grow"
+            value={draft.pollUrl}
+            placeholder="https://hooks.example.com/api/events"
+            spellCheck={false}
+            onChange={(e) => setDraft({ ...draft, pollUrl: e.target.value })}
+          />
+        </label>
+        <label className="field-row">
+          <span>Auth header</span>
+          <input
+            className="input mono grow"
+            type="password"
+            value={draft.authHeader}
+            placeholder="Optional Authorization header (e.g. Bearer …)"
+            spellCheck={false}
+            onChange={(e) => setDraft({ ...draft, authHeader: e.target.value })}
+          />
+        </label>
+        <label className="field-row">
+          <span>Poll interval</span>
+          <input
+            className="input mono"
+            style={{ width: 90 }}
+            type="number"
+            min={5}
+            max={300}
+            value={draft.pollIntervalSec}
+            onChange={(e) => setDraft({ ...draft, pollIntervalSec: Number(e.target.value) || 15 })}
+          />
+        </label>
+        <label className="check-sm">
+          <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
+          Enable background polling
+        </label>
+      </div>
+      <div className="env-actions" style={{ marginTop: 12 }}>
+        <span className="grow" />
+        <button className="btn sm primary" disabled={!dirty} onClick={() => void save()}>
+          Save
+        </button>
+      </div>
+    </>
+  )
+}
+
 /** One sheet for everything that is configured rarely, so it never needs a toolbar. */
 export function Settings({ section }: { section: SettingsSection }) {
   const openDialog = useUi((s) => s.openDialog)
@@ -643,6 +750,7 @@ export function Settings({ section }: { section: SettingsSection }) {
           {section === 'environment' && <EnvironmentSettings />}
           {section === 'rules' && <RulesSettings />}
           {section === 'network' && <NetworkSettingsPanel />}
+          {section === 'oast' && <OastSettingsPanel />}
           {section === 'project' && <ProjectSettings />}
         </section>
       </div>

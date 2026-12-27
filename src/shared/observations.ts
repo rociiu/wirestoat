@@ -9,8 +9,10 @@ import { siteOf } from './identity'
  * vulnerabilities, and the UI says so.
  */
 
-export type ObservationCategory = 'Cookies' | 'Headers' | 'CORS' | 'Disclosure' | 'Authentication' | 'API'
+export type ObservationCategory = 'Cookies' | 'Headers' | 'CORS' | 'Disclosure' | 'Authentication' | 'API' | 'Cache' | 'Parameters'
 export type ObservationLevel = 'notice' | 'info'
+/** High-signal security lead vs general hygiene/informational context. */
+export type ObservationTier = 'lead' | 'hygiene'
 
 export interface Observation {
   /** Stable: category + check + host (+ subject), so repeats fold into one. */
@@ -18,6 +20,8 @@ export interface Observation {
   category: ObservationCategory
   /** `notice` deserves a look; `info` is context (e.g. "GraphQL detected"). */
   level: ObservationLevel
+  /** Separates high-signal bounty leads from general hygiene/context observations. */
+  tier?: ObservationTier
   title: string
   detail: string
   host: string
@@ -164,6 +168,101 @@ function checkApi(r: NetworkRequest, emit: Emit): void {
     emit({ key: 'graphql', category: 'API', level: 'info', title: 'GraphQL endpoint', detail: `${r.method} ${r.path}` }, r)
 }
 
+const REDIRECT_PARAM_RE = /^(next|redirect|redirect_uri|redirect_url|return|return_to|returnto|continue|goto|url|dest|destination|callback_url|target)$/i
+const INTERESTING_PARAM_RE = /^(file|filename|path|filepath|template|page|view|doc|document|webhook|endpoint|proxy|fetch|host|domain|user_id|userid|account_id|accountid|org_id|tenant_id|role|is_admin|admin|price|amount|discount)$/i
+const RESPONSE_SECRET_RE = /\b(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|sk_live_[0-9a-zA-Z]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)\b/
+
+function checkBountyLeads(r: NetworkRequest, res: Header[], emit: Emit, body?: string): void {
+  // 1. Open-redirect & interesting parameter tagging
+  if (r.query) {
+    const params = new URLSearchParams(r.query)
+    const interesting: string[] = []
+    for (const [k, v] of params.entries()) {
+      if (REDIRECT_PARAM_RE.test(k) && (/^(https?:)?\/\//i.test(v) || v.startsWith('/'))) {
+        emit(
+          {
+            key: `redirect-param:${k.toLowerCase()}`,
+            category: 'Parameters',
+            level: 'notice',
+            tier: 'lead',
+            title: `Redirect parameter “${k}”`,
+            detail: `${r.path} accepts redirect target ${k}=${v.slice(0, 80)}. Verify host allow-listing.`
+          },
+          r
+        )
+      }
+      if (INTERESTING_PARAM_RE.test(k)) interesting.push(k)
+
+      // 2. Reflected query input in HTML / text response body
+      if (body && r.response && r.response.status < 400 && v.length >= 5 && v.length <= 120 && /[a-zA-Z]/.test(v) && !/^(true|false|null|undefined|https?)$/i.test(v)) {
+        const mime = (r.response.mimeType || '').toLowerCase()
+        if ((mime.includes('html') || mime.includes('javascript') || mime.includes('xml')) && body.slice(0, 128 * 1024).includes(v)) {
+          emit(
+            {
+              key: `reflected:${k.toLowerCase()}`,
+              category: 'Parameters',
+              level: 'notice',
+              tier: 'lead',
+              title: `Query parameter “${k}” reflected in response`,
+              detail: `Value of “${k}” appears verbatim in ${r.response.mimeType || 'response'} on ${r.path}. Check output encoding.`
+            },
+            r
+          )
+        }
+      }
+    }
+    if (interesting.length) {
+      emit(
+        {
+          key: `interesting-params:${[...new Set(interesting.map((x) => x.toLowerCase()))].sort().join(',')}`,
+          category: 'Parameters',
+          level: 'info',
+          tier: 'lead',
+          title: `Interesting parameters: ${[...new Set(interesting)].join(', ')}`,
+          detail: `Seen on ${r.method} ${r.path} — review authorization, path handling, or business logic.`
+        },
+        r
+      )
+    }
+  }
+
+  // 3. Cache clues (CDN/proxy cache hits + Vary headers)
+  const xCache = getHeader(res, 'x-cache') ?? getHeader(res, 'cf-cache-status') ?? getHeader(res, 'x-vercel-cache')
+  const age = getHeader(res, 'age')
+  const vary = getHeader(res, 'vary')
+  if (xCache && /hit/i.test(xCache) && r.response && r.response.status < 400 && (r.resourceType === 'Document' || r.resourceType === 'Fetch' || r.resourceType === 'XHR')) {
+    emit(
+      {
+        key: 'cache-hit',
+        category: 'Cache',
+        level: 'info',
+        tier: 'lead',
+        title: 'Cached dynamic / API response',
+        detail: `Cache hit (${xCache}${age ? `, Age: ${age}s` : ''}${vary ? `, Vary: ${vary}` : ''}) on ${r.path}. Check cache key isolation.`
+      },
+      r
+    )
+  }
+
+  // 4. Secret / private key exposure in cached response bodies
+  if (body && r.response && r.response.status < 400) {
+    const m = RESPONSE_SECRET_RE.exec(body.slice(0, 256 * 1024))
+    if (m) {
+      emit(
+        {
+          key: 'secret-leak',
+          category: 'Disclosure',
+          level: 'notice',
+          tier: 'lead',
+          title: 'Potential secret or key in response body',
+          detail: `Matched credential pattern (${m[1].slice(0, 8)}…) in ${r.method} ${r.path}.`
+        },
+        r
+      )
+    }
+  }
+}
+
 /**
  * Run every check. `bodyOf` may return a cached response body (text) so
  * content checks can run; checks that need a body are skipped otherwise.
@@ -182,18 +281,21 @@ export function observe(requests: NetworkRequest[], bodyOf?: (id: string) => str
       }
       const { subject: _s, ...rest } = o
       void _s
-      out.set(key, { ...rest, key, host: req.host, requestIds: [req.id], count: 1, inScope: req.inScope })
+      const tier: ObservationTier = rest.tier ?? (rest.level === 'notice' ? 'lead' : 'hygiene')
+      out.set(key, { ...rest, tier, key, host: req.host, requestIds: [req.id], count: 1, inScope: req.inScope })
     }
     const res = r.response?.headers ?? []
+    const body = bodyOf?.(r.id)
     if (r.response) {
       checkCookies(r, res, emit)
       if (r.resourceType === 'Document' && r.response.status < 300) checkDocumentHeaders(r, res, emit)
       checkCors(r, res, emit)
     }
-    checkDisclosure(r, res, emit, bodyOf?.(r.id))
+    checkDisclosure(r, res, emit, body)
     checkAuth(r, emit, now)
     checkApi(r, emit)
+    checkBountyLeads(r, res, emit, body)
   }
-  const rank = (o: Observation) => (o.level === 'notice' ? 0 : 1)
+  const rank = (o: Observation) => (o.tier === 'lead' && o.level === 'notice' ? 0 : o.tier === 'lead' ? 1 : o.level === 'notice' ? 2 : 3)
   return [...out.values()].sort((a, b) => Number(b.inScope) - Number(a.inScope) || rank(a) - rank(b) || a.category.localeCompare(b.category) || a.title.localeCompare(b.title))
 }

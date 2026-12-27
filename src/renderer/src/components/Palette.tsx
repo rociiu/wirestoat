@@ -39,8 +39,11 @@ function commands(): Command[] {
     { group: 'Go to', label: 'Sitemap', detail: 'Site → path → endpoint', run: () => ui.showWorkspace('sitemap') },
     { group: 'Go to', label: 'Endpoints', detail: 'API map (flat)', run: () => ui.showWorkspace('traffic', 'endpoints') },
     { group: 'Go to', label: 'WebSockets', detail: 'Connections and messages', run: () => ui.showWorkspace('traffic', 'websockets') },
+    { group: 'Go to', label: 'JS Recon', detail: 'Endpoints, routes, secrets & source maps', run: () => ui.showWorkspace('traffic', 'jsrecon') },
     { group: 'Go to', label: 'Repeater', detail: 'Edit and resend requests', run: () => ui.showWorkspace('replay', 'requests') },
     { group: 'Go to', label: 'Authz', detail: 'Live Auto-Authz authorization matrix', run: () => ui.showWorkspace('authz') },
+    { group: 'Go to', label: 'OAST', detail: 'BYO callback / webhook inbox', run: () => ui.showWorkspace('oast') },
+    { group: 'Go to', label: 'DOM & postMessage', detail: 'Opt-in per-tab DOM & postMessage inspector', run: () => ui.showWorkspace('page', 'dom') },
     { group: 'Go to', label: 'Compare', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
     { group: 'Go to', label: 'Page overview', detail: 'Security context of the current page', run: () => ui.showWorkspace('page', 'overview') },
     { group: 'Go to', label: 'Observations', detail: 'Passive checks on captured traffic', run: () => ui.showWorkspace('page', 'observations') },
@@ -100,6 +103,7 @@ function commands(): Command[] {
     { group: 'Project', label: 'Environment variables…', run: () => ui.openSettings('environment') },
     { group: 'Project', label: 'Rules…', detail: 'Rewrite outgoing requests', run: () => ui.openSettings('rules') },
     { group: 'Project', label: 'Network & Proxy…', detail: 'Upstream proxy, TLS, HTTP/2', run: () => ui.openSettings('network') },
+    { group: 'Project', label: 'OAST Settings…', detail: 'BYO callback / webhook monitor', run: () => ui.openSettings('oast') },
 
     ...ui.sessions
       .filter((s) => s.id !== identity?.id)

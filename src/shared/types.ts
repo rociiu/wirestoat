@@ -579,6 +579,53 @@ export interface DomStorageSnapshot {
   session: StorageItem[]
 }
 
+export interface IndexedDbSummary {
+  name: string
+  version: number
+  stores: Array<{ name: string; count: number; sample: string[] }>
+}
+
+export interface CacheBucketSummary {
+  name: string
+  urls: string[]
+}
+
+export interface ServiceWorkerSummary {
+  scope: string
+  scriptURL: string
+  state: string
+}
+
+export interface ExtendedStorageSnapshot {
+  origin: string
+  indexedDb: IndexedDbSummary[]
+  caches: CacheBucketSummary[]
+  serviceWorkers: ServiceWorkerSummary[]
+}
+
+export type DomEventKind = 'postMessage-listener' | 'postMessage-event' | 'dom-sink'
+
+export interface DomMonitorEvent {
+  id: string
+  tabId: string
+  kind: DomEventKind
+  timestamp: number
+  /** Listener location, message origin, or sink name (e.g. `Element.innerHTML`). */
+  subject: string
+  /** Detailed preview (message data, handler snippet, or matched source/value). */
+  detail: string
+  /** Origin check hint for postMessage listeners, or matched taint source (e.g. `location.search`). */
+  flag?: string
+  /** Optional stack trace excerpt. */
+  stack?: string
+}
+
+export interface DomMonitorState {
+  tabId: string
+  enabled: boolean
+  events: DomMonitorEvent[]
+}
+
 /** A response body cached in memory that matched a search. */
 export interface BodyMatch {
   requestId: string

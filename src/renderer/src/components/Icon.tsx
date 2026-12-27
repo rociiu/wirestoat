@@ -94,6 +94,12 @@ const paths: Record<string, ReactNode> = {
   bolt: <path d="M9 1.8 3.8 9h4l-1 5.2L12.2 7h-4z" />,
   shield: <path d="M8 2 3 4v4.2c0 3.2 2.2 5.2 5 6.1 2.8-.9 5-2.9 5-6.1V4L8 2z" />,
   code: <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />,
+  radio: (
+    <>
+      <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
+      <path d="M5.2 5.2a4 4 0 0 0 0 5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 3.1a7 7 0 0 0 0 9.8M12.9 3.1a7 7 0 0 1 0 9.8" />
+    </>
+  ),
   diff: <path d="M5 2.5v7M1.5 6h7M7.5 13.5h7" />,
   server: (
     <>

@@ -14,9 +14,12 @@ import { NotesView } from './notebook/NotesView'
 import { ActionsView } from './traffic/ActionsView'
 import { EndpointsView } from './traffic/EndpointsView'
 import { WebSocketsView } from './traffic/WebSocketsView'
+import { JsReconView } from './traffic/JsReconView'
 import { Toggle } from './network/parts'
 import { OverviewView } from './page/OverviewView'
 import { ObservationsView } from './page/ObservationsView'
+import { DomMonitorView } from './page/DomMonitorView'
+import { OastView } from './OastView'
 import { SitesView } from './SitesView'
 
 /** Replay's sub-view switch; rendered at the start of the view's own toolbar row to save a row. */
@@ -46,7 +49,8 @@ function TrafficModes() {
         { id: 'requests', label: 'Requests' },
         { id: 'actions', label: 'Actions' },
         { id: 'endpoints', label: 'Endpoints' },
-        { id: 'websockets', label: 'WebSockets' }
+        { id: 'websockets', label: 'WebSockets' },
+        { id: 'jsrecon', label: 'JS Recon' }
       ]}
     />
   )
@@ -57,12 +61,13 @@ function PageModes() {
   const setSubView = useUi((s) => s.setSubView)
   return (
     <Toggle
-      value={mode === 'overview' || mode === 'observations' ? mode : 'storage'}
+      value={mode === 'overview' || mode === 'observations' || mode === 'dom' ? mode : 'storage'}
       onChange={(v) => setSubView('page', (v === 'storage' ? 'cookies' : v) as SubViews['page'])}
       options={[
         { id: 'overview', label: 'Overview' },
         { id: 'observations', label: 'Observations' },
-        { id: 'storage', label: 'Storage' }
+        { id: 'storage', label: 'Storage' },
+        { id: 'dom', label: 'DOM & postMessage' }
       ]}
     />
   )
@@ -82,6 +87,8 @@ export function WorkspaceView() {
         <EndpointsView lead={<TrafficModes />} />
       ) : trafficMode === 'websockets' ? (
         <WebSocketsView lead={<TrafficModes />} />
+      ) : trafficMode === 'jsrecon' ? (
+        <JsReconView lead={<TrafficModes />} />
       ) : (
         <NetworkView lead={<TrafficModes />} />
       )
@@ -100,6 +107,8 @@ export function WorkspaceView() {
         <OverviewView lead={<PageModes />} />
       ) : pageMode === 'observations' ? (
         <ObservationsView lead={<PageModes />} />
+      ) : pageMode === 'dom' ? (
+        <DomMonitorView lead={<PageModes />} />
       ) : (
         <StorageView lead={<PageModes />} />
       )
@@ -109,6 +118,8 @@ export function WorkspaceView() {
       return <NotesView />
     case 'decoder':
       return <DecoderView />
+    case 'oast':
+      return <OastView />
     case 'sites':
       return <SitesView />
     case 'browser':

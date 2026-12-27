@@ -1873,3 +1873,84 @@
 .in-table th.sortable:hover {
   color: var(--text-strong);
 }
+
+
+/* ---- Phase 4: JS Recon, Source Maps, GraphQL Workbench, DOM Monitor ---- */
+.js-kind {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  font-family: var(--mono);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.js-kind.k-secret {
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 55%, transparent);
+  background: color-mix(in srgb, var(--err) 12%, transparent);
+  font-weight: 600;
+}
+.js-kind.k-bucket {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.js-kind.k-endpoint {
+  color: var(--accent-strong);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-soft);
+}
+.js-kind.k-graphql {
+  color: #c678dd;
+  border-color: rgba(198, 120, 221, 0.45);
+}
+.sm-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+}
+.sm-files {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+}
+.gql-editor {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 8px;
+  height: 100%;
+  min-height: 160px;
+  padding: 8px;
+  box-sizing: border-box;
+}
+.gql-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.gql-schema-box {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  padding: 8px 12px;
+  max-height: 220px;
+  overflow: auto;
+}
+.gql-schema-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.gql-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+}
+.gql-field-row:last-child {
+  border-bottom: 0;
+}

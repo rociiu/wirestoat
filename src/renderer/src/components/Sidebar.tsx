@@ -4,6 +4,7 @@ import { useTraffic } from '@/traffic'
 import { useReplay } from '@/replayStore'
 import { useIntruder, openIntruder } from '@/intruderStore'
 import { authzBypassCount, useAuthz } from '@/authzStore'
+import { useOast } from '@/oastStore'
 import { useNotebook } from '@/notebookStore'
 import { useNotes } from '@/notesStore'
 import { changeProject } from '@/lib/snapshot'
@@ -119,6 +120,7 @@ export function Sidebar() {
   const requests = useTraffic((s) => s.version && s.map.size)
   const replays = useReplay((s) => s.items.length)
   const authzBypasses = useAuthz((s) => authzBypassCount(s.entries))
+  const oastHits = useOast((s) => s.callbacks.length)
   const findings = useNotebook((s) => s.findings.length)
   const notes = useNotes((s) => s.notes.length)
   const sites = useSiteCount()
@@ -148,7 +150,8 @@ export function Sidebar() {
       title: 'Utilities',
       items: [
         { label: 'Decoder', icon: 'code', to: { tab: 'decoder' } },
-        { label: 'Comparer', icon: 'diff', to: { tab: 'replay', sub: 'compare' } }
+        { label: 'Comparer', icon: 'diff', to: { tab: 'replay', sub: 'compare' } },
+        { label: 'OAST', icon: 'radio', to: { tab: 'oast' }, count: oastHits, hint: 'BYO callback / webhook monitor' }
       ]
     },
     {

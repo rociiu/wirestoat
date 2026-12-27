@@ -6,6 +6,7 @@ import { useTraffic } from '@/traffic'
 import { useNet } from '@/netStore'
 import { useIntercept } from '@/interceptStore'
 import { authzBypassCount, useAuthz } from '@/authzStore'
+import { useOast } from '@/oastStore'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
 import { compactCount } from './Sidebar'
@@ -131,6 +132,23 @@ function AuthzChip() {
   )
 }
 
+function OastChip() {
+  const { config, callbacks } = useOast()
+  const showWorkspace = useUi((s) => s.showWorkspace)
+  if (!config.enabled && callbacks.length === 0) return null
+  return (
+    <button
+      className={`tb-state no-drag${callbacks.length > 0 ? ' az-warn' : ' az-live'}`}
+      onClick={() => showWorkspace('oast')}
+      title={callbacks.length ? `${callbacks.length} OAST callback(s) received` : 'OAST callback polling active'}
+    >
+      <span className={`dot${callbacks.length > 0 ? ' hold' : ' live'}`} />
+      OAST
+      {callbacks.length > 0 && <span className="num">{callbacks.length}</span>}
+    </button>
+  )
+}
+
 /** Persistent testing state and layout. Capture is state, not a destination. */
 export function TopBar() {
   const { workspaceTab, browserShown, browserDock, toggleBrowser, setLayout, showWorkspace, setPaletteOpen, browserDetached, toggleBrowserDetached } = useUi()
@@ -149,6 +167,7 @@ export function TopBar() {
       </button>
       <InterceptToggle />
       <AuthzChip />
+      <OastChip />
       <ScopeFilter />
       <SiteFilter />
       <span className="grow" />

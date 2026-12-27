@@ -36,7 +36,9 @@ api.on = {
   intruder: subscribe(CH.intruder) as Fn,
   intercept: subscribe(CH.intercept) as Fn,
   sequence: subscribe(CH.sequence) as Fn,
-  authz: subscribe(CH.authz) as Fn
+  authz: subscribe(CH.authz) as Fn,
+  domMonitor: subscribe(CH.domMonitor) as Fn,
+  oast: subscribe(CH.oast) as Fn
 }
 
 contextBridge.exposeInMainWorld('tracebit', api)

@@ -1,8 +1,9 @@
-import type { BodyResult, CookieInfo, DomContext, DomStorageSnapshot, NetworkRequest, StorageItem, WsFrame } from '@shared/types'
+import type { BodyResult, CookieInfo, DomContext, DomMonitorState, DomStorageSnapshot, ExtendedStorageSnapshot, NetworkRequest, StorageItem, WsFrame } from '@shared/types'
 import type { CdpTransport } from './cdp'
 import { NetworkRecorder } from './recorder'
 import { ByteLru } from '../util/lru'
 import { InteractionTracker } from './interactions'
+import { DomMonitor } from './domMonitor'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -14,6 +15,7 @@ export interface TabCaptureDeps {
   onUpdate: (req: NetworkRequest) => void
   onWsFrame?: (frame: WsFrame) => void
   onError?: (message: string) => void
+  onDomMonitor?: (state: DomMonitorState) => void
   /** CDP `Fetch.requestPaused` (only while interception is on). `sessionId` is the child session, if any. */
   onPaused?: (params: any, sessionId: string | undefined) => void
   bodies: ByteLru<BodyResult>
@@ -37,6 +39,7 @@ function decodedLength(b: { body: string; base64Encoded: boolean }): number {
 export class TabCapture {
   readonly recorder: NetworkRecorder
   private interactions = new InteractionTracker()
+  readonly domMonitor: DomMonitor
   /** cdpId (possibly prefixed with the child session) -> child session id. */
   private childSessions = new Map<string, string>()
   private stopped = false
@@ -57,6 +60,7 @@ export class TabCapture {
       onWsFrame: deps.onWsFrame,
       correlate: (wall) => this.interactions.correlate(wall)
     })
+    this.domMonitor = new DomMonitor(deps.tabId, () => deps.onDomMonitor?.(this.domMonitorState()))
   }
 
   async start(): Promise<void> {
@@ -121,7 +125,7 @@ export class TabCapture {
       return
     }
     if (method === 'Runtime.bindingCalled') {
-      this.interactions.onBinding(params)
+      if (!this.domMonitor.onBinding(params)) this.interactions.onBinding(params)
       return
     }
     if (!method.startsWith('Network.')) return
@@ -285,6 +289,99 @@ export class TabCapture {
   async removeStorageItem(origin: string, kind: 'local' | 'session', key: string): Promise<void> {
     await this.cdp.send('DOMStorage.enable').catch(() => {})
     await this.cdp.send('DOMStorage.removeDOMStorageItem', { storageId: { securityOrigin: origin, isLocalStorage: kind === 'local' }, key })
+  }
+
+  /** Inspect IndexedDB databases, Cache Storage buckets, and Service Workers for the active tab's origin. */
+  async extendedStorage(origin: string): Promise<ExtendedStorageSnapshot> {
+    const expr = `(async () => {
+      const indexedDb = [];
+      if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+        const dbs = await indexedDB.databases();
+        for (const info of dbs.slice(0, 20)) {
+          if (!info.name) continue;
+          const stores = [];
+          try {
+            const db = await new Promise((resolve, reject) => {
+              const req = indexedDB.open(info.name);
+              req.onsuccess = () => resolve(req.result);
+              req.onerror = () => reject(req.error);
+            });
+            for (const storeName of Array.from(db.objectStoreNames).slice(0, 20)) {
+              try {
+                const tx = db.transaction(storeName, 'readonly');
+                const store = tx.objectStore(storeName);
+                const count = await new Promise((res) => { const r = store.count(); r.onsuccess = () => res(r.result); r.onerror = () => res(0); });
+                const sample = await new Promise((res) => {
+                  const items = [];
+                  const cur = store.openCursor();
+                  cur.onsuccess = () => {
+                    const c = cur.result;
+                    if (!c || items.length >= 5) return res(items);
+                    try { items.push(JSON.stringify({ key: c.key, value: c.value }).slice(0, 240)); } catch { items.push(String(c.key)); }
+                    c.continue();
+                  };
+                  cur.onerror = () => res(items);
+                });
+                stores.push({ name: storeName, count, sample });
+              } catch {}
+            }
+            db.close();
+          } catch {}
+          indexedDb.push({ name: info.name, version: info.version || 1, stores });
+        }
+      }
+      const cachesList = [];
+      if (typeof caches !== 'undefined') {
+        try {
+          const names = await caches.keys();
+          for (const name of names.slice(0, 20)) {
+            const cache = await caches.open(name);
+            const reqs = await cache.keys();
+            cachesList.push({ name, urls: reqs.slice(0, 50).map((r) => r.url) });
+          }
+        } catch {}
+      }
+      const serviceWorkers = [];
+      if (navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
+        try {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          for (const reg of regs.slice(0, 20)) {
+            const w = reg.active || reg.waiting || reg.installing;
+            serviceWorkers.push({ scope: reg.scope, scriptURL: w ? w.scriptURL : '', state: w ? w.state : 'registered' });
+          }
+        } catch {}
+      }
+      return { indexedDb, caches: cachesList, serviceWorkers };
+    })()`
+    const res = await this.cdp
+      .send<{ result?: { value?: Omit<ExtendedStorageSnapshot, 'origin'> } }>('Runtime.evaluate', {
+        expression: expr,
+        awaitPromise: true,
+        returnByValue: true,
+        silent: true
+      })
+      .catch(() => null)
+    const val = res?.result?.value
+    return {
+      origin,
+      indexedDb: val?.indexedDb ?? [],
+      caches: val?.caches ?? [],
+      serviceWorkers: val?.serviceWorkers ?? []
+    }
+  }
+
+  domMonitorState(): DomMonitorState {
+    return { tabId: this.deps.tabId, enabled: this.domMonitor.enabled, events: this.domMonitor.events }
+  }
+
+  async setDomMonitor(enabled: boolean): Promise<DomMonitorState> {
+    await this.domMonitor.setEnabled(this.cdp, enabled)
+    return this.domMonitorState()
+  }
+
+  clearDomMonitor(): DomMonitorState {
+    this.domMonitor.clear()
+    return this.domMonitorState()
   }
 
   lastInteraction(): DomContext | undefined {

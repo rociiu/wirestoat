@@ -19,11 +19,14 @@ export function ObservationsView({ lead }: { lead?: ReactNode }) {
   const all = useAllRequests()
   const obs = useObservations()
   const [filter, setFilter] = useState('')
-  const [level, setLevel] = useState<'all' | 'notice'>('all')
+  const [tier, setTier] = useState<'all' | 'lead' | 'hygiene'>('all')
   const [inScopeOnly, setInScopeOnly] = useState(true)
 
   const shown = (obs ?? []).filter(
-    (o) => (level === 'all' || o.level === 'notice') && (!scoped || !inScopeOnly || o.inScope) && (!filter || matchesWords(filter, `${o.title} ${o.detail} ${o.host} ${o.category}`))
+    (o) =>
+      (tier === 'all' || (tier === 'lead' ? (o.tier ?? (o.level === 'notice' ? 'lead' : 'hygiene')) === 'lead' : (o.tier ?? (o.level === 'notice' ? 'lead' : 'hygiene')) === 'hygiene')) &&
+      (!scoped || !inScopeOnly || o.inScope) &&
+      (!filter || matchesWords(filter, `${o.title} ${o.detail} ${o.host} ${o.category}`))
   )
   const selected = shown.find((o) => o.key === net.observationKey)
   const requests = useMemo(() => {
@@ -42,11 +45,12 @@ export function ObservationsView({ lead }: { lead?: ReactNode }) {
           <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter observations…" spellCheck={false} onKeyDown={(e) => e.key === 'Escape' && setFilter('')} />
         </div>
         <Toggle
-          value={level}
-          onChange={(v) => setLevel(v as 'all' | 'notice')}
+          value={tier}
+          onChange={(v) => setTier(v as 'all' | 'lead' | 'hygiene')}
           options={[
             { id: 'all', label: 'All' },
-            { id: 'notice', label: 'Worth a look' }
+            { id: 'lead', label: 'Bounty Leads' },
+            { id: 'hygiene', label: 'Hygiene / Info' }
           ]}
         />
         {scoped && (

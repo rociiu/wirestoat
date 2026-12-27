@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { randomUUID, createHash } from 'node:crypto'
 import { sanitizeIdentityConfig, type IdentityConfig, type SeenAuth } from '@shared/identity'
 import { sanitizeAuthzConfig, type AuthzConfig, type AuthzEntry } from '@shared/authz'
+import { sanitizeOastConfig, type OastCallback, type OastConfig, type OastPayloadRecord } from '@shared/oast'
 import type {
   AttemptIdentity,
   BrowserSession,
@@ -246,6 +247,8 @@ export class TracebitDb {
     this.run('DELETE FROM meta WHERE key = ?', `net:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `idcfg:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `authzcfg:${id}`)
+    this.run('DELETE FROM meta WHERE key = ?', `oastcfg:${id}`)
+    this.run('DELETE FROM meta WHERE key = ?', `oastdata:${id}`)
   }
 
   // ---- sequences ------------------------------------------------------------
@@ -596,6 +599,44 @@ export class TracebitDb {
 
   clearAuthzEntries(projectId: string): void {
     this.run('DELETE FROM authz_entries WHERE project_id = ?', projectId)
+  }
+
+  // ---- BYO OAST / Callback monitor (stored in meta) ------------------------
+
+  getOastConfig(projectId: string): OastConfig {
+    try {
+      return sanitizeOastConfig(JSON.parse(this.getMeta(`oastcfg:${projectId}`) ?? '{}'))
+    } catch {
+      return sanitizeOastConfig({})
+    }
+  }
+
+  setOastConfig(projectId: string, config: OastConfig): OastConfig {
+    const clean = sanitizeOastConfig(config)
+    this.setMeta(`oastcfg:${projectId}`, JSON.stringify(clean))
+    return clean
+  }
+
+  getOastData(projectId: string): { payloads: OastPayloadRecord[]; callbacks: OastCallback[] } {
+    try {
+      const parsed = JSON.parse(this.getMeta(`oastdata:${projectId}`) ?? '{}') as {
+        payloads?: OastPayloadRecord[]
+        callbacks?: OastCallback[]
+      }
+      return {
+        payloads: Array.isArray(parsed.payloads) ? parsed.payloads.slice(0, 200) : [],
+        callbacks: Array.isArray(parsed.callbacks) ? parsed.callbacks.slice(0, 500) : []
+      }
+    } catch {
+      return { payloads: [], callbacks: [] }
+    }
+  }
+
+  setOastData(projectId: string, data: { payloads: OastPayloadRecord[]; callbacks: OastCallback[] }): void {
+    this.setMeta(
+      `oastdata:${projectId}`,
+      JSON.stringify({ payloads: data.payloads.slice(0, 200), callbacks: data.callbacks.slice(0, 500) })
+    )
   }
 
   // ---- sessions -----------------------------------------------------------
