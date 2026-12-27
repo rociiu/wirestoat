@@ -153,7 +153,7 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
                 {introspecting ? 'Introspecting…' : 'Introspect Schema'}
               </button>
             )}
-            <button className="btn sm" onClick={() => void sendToReplay(selected.requestIds[0])} title="Send the most recent request to Replay">
+            <button className="btn sm" onClick={() => void sendToReplay(selected.requestIds[0])} title="Send the most recent request to Repeater">
               Send to Repeater
             </button>
             <button className="btn sm" onClick={() => void replayAsFromRequest(selected.requestIds[0])} title="Replay the most recent request as each identity">

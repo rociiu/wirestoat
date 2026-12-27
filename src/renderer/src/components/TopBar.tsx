@@ -170,6 +170,7 @@ function ProxyChip() {
 /** Persistent testing state and layout. Capture is state, not a destination. */
 export function TopBar() {
   const { workspaceTab, browserShown, browserDock, toggleBrowser, setLayout, showWorkspace, setPaletteOpen, browserDetached, toggleBrowserDetached } = useUi()
+  const errors = useUi((s) => s.tabs).filter((t) => t.captureError)
   const total = useTraffic((s) => s.version && s.map.size)
   const visible = useAllRequests().length
   const browserOnly = workspaceTab === 'browser'
@@ -177,9 +178,9 @@ export function TopBar() {
 
   return (
     <header className="topbar drag">
-      <button className="tb-state no-drag" onClick={() => showWorkspace('traffic', 'requests')} title="Every request made by every tab is recorded">
-        <span className="dot live" />
-        Capturing
+      <button className="tb-state no-drag" onClick={() => showWorkspace('traffic', 'requests')} title={errors.length ? errors.map((t) => `${t.title}: ${t.captureError}`).join('\n') : 'Every request made by every tab is recorded'}>
+        <span className={errors.length ? 'dot hold' : 'dot live'} />
+        {errors.length ? 'Capture degraded' : 'Capturing'}
         <span className="num">{compactCount(total)}</span>
         {visible !== total && <span className="muted">({compactCount(visible)} shown)</span>}
       </button>

@@ -165,7 +165,7 @@ export function Dialogs() {
       return (
         <Modal title="Delete project?" onClose={close}>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            “{project?.name}” and its captured traffic, scope and Replay history will be removed from this computer. Identity browser data is not erased.
+            “{project?.name}” and its captured traffic, scope and Repeater history will be removed from this computer. Identity browser data is not erased.
           </p>
           <div className="actions">
             <button className="btn" onClick={close}>Cancel</button>

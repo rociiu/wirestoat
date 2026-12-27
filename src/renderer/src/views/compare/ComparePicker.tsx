@@ -32,7 +32,7 @@ export function ComparePicker() {
         <p className="muted small" style={{ margin: '0 0 8px' }}>A: {describeSource(from)}</p>
         <input className="input full" placeholder="Filter responses…" value={filter} onChange={(e) => setFilter(e.target.value)} autoFocus onKeyDown={(e) => e.key === 'Escape' && close()} />
         <div className="picker-list">
-          {list.length === 0 && <div className="muted pad">Nothing to compare with yet. Send a Replay request or browse more.</div>}
+          {list.length === 0 && <div className="muted pad">Nothing to compare with yet. Send a Repeater request or browse more.</div>}
           {list.map((s, i) => (
             <button
               key={i}

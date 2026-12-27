@@ -1,4 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { startLoad } from './lib/startup'
+import { Logo } from './components/Icon'
 import { Dialogs } from './components/Dialogs'
 import { ComparePicker } from './views/compare/ComparePicker'
 import { Palette } from './components/Palette'
@@ -20,7 +22,7 @@ import { useIntercept } from './interceptStore'
 import { useAuthz } from './authzStore'
 import { useOast } from './oastStore'
 import { useProxy } from './proxyStore'
-import { applyTheme, loadTheme } from './lib/theme'
+import { applyDensity, applyTheme, loadDensity, loadTheme } from './lib/theme'
 import { InterceptQueue } from './components/InterceptQueue'
 import { DecodePopover } from './components/DecodePopover'
 import { useOverlay } from './components/Menu'
@@ -43,11 +45,17 @@ export function App() {
   const toast = useUi((s) => s.toast)
   const busy = useUi((s) => s.busy)
 
+  const [attempt, setAttempt] = useState(0)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    return startLoad(() => window.tracebit.app.snapshot(), applyAppSnapshot, () => setFailed(true))
+  }, [attempt])
+
   useEffect(() => {
     applyTheme(loadTheme())
+    applyDensity(loadDensity())
     const api = window.tracebit
     const { setTabs, openDialog } = useUi.getState()
-    void api.app.snapshot().then(applyAppSnapshot)
     void api.intercept.state().then((s) => useIntercept.getState()._apply(s))
     void api.authz.state().then((s) => useAuthz.getState()._apply(s))
     void api.oast.state().then((s) => useOast.getState()._apply(s))
@@ -90,7 +98,25 @@ export function App() {
     return () => offs.forEach((off) => off())
   }, [])
 
-  if (!ready) return null
+  if (failed || !ready) {
+    return (
+      <main className="start-screen">
+        <div className="inner">
+          <Logo size={40} />
+          {failed ? (
+            <>
+              <h1 role="alert">Tracebit couldn’t open your project</h1>
+              <p>Try again. If the problem continues, quit and reopen Tracebit.</p>
+              <button className="btn primary" autoFocus onClick={() => {
+                setFailed(false)
+                setAttempt((value) => value + 1)
+              }}>Try again</button>
+            </>
+          ) : <p role="status">Opening your project…</p>}
+        </div>
+      </main>
+    )
+  }
   return (
     <div className="app">
       <Sidebar />

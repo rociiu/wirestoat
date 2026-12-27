@@ -255,6 +255,8 @@
   font-size: 13px;
 }
 .start-screen {
+  overflow: auto;
+  grid-template-rows: minmax(min-content, 1fr);
   position: absolute;
   inset: 0;
   display: grid;
@@ -263,8 +265,8 @@
   color: var(--text-muted);
 }
 .start-screen .inner {
-  max-width: 420px;
-  padding: 24px;
+  max-width: 440px;
+  padding: 16px;
 }
 .start-screen h1 {
   margin: 14px 0 6px;
@@ -277,7 +279,15 @@
   margin: 4px 0;
   line-height: 1.55;
 }
+.welcome-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
 .start-screen kbd {
+  color: var(--text);
   font: 11px var(--mono);
   padding: 1px 5px;
   border: 1px solid var(--border-strong);
@@ -369,9 +379,9 @@
 .st-item.warn {
   color: var(--warn);
 }
-.st-item .num {
-  font: 10.5px var(--mono);
-  color: var(--text-faint);
+.local-storage {
+  padding: 0 8px;
+  white-space: nowrap;
 }
 .st-item .dot {
   width: 7px;
@@ -610,7 +620,7 @@
 .dialog.settings {
   width: 680px;
   max-width: calc(100vw - 48px);
-  height: 440px;
+  height: 560px;
   max-height: calc(100vh - 80px);
   padding: 0;
   display: grid;
@@ -618,6 +628,8 @@
   overflow: hidden;
 }
 .set-nav {
+  overflow-y: auto;
+  min-height: 0;
   background: var(--bg-elev);
   border-right: 1px solid var(--border);
   padding: 14px 8px;
@@ -2032,4 +2044,30 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+
+/* Preserve fixed list geometry and native browser bounds in both densities. */
+:root[data-density='comfortable'] body {
+  font-size: 14px;
+}
+:root[data-density='comfortable'] .sb-item {
+  height: 33px;
+}
+:root[data-density='comfortable'] :is(.sb-title, .set-nav-title, .statusbar) {
+  font-size: 12px;
+}
+:root[data-density='comfortable'] :is(.small, .btn.sm, .tb-state, .tb-select, .tb-toggle, .input, .select) {
+  font-size: 13px;
+}
+:root[data-density='comfortable'] :is(.btn.sm, .tb-state, .tb-select, .tb-toggle) {
+  height: 26px;
+}
+:root[data-theme='light'] .btn.primary {
+  color: white;
+  background: var(--accent-strong);
+}
+.set-nav-item:focus-visible, .welcome-actions .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }

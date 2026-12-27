@@ -32,8 +32,8 @@ authorized to test.
 | **Local Developer Proxy** | Optional local HTTP/HTTPS proxy (*Settings → Network*, off by default) with local OpenSSL CA export (`.pem`) to capture CLI tools or mobile clients into Traffic tagged with a `Proxy` pill. |
 | **Identities & Projects** | Isolated browser profiles with custom auth header rules, cross-origin auth mapping, Dark/Light theme, local SQLite storage with portable `.tracebit.json` export/import, and `⌘K` palette with regex `/pattern/` body & header search. |
 
-More screenshots: [Replay](docs/screenshots/replay.png) ·
-[Compare](docs/screenshots/compare.png) · [Decoder](docs/screenshots/decoder.png)
+More screenshots: [Repeater](docs/screenshots/replay.png) ·
+[Comparer](docs/screenshots/compare.png) · [Decoder](docs/screenshots/decoder.png)
 
 ## Requirements
 
@@ -67,11 +67,11 @@ npm run demo-target      # terminal 1: tiny app with login, JWT, JSON + GraphQL 
 npm run dev              # terminal 2
 ```
 
-In Tracebit: press `⌘L`, open `localhost:4173`, add it to scope (click **No scope set** in the status bar → *Include current site*), click
+In Tracebit: press `⌘L`, open `localhost:4173`, add it to scope (click **No scope set** in the top toolbar → *Include current site*), click
 *Log in as alice* and *Add to cart* on the page, select `POST /api/cart`, open **Initiator**,
-right-click → **Send to Replay**, delete the `Authorization` and `Cookie` headers, **Send** (→ 403),
-tick both attempts and **Compare selected** (Replay → Compare). The demo's `/api/account` deliberately trusts an
-`X-Debug-Role` header, so Replay + Compare has something to show.
+right-click → **Send to Repeater**, delete the `Authorization` and `Cookie` headers, **Send** (→ 403),
+tick both attempts and **Compare selected** (Repeater → Comparer). The demo's `/api/account` deliberately trusts an
+`X-Debug-Role` header, so Repeater + Comparer has something to show.
 
 To try **Replay As**: log in as alice and click *My orders* (captures `GET /api/orders/1001`). Create an
 identity *Bob* (status bar → identity → Identities), use the identity chip → *Open this page as Bob*,
@@ -89,16 +89,17 @@ order.
 | `⌘[` / `⌘]` | Back / forward |
 | `⌘K` | Command palette: search traffic, run any command |
 | `⌘F` | Filter the Traffic list |
-| `⇧⌘R` | Send selected request to Replay |
-| `⌘↵` | Send the Replay request |
+| `⇧⌘R` | Send selected request to Repeater |
+| `⌘↵` | Send the Repeater request |
 | `⌘\` / `⇧⌘\` | Show / hide / maximize the security panel |
 | `⇧⌘N` | New project |
 
-The panel has five workspaces — **Traffic** (Requests, Actions, Endpoints, WebSockets), **Replay** (with
-Compare), **Page** (Overview, Observations, Storage), **Notebook** and **Decoder** —
-and docks on the right or at the bottom (bottom dock shows list and inspector side by side). Drag the
-divider to resize, double-click it to reset. Scope, identities and project options live in one Settings
-sheet, opened from any status-bar item. See [docs/UI-PLAN.md](docs/UI-PLAN.md) for how new features fit in.
+Use the sidebar to switch workspaces. **Repeater** and **Comparer** have separate entries.
+Dock the browser above the workspace or on either side. Drag the divider to resize it.
+Open **Settings → Appearance** to choose a light or dark theme and compact or comfortable
+spacing. Both preferences are saved on this device. The footer shows the current identity
+and project. See [docs/UI-PLAN.md](docs/UI-PLAN.md) for the design background.
+
 
 ## Filter syntax
 
@@ -135,7 +136,7 @@ src/
     db/         SQLite schema + repository (node:sqlite)
     controller.ts, ipc.ts, menu.ts, workspace.ts
   preload/    the whole bridge exposed to the UI (generated from an allow-list)
-  renderer/   React UI (Vite): Traffic (Requests/Actions/Endpoints/WebSockets), Replay + Compare, Page,
+  renderer/   React UI (Vite): Traffic (Requests/Actions/Endpoints/WebSockets), Repeater + Comparer, Page,
               Notebook, Decoder; Settings, ⌘K palette
 tests/        vitest suites
 docs/         ARCHITECTURE.md, FEATURES.md (roadmap), UI-PLAN.md, screenshots

@@ -45,7 +45,7 @@ function commands(): Command[] {
     { group: 'Go to', label: 'Authz', detail: 'Live Auto-Authz authorization matrix', run: () => ui.showWorkspace('authz') },
     { group: 'Go to', label: 'OAST', detail: 'BYO callback / webhook inbox', run: () => ui.showWorkspace('oast') },
     { group: 'Go to', label: 'DOM & postMessage', detail: 'Opt-in per-tab DOM & postMessage inspector', run: () => ui.showWorkspace('page', 'dom') },
-    { group: 'Go to', label: 'Compare', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
+    { group: 'Go to', label: 'Comparer', detail: 'Diff two responses', run: () => ui.showWorkspace('replay', 'compare') },
     { group: 'Go to', label: 'Page overview', detail: 'Security context of the current page', run: () => ui.showWorkspace('page', 'overview') },
     { group: 'Go to', label: 'Observations', detail: 'Passive checks on captured traffic', run: () => ui.showWorkspace('page', 'observations') },
     { group: 'Go to', label: 'Cookies', detail: 'Page', run: () => ui.showWorkspace('page', 'cookies') },
@@ -60,7 +60,7 @@ function commands(): Command[] {
     { group: 'Traffic', label: 'Filter traffic', hint: '⌘F', run: actions.focusTrafficFilter },
     {
       group: 'Traffic',
-      label: 'Send selected request to Replay',
+      label: 'Send selected request to Repeater',
       hint: '⇧⌘R',
       run: () => {
         const id = useNet.getState().selectedId
@@ -247,7 +247,7 @@ function searchReplays(query: string): Command[] {
     .items.filter((i) => matches(query, `${i.replay.name} ${i.draft.method} ${i.draft.url}`))
     .slice(0, 5)
     .map((i) => ({
-      group: 'Replay requests',
+      group: 'Repeater requests',
       label: i.replay.name,
       detail: `${i.draft.method} ${i.draft.url}`,
       run: () => {

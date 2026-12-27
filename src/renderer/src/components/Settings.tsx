@@ -6,11 +6,11 @@ import { isResponseAction, RULE_PRESETS, type Rule, type RuleAction, type RuleAc
 import { DEFAULT_IDENTITY_CONFIG, type BodyQueryAuthRule, type CrossOriginAuthMap, type IdentityConfig } from '@shared/identity'
 import { DEFAULT_OAST_CONFIG, type OastConfig } from '@shared/oast'
 import { useProxy } from '@/proxyStore'
-import { applyTheme, loadTheme, type ThemeMode } from '@/lib/theme'
+import { applyDensity, applyTheme, loadDensity, loadTheme, type Density, type ThemeMode } from '@/lib/theme'
 import type { NetworkSettings as NetworkSettingsModel } from '@shared/types'
 import { DEFAULT_NETWORK_SETTINGS } from '@shared/importExport'
 import { formatBytes } from '@shared/format'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useUi, type SettingsSection } from '@/store'
 import { isInScope } from '@shared/scope'
 import { currentHost } from '@/lib/actions'
@@ -28,7 +28,7 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; hint: string }> = [
   { id: 'rules', label: 'Rules', hint: 'Rewrite outgoing & live requests' },
   { id: 'network', label: 'Network', hint: 'Upstream proxy, TLS, HTTP/2' },
   { id: 'oast', label: 'OAST', hint: 'BYO callback / webhook monitor' },
-  { id: 'appearance', label: 'Appearance', hint: 'Dark / Light theme' },
+  { id: 'appearance', label: 'Appearance', hint: 'Theme and density' },
   { id: 'project', label: 'Project', hint: 'Name and local data' }
 ]
 
@@ -77,7 +77,7 @@ function ScopeSettings() {
           <option value="include">Include</option>
           <option value="exclude">Exclude</option>
         </select>
-        <input className="input grow" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="*.example.com  or  *.example.com/logout*  or  re:^https://..." spellCheck={false} autoFocus />
+        <input className="input grow" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="*.example.com  or  *.example.com/logout*  or  re:^https://..." spellCheck={false} data-initial-focus />
         <button className="btn primary sm" type="submit" disabled={!pattern.trim()}>Add rule</button>
       </form>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
@@ -313,7 +313,7 @@ function ProjectSettings() {
   return (
     <>
       <p className="muted">
-        A project keeps its scope, identities, captured request metadata and Replay history in a local database on this computer. Nothing is
+        A project keeps its scope, identities, captured request metadata and Repeater history in a local database on this computer. Nothing is
         uploaded.
       </p>
       <form
@@ -353,7 +353,7 @@ function ProjectSettings() {
       <div className="set-danger">
         <div className="grow">
           <div>Delete this project</div>
-          <div className="muted small">Removes its captured traffic, scope and Replay history.</div>
+          <div className="muted small">Removes its captured traffic, scope and Repeater history.</div>
         </div>
         <button className="btn sm danger" disabled={projects.length <= 1} onClick={() => openDialog({ kind: 'deleteProject' })} title={projects.length <= 1 ? 'The last project cannot be deleted' : ''}>
           Delete…
@@ -687,6 +687,7 @@ function NetworkSettingsPanel() {
 }
 
 function AppearanceSettingsPanel() {
+  const [density, setDensity] = useState(loadDensity)
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme())
   const choose = (next: ThemeMode) => {
     setTheme(next)
@@ -695,15 +696,27 @@ function AppearanceSettingsPanel() {
   return (
     <>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Choose how Tracebit looks. Theme preference is saved locally and applies immediately across all workspaces.
+        Changes apply immediately and are saved on this device.
       </p>
-      <div className="seg" style={{ alignSelf: 'flex-start' }}>
-        <button className={`btn sm${theme === 'dark' ? ' primary' : ''}`} onClick={() => choose('dark')}>
+      <div role="group" aria-label="Theme" className="seg" style={{ alignSelf: 'flex-start' }}>
+        <button className={`btn sm${theme === 'dark' ? ' primary' : ''}`} aria-pressed={theme === 'dark'} onClick={() => choose('dark')}>
           Dark
         </button>
-        <button className={`btn sm${theme === 'light' ? ' primary' : ''}`} onClick={() => choose('light')}>
+        <button className={`btn sm${theme === 'light' ? ' primary' : ''}`} aria-pressed={theme === 'light'} onClick={() => choose('light')}>
           Light
         </button>
+      </div>
+      <h3>Interface density</h3>
+      <div role="group" aria-label="Interface density" className="seg" style={{ alignSelf: 'flex-start' }}>
+        {(['compact', 'comfortable'] as const).map((mode: Density) => (
+          <button key={mode} className={`btn sm${density === mode ? ' primary' : ''}`} aria-pressed={density === mode}
+            onClick={() => {
+              setDensity(mode)
+              applyDensity(mode)
+            }}>
+            {mode === 'compact' ? 'Compact' : 'Comfortable'}
+          </button>
+        ))}
       </div>
     </>
   )
@@ -819,6 +832,21 @@ export function Settings({ section }: { section: SettingsSection }) {
   const openDialog = useUi((s) => s.openDialog)
   const close = () => openDialog(null)
   useOverlay(true)
+  const sheet = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const dialog = sheet.current!
+    const opener = document.activeElement
+    const background = document.querySelectorAll<HTMLElement>('.app > :is(.sidebar, .main):not([inert])')
+    background.forEach((el) => { el.inert = true })
+    const active = dialog.querySelector<HTMLElement>('.set-nav-item.on')
+    active?.scrollIntoView({ block: 'nearest' })
+    const initial = dialog.querySelector<HTMLElement>('[data-initial-focus]') ?? active
+    initial?.focus()
+    return () => {
+      background.forEach((el) => { el.inert = false })
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true })
+    }
+  }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialog(null)
     window.addEventListener('keydown', onKey)
@@ -827,11 +855,23 @@ export function Settings({ section }: { section: SettingsSection }) {
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="dialog settings" role="dialog" aria-label="Settings">
+      <div ref={sheet} className="dialog settings" role="dialog" aria-modal="true" aria-label="Settings"
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab' || event.defaultPrevented) return
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+            'button, input, select, textarea, a[href], [tabindex]'
+          )).filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length)
+          const first = controls[0]
+          const last = controls[controls.length - 1]
+          if (event.target === (event.shiftKey ? first : last)) {
+            event.preventDefault()
+            ;(event.shiftKey ? last : first).focus()
+          }
+        }}>
         <nav className="set-nav">
           <div className="set-nav-title">Settings</div>
           {SECTIONS.map((s) => (
-            <button key={s.id} className={`set-nav-item${section === s.id ? ' on' : ''}`} onClick={() => openDialog({ kind: 'settings', section: s.id })}>
+            <button key={s.id} aria-current={section === s.id ? "page" : undefined} className={`set-nav-item${section === s.id ? ' on' : ''}`} onClick={() => openDialog({ kind: 'settings', section: s.id })}>
               <span>{s.label}</span>
               <span className="muted small">{s.hint}</span>
             </button>

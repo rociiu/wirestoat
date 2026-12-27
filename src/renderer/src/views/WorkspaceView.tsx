@@ -32,7 +32,7 @@ function ReplayModes() {
       onChange={(v) => setSubView('replay', v as 'requests' | 'compare')}
       options={[
         { id: 'requests', label: 'Requests' },
-        { id: 'compare', label: 'Compare' }
+        { id: 'compare', label: 'Comparer' }
       ]}
     />
   )

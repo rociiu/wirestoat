@@ -173,7 +173,7 @@ export function CompareView({ lead }: { lead?: ReactNode }) {
           <div className="panel-empty">
             <div>
               <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>Pick two responses to compare</p>
-              <p className="muted" style={{ margin: 0 }}>Use the selectors above, tick two attempts in Replay history, or right-click a request in Traffic → <b>Compare With…</b></p>
+              <p className="muted" style={{ margin: 0 }}>Use the selectors above, tick two attempts in Repeater history, or right-click a request in Traffic → <b>Compare With…</b></p>
             </div>
           </div>
         ) : (
@@ -205,7 +205,7 @@ export function useAllSources(): Array<{ src: CompareSource; label: string }> {
     const out: Array<{ src: CompareSource; label: string }> = []
     for (const item of items)
       for (const a of item.attempts)
-        if (a.response) out.push({ src: { kind: 'attempt', replayId: item.replay.id, attemptId: a.id }, label: `Replay · ${item.replay.name} · Attempt ${a.number}${a.identity ? ` as ${a.identity.name}` : ''} (${a.response.status})` })
+        if (a.response) out.push({ src: { kind: 'attempt', replayId: item.replay.id, attemptId: a.id }, label: `Repeater · ${item.replay.name} · Attempt ${a.number}${a.identity ? ` as ${a.identity.name}` : ''} (${a.response.status})` })
     const { map, order } = useTraffic.getState()
     for (const id of order.slice(-300).reverse()) {
       const r = map.get(id)
