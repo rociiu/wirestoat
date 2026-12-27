@@ -1,3 +1,4 @@
+import { flushDrafts } from '@/lib/drafts'
 import { useMemo, useState } from 'react'
 import { FINDING_SEVERITIES, FINDING_STATUSES, type Evidence, type Finding, type FindingSeverity, type FindingStatus } from '@shared/types'
 import { evidenceLabel, findingToMarkdown } from '@shared/notebook'
@@ -129,6 +130,7 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
   const exportFolder = async () => {
     setBusy(true)
     try {
+      await flushDrafts()
       const res = await window.tracebit.notebook.exportBundle(f.id, { redact })
       if (res) {
         notify(`Exported ${res.files.length} file(s) to ${res.dir}`)
@@ -303,8 +305,10 @@ function FindingDetail({ f }: { f: Finding }) {
           value={tags}
           placeholder="Tags: idor, authz"
           spellCheck={false}
-          onChange={(e) => setTags(e.target.value)}
-          onBlur={() => update(f.id, { tags: tags.split(',').map((t) => t.trim()).filter(Boolean) })}
+          onChange={(e) => {
+            setTags(e.target.value)
+            update(f.id, { tags: e.target.value.split(',').map(t => t.trim()).filter(Boolean) })
+          }}
         />
         <button className={`btn xs ghost${showReportSections ? ' active' : ''}`} onClick={() => setShowReportSections((v) => !v)}>
           {showReportSections ? 'Hide' : 'Show'} Steps / Impact / Fix

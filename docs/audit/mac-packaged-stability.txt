@@ -1,0 +1,36 @@
+Packaged macOS arm64, Electron 44.4.5
+6f6aa94bbc3abc8553160fe099220dde16da3c78b58804486d03fb1dd08ab308  dist/mac-arm64/Tracebit.app/Contents/Resources/app.asar
+sandbox_extension_issue_file failed for dist/mac-arm64/Tracebit.app/Contents/Frameworks/Tracebit Helper.app/Contents/Resources: 1 (Operation not permitted)
+PASS loaded packaged app.asar
+{"seconds":0,"cycles":1,"switches":0,"longestMs":419,"processes":4,"rssMiB":445}
+{"seconds":60,"cycles":41,"switches":16,"longestMs":434,"processes":4,"rssMiB":472}
+{"seconds":120,"cycles":81,"switches":32,"longestMs":441,"processes":4,"rssMiB":475}
+{"seconds":181,"cycles":121,"switches":48,"longestMs":441,"processes":4,"rssMiB":479}
+{"seconds":241,"cycles":161,"switches":64,"longestMs":441,"processes":4,"rssMiB":481}
+{"seconds":301,"cycles":201,"switches":80,"longestMs":443,"processes":4,"rssMiB":482}
+PASS loaded packaged app.asar
+PASS packaged shutdown, SQLite integrity and cold relaunch
+
+Desktop Electron harness
+PASS address submission, back, forward and reload
+PASS command palette, appearance persistence, docking and visibility
+PASS project rename persistence and last project protection
+PASS Base64 text round trip and clear
+PASS detached window recovery and page state
+PASS address reset on tab changes
+PASS first navigation from a blank tab
+PASS overflow, keyboard navigation and close
+PASS workspace reset
+PASS shell reset
+PASS renderer recovery
+PASS filtered note creation, save order, cancel and confirm deletion
+PASS immediate project change and reopen
+{"seconds":3,"cycles":1,"switches":0,"blankCloses":1,"navigatingCloses":0,"earlyCloses":0,"views":2,"processes":4,"totalMiB":485,"heapMiB":10,"longestMs":415}
+{"seconds":60,"cycles":20,"switches":8,"blankCloses":8,"navigatingCloses":8,"earlyCloses":8,"views":2,"processes":4,"totalMiB":475,"heapMiB":10,"longestMs":425}
+{"seconds":120,"cycles":40,"switches":16,"blankCloses":16,"navigatingCloses":16,"earlyCloses":16,"views":2,"processes":4,"totalMiB":482,"heapMiB":10,"longestMs":426}
+{"seconds":180,"cycles":60,"switches":24,"blankCloses":24,"navigatingCloses":24,"earlyCloses":24,"views":2,"processes":4,"totalMiB":422,"heapMiB":10,"longestMs":432}
+{"seconds":240,"cycles":80,"switches":32,"blankCloses":32,"navigatingCloses":32,"earlyCloses":32,"views":2,"processes":4,"totalMiB":422,"heapMiB":10,"longestMs":432}
+{"seconds":300,"cycles":100,"switches":40,"blankCloses":40,"navigatingCloses":40,"earlyCloses":40,"views":2,"processes":4,"totalMiB":420,"heapMiB":10,"longestMs":437}
+PASS sustained desktop session
+PASS export and import through Settings
+PASS immediate close saved to SQLite

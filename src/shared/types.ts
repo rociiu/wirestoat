@@ -677,6 +677,7 @@ export interface BodyResult {
 // ---- App state ------------------------------------------------------------
 
 export interface AppSnapshot {
+  browserDetached: boolean
   projects: Project[]
   project: Project
   sessions: BrowserSession[]

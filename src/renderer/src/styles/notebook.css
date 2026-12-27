@@ -303,6 +303,7 @@
   border-bottom: 1px solid var(--border);
 }
 .note-title {
+  min-width: 0;
   flex: 1;
   background: transparent;
   border: 0;

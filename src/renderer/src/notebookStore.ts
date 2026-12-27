@@ -1,3 +1,4 @@
+import { draftQueue, flushDrafts } from './lib/drafts'
 import { create } from 'zustand'
 import type { EvidenceInput, Finding } from '@shared/types'
 import { useUi } from './store'
@@ -20,24 +21,22 @@ interface NotebookState {
   remove(id: string): Promise<void>
 }
 
-const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const pending = new Map<string, FindingPatch>()
+const enqueue = draftQueue<FindingPatch>((id, patch) => window.tracebit.notebook.update(id, patch))
 
 export const useNotebook = create<NotebookState>((set, get) => ({
   findings: [],
   selectedId: null,
   init: (findings) => {
-    for (const timer of saveTimers.values()) clearTimeout(timer)
-    saveTimers.clear()
-    pending.clear()
     set({ findings, selectedId: findings[0]?.id ?? null })
   },
   select: (selectedId) => set({ selectedId }),
   put: (f) => {
     if (!f || f.projectId !== useUi.getState().project?.id) return
     set((s) => {
-      const rest = s.findings.filter((x) => x.id !== f.id)
-      return { findings: [f, ...rest].sort((a, b) => b.updatedAt - a.updatedAt) }
+      // Link and attachment replies must never replace locally edited fields.
+      const current = s.findings.find(x => x.id === f.id)
+      const record = current ? { ...current, evidence: f.evidence, updatedAt: f.updatedAt } : f
+      return { findings: [record, ...s.findings.filter(x => x.id !== f.id)].sort((a, b) => b.updatedAt - a.updatedAt) }
     })
   },
   create: async (title, evidence) => {
@@ -49,22 +48,13 @@ export const useNotebook = create<NotebookState>((set, get) => ({
   update: (id, patch) => {
     // Edits apply locally at once and reach the database shortly after typing stops.
     set((s) => ({ findings: s.findings.map((f) => (f.id === id ? { ...f, ...patch } : f)) }))
-    pending.set(id, { ...pending.get(id), ...patch })
-    clearTimeout(saveTimers.get(id))
-    saveTimers.set(
-      id,
-      setTimeout(() => {
-        const p = pending.get(id)
-        pending.delete(id)
-        if (p) void window.tracebit.notebook.update(id, p)
-      }, 400)
-    )
+    const project = useUi.getState().project
+    if (project) enqueue(project.id, id, patch)
   },
   addEvidence: async (id, evidence) => get().put(await window.tracebit.notebook.addEvidence(id, evidence)),
   removeEvidence: async (id, evidenceId) => get().put(await window.tracebit.notebook.removeEvidence(id, evidenceId)),
   remove: async (id) => {
-    clearTimeout(saveTimers.get(id))
-    pending.delete(id)
+    await flushDrafts()
     await window.tracebit.notebook.remove(id)
     set((s) => {
       const findings = s.findings.filter((f) => f.id !== id)

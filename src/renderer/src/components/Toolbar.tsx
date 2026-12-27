@@ -12,7 +12,7 @@ function displayUrl(url: string): string {
 function AddressBar() {
   const tab = useUi(activeTab)
   const scope = useUi((s) => s.scope)
-  const [value, setValue] = useState('')
+  const [value, setValue] = useState(() => displayUrl(tab?.url ?? ''))
   const [focused, setFocused] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
@@ -158,7 +158,7 @@ export function Toolbar() {
           <Icon name="reload" />
         </button>
       )}
-      <AddressBar />
+      <AddressBar key={id} />
       <IdentityChip />
     </div>
   )

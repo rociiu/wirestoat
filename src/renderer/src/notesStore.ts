@@ -1,3 +1,4 @@
+import { draftQueue, flushDrafts } from './lib/drafts'
 import { create } from 'zustand'
 import type { Note, NoteLinkInput } from '@shared/types'
 import { useUi } from './store'
@@ -15,22 +16,33 @@ interface NotesState {
   remove(id: string): Promise<void>
 }
 
-const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const pending = new Map<string, { title?: string; body?: string }>()
+const enqueue = draftQueue<{ title?: string; body?: string }>(async (id, patch) => {
+  const saved = await window.tracebit.notes.update(id, patch)
+  // A save can finish after further typing or link edits. Only accept its timestamp.
+  if (saved) useNotes.setState(state => {
+    const current = state.notes.find(n => n.id === id && n.projectId === saved.projectId)
+    if (!current || current.updatedAt >= saved.updatedAt) return state
+    const notes = state.notes.map(n => n === current ? { ...n, updatedAt: saved.updatedAt } : n)
+    return { notes: notes.sort((a, b) => b.updatedAt - a.updatedAt) }
+  })
+  return saved
+})
 
 export const useNotes = create<NotesState>((set, get) => ({
   notes: [],
   selectedId: null,
   init: (notes) => {
-    for (const timer of saveTimers.values()) clearTimeout(timer)
-    saveTimers.clear()
-    pending.clear()
     set({ notes, selectedId: notes[0]?.id ?? null })
   },
   select: (selectedId) => set({ selectedId }),
   put: (n) => {
     if (!n || n.projectId !== useUi.getState().project?.id) return
-    set((s) => ({ notes: [n, ...s.notes.filter((x) => x.id !== n.id)].sort((a, b) => b.updatedAt - a.updatedAt) }))
+    set((s) => {
+      // Link and attachment replies must never replace locally edited fields.
+      const current = s.notes.find(x => x.id === n.id)
+      const record = current ? { ...current, links: n.links, updatedAt: Math.max(current.updatedAt, n.updatedAt) } : n
+      return { notes: [record, ...s.notes.filter(x => x.id !== n.id)].sort((a, b) => b.updatedAt - a.updatedAt) }
+    })
   },
   create: async (title, links) => {
     const n = await window.tracebit.notes.create(title, links)
@@ -40,22 +52,13 @@ export const useNotes = create<NotesState>((set, get) => ({
   },
   update: (id, patch) => {
     set((s) => ({ notes: s.notes.map((n) => (n.id === id ? { ...n, ...patch } : n)) }))
-    pending.set(id, { ...pending.get(id), ...patch })
-    clearTimeout(saveTimers.get(id))
-    saveTimers.set(
-      id,
-      setTimeout(() => {
-        const p = pending.get(id)
-        pending.delete(id)
-        if (p) void window.tracebit.notes.update(id, p)
-      }, 400)
-    )
+    const project = useUi.getState().project
+    if (project) enqueue(project.id, id, patch)
   },
   addLink: async (id, link) => get().put(await window.tracebit.notes.addLink(id, link)),
   removeLink: async (id, linkId) => get().put(await window.tracebit.notes.removeLink(id, linkId)),
   remove: async (id) => {
-    clearTimeout(saveTimers.get(id))
-    pending.delete(id)
+    await flushDrafts()
     await window.tracebit.notes.remove(id)
     set((s) => {
       const notes = s.notes.filter((n) => n.id !== id)

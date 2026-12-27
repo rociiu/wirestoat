@@ -153,6 +153,7 @@ export const useUi = create<UiState>((set, get) => ({
       scope: s.scope,
       tabs: s.tabs,
       activeTabId: s.activeTabId,
+      browserDetached: s.browserDetached,
       siteFilter: null
     }),
   setTabs: (tabs, activeTabId) => set({ tabs, activeTabId }),

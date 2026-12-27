@@ -1,3 +1,4 @@
+import { flushDrafts } from './drafts'
 import { useEnv } from '@/envStore'
 import { useRules } from '@/rulesStore'
 import { useSites } from '@/sitesStore'
@@ -62,15 +63,17 @@ const painted = () =>
  * show it, and its animation runs off the main thread). Failures are reported
  * instead of silently ignored.
  */
-export async function changeProject(label: string, run: () => Promise<AppSnapshot>, done?: (s: AppSnapshot) => string): Promise<void> {
+export async function changeProject(label: string, run: () => Promise<AppSnapshot | null>, done?: (s: AppSnapshot) => string): Promise<void> {
   if (changing) return
   changing = true
   const ui = useUi.getState()
   useUi.setState({ busy: label })
   try {
     await painted()
+    await flushDrafts()
     nextProjectGeneration()
     const s = await run()
+    if (!s) return
     applyAppSnapshot(s)
     if (done) ui.notify(done(s))
   } catch (e) {

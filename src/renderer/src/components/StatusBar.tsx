@@ -1,8 +1,10 @@
+import { flushDrafts, useSaveStatus } from '@/lib/drafts'
 import { activeTab, useUi } from '@/store'
 import { useRules, activeRuleCount } from '@/rulesStore'
 
 export function StatusBar() {
   const { project, sessions, openSettings } = useUi()
+  const status = useSaveStatus(s => s.status)
   const tab = useUi(activeTab)
   const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
   const ruleN = activeRuleCount(useRules((s) => s.rules))
@@ -24,7 +26,11 @@ export function StatusBar() {
         {project?.name}
       </button>
       <span className="grow" />
-      <span className="local-storage">Stored locally</span>
+      <span className="local-storage" role="status">
+        {status === 'failed' ? (
+          <button className="st-item warn" onClick={() => void flushDrafts().catch(() => {})}>Save failed · Retry</button>
+        ) : status === 'saving' ? 'Saving…' : 'Stored locally'}
+      </span>
     </footer>
   )
 }

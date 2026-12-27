@@ -1,0 +1,68 @@
+
+> tracebit@0.1.0 test:stability
+> npm run build && node scripts/test-daily.cjs --soak
+
+
+> tracebit@0.1.0 build
+> electron-vite build
+
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 52 modules transformed.
+rendering chunks...
+out/main/index.js  364.55 kB
+✓ built in 321ms
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 2 modules transformed.
+rendering chunks...
+out/preload/index.js  4.16 kB
+✓ built in 8ms
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 166 modules transformed.
+rendering chunks...
+../../out/renderer/index.html                     0.62 kB
+../../out/renderer/assets/index-CazG29bD.css     91.41 kB
+../../out/renderer/assets/index-K--dn6oi.js   1,421.26 kB
+✓ built in 827ms
+PASS first navigation from a blank tab
+PASS overflow, keyboard navigation and close
+PASS workspace reset
+PASS shell reset
+PASS renderer recovery
+PASS immediate project change and reopen
+{"seconds":3,"cycles":1,"switches":0,"blankCloses":1,"navigatingCloses":0,"earlyCloses":0,"views":2,"processes":4,"totalMiB":478,"heapMiB":10,"longestMs":411}
+{"seconds":60,"cycles":20,"switches":8,"blankCloses":8,"navigatingCloses":8,"earlyCloses":8,"views":2,"processes":4,"totalMiB":481,"heapMiB":10,"longestMs":430}
+{"seconds":120,"cycles":40,"switches":16,"blankCloses":16,"navigatingCloses":16,"earlyCloses":16,"views":2,"processes":4,"totalMiB":410,"heapMiB":10,"longestMs":430}
+{"seconds":180,"cycles":60,"switches":24,"blankCloses":24,"navigatingCloses":24,"earlyCloses":24,"views":2,"processes":4,"totalMiB":411,"heapMiB":10,"longestMs":430}
+{"seconds":240,"cycles":80,"switches":32,"blankCloses":32,"navigatingCloses":32,"earlyCloses":32,"views":2,"processes":4,"totalMiB":414,"heapMiB":10,"longestMs":437}
+{"seconds":300,"cycles":100,"switches":40,"blankCloses":40,"navigatingCloses":40,"earlyCloses":40,"views":2,"processes":4,"totalMiB":414,"heapMiB":10,"longestMs":438}
+{"seconds":360,"cycles":120,"switches":48,"blankCloses":48,"navigatingCloses":48,"earlyCloses":48,"views":2,"processes":4,"totalMiB":422,"heapMiB":10,"longestMs":439}
+{"seconds":420,"cycles":140,"switches":56,"blankCloses":56,"navigatingCloses":56,"earlyCloses":56,"views":2,"processes":4,"totalMiB":419,"heapMiB":10,"longestMs":439}
+{"seconds":480,"cycles":160,"switches":64,"blankCloses":64,"navigatingCloses":64,"earlyCloses":64,"views":2,"processes":4,"totalMiB":418,"heapMiB":10,"longestMs":439}
+{"seconds":540,"cycles":180,"switches":72,"blankCloses":72,"navigatingCloses":72,"earlyCloses":72,"views":2,"processes":4,"totalMiB":425,"heapMiB":10,"longestMs":439}
+{"seconds":600,"cycles":200,"switches":80,"blankCloses":80,"navigatingCloses":80,"earlyCloses":80,"views":2,"processes":4,"totalMiB":423,"heapMiB":10,"longestMs":439}
+{"seconds":660,"cycles":220,"switches":88,"blankCloses":88,"navigatingCloses":88,"earlyCloses":88,"views":2,"processes":4,"totalMiB":426,"heapMiB":10,"longestMs":532}
+{"seconds":720,"cycles":240,"switches":96,"blankCloses":96,"navigatingCloses":96,"earlyCloses":96,"views":2,"processes":4,"totalMiB":429,"heapMiB":10,"longestMs":532}
+{"seconds":780,"cycles":260,"switches":104,"blankCloses":104,"navigatingCloses":104,"earlyCloses":104,"views":2,"processes":4,"totalMiB":426,"heapMiB":10,"longestMs":532}
+{"seconds":840,"cycles":280,"switches":112,"blankCloses":112,"navigatingCloses":112,"earlyCloses":112,"views":2,"processes":4,"totalMiB":425,"heapMiB":10,"longestMs":532}
+{"seconds":900,"cycles":300,"switches":120,"blankCloses":120,"navigatingCloses":120,"earlyCloses":120,"views":2,"processes":4,"totalMiB":432,"heapMiB":10,"longestMs":532}
+{"seconds":960,"cycles":320,"switches":128,"blankCloses":128,"navigatingCloses":128,"earlyCloses":128,"views":2,"processes":4,"totalMiB":429,"heapMiB":10,"longestMs":532}
+{"seconds":1020,"cycles":340,"switches":136,"blankCloses":136,"navigatingCloses":136,"earlyCloses":136,"views":2,"processes":4,"totalMiB":426,"heapMiB":10,"longestMs":532}
+{"seconds":1080,"cycles":360,"switches":144,"blankCloses":144,"navigatingCloses":144,"earlyCloses":144,"views":2,"processes":4,"totalMiB":434,"heapMiB":10,"longestMs":532}
+{"seconds":1140,"cycles":380,"switches":152,"blankCloses":152,"navigatingCloses":152,"earlyCloses":152,"views":2,"processes":4,"totalMiB":431,"heapMiB":10,"longestMs":532}
+{"seconds":1200,"cycles":400,"switches":160,"blankCloses":160,"navigatingCloses":160,"earlyCloses":160,"views":2,"processes":4,"totalMiB":432,"heapMiB":10,"longestMs":532}
+{"seconds":1260,"cycles":420,"switches":168,"blankCloses":168,"navigatingCloses":168,"earlyCloses":168,"views":2,"processes":4,"totalMiB":434,"heapMiB":10,"longestMs":532}
+{"seconds":1320,"cycles":440,"switches":176,"blankCloses":176,"navigatingCloses":176,"earlyCloses":176,"views":2,"processes":4,"totalMiB":431,"heapMiB":10,"longestMs":532}
+{"seconds":1380,"cycles":460,"switches":184,"blankCloses":184,"navigatingCloses":184,"earlyCloses":184,"views":2,"processes":4,"totalMiB":427,"heapMiB":10,"longestMs":532}
+{"seconds":1440,"cycles":480,"switches":192,"blankCloses":192,"navigatingCloses":192,"earlyCloses":192,"views":2,"processes":4,"totalMiB":434,"heapMiB":10,"longestMs":532}
+{"seconds":1500,"cycles":500,"switches":200,"blankCloses":200,"navigatingCloses":200,"earlyCloses":200,"views":2,"processes":4,"totalMiB":431,"heapMiB":10,"longestMs":532}
+{"seconds":1560,"cycles":520,"switches":208,"blankCloses":208,"navigatingCloses":208,"earlyCloses":208,"views":2,"processes":4,"totalMiB":428,"heapMiB":10,"longestMs":532}
+{"seconds":1620,"cycles":540,"switches":216,"blankCloses":216,"navigatingCloses":216,"earlyCloses":216,"views":2,"processes":4,"totalMiB":431,"heapMiB":10,"longestMs":532}
+{"seconds":1681,"cycles":560,"switches":224,"blankCloses":224,"navigatingCloses":224,"earlyCloses":224,"views":2,"processes":4,"totalMiB":383,"heapMiB":10,"longestMs":532}
+{"seconds":1741,"cycles":580,"switches":232,"blankCloses":232,"navigatingCloses":232,"earlyCloses":232,"views":2,"processes":4,"totalMiB":403,"heapMiB":10,"longestMs":532}
+{"seconds":1801,"cycles":600,"switches":240,"blankCloses":240,"navigatingCloses":240,"earlyCloses":240,"views":2,"processes":4,"totalMiB":411,"heapMiB":10,"longestMs":532}
+PASS sustained desktop session
+PASS export and import through Settings
+PASS immediate close saved to SQLite

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, dialog, shell } from 'electron'
 import { join } from 'node:path'
 import { Controller } from './controller'
 import { TracebitDb } from './db/database'
@@ -62,8 +62,32 @@ function createWindow(): void {
     if (process.env.TRACEBIT_START_URL && c.tabs.activeTabId) c.tabs.navigate(c.tabs.activeTabId, process.env.TRACEBIT_START_URL)
   })
 
-  if (process.env['ELECTRON_RENDERER_URL']) void ui.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  else void ui.loadFile(join(__dirname, '../renderer/index.html'))
+  const loadShell = () => process.env.ELECTRON_RENDERER_URL
+    ? ui.loadURL(process.env.ELECTRON_RENDERER_URL)
+    : ui.loadFile(join(__dirname, '../renderer/index.html'))
+
+  ui.webContents.on('render-process-gone', () => {
+    if (ui.isDestroyed()) return
+    c.setRendererUnavailable(true)
+    ui.webContents.once('did-finish-load', () => c.setRendererUnavailable(false))
+    c.tabs.setVisible(false)
+    void dialog.showMessageBox(ui, {
+      type: 'error',
+      message: 'Tracebit’s interface stopped unexpectedly.',
+      detail: 'Reopen the interface to recover saved work. Unsaved changes may be lost.',
+      buttons: ['Reopen interface', 'Quit'],
+      cancelId: 1
+    }).then(({ response }) => {
+      if (ui.isDestroyed()) return
+      if (response === 0) return loadShell()
+      app.quit()
+    }).catch(error => {
+      if (ui.isDestroyed()) return
+      console.error('Unable to reopen interface', error)
+      dialog.showErrorBox('Unable to reopen Tracebit', 'Quit and reopen Tracebit to recover saved work.')
+    })
+  })
+  void loadShell()
 
   ui.on('closed', () => {
     controller?.dispose()

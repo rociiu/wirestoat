@@ -16,7 +16,8 @@ import { isInScope } from '@shared/scope'
 import { currentHost } from '@/lib/actions'
 import { saveSession } from '@/lib/evidence'
 import { addSessionToNote } from '@/lib/noteLinks'
-import { applyAppSnapshot } from '@/lib/snapshot'
+import { flushDrafts } from '@/lib/drafts'
+import { changeProject } from '@/lib/snapshot'
 import { ipcMessage } from '@/replayStore'
 import { useOverlay } from './Menu'
 import { Icon } from './Icon'
@@ -334,17 +335,14 @@ function ProjectSettings() {
         </div>
         <button
           className="btn sm"
-          onClick={() => void window.tracebit.project.export().then((r) => r && notify(`Exported to ${r.path}`)).catch((e) => notify(ipcMessage(e)))}
+          onClick={() => void flushDrafts().then(() => window.tracebit.project.export()).then((r) => r && notify(`Exported to ${r.path}`)).catch((e) => notify(ipcMessage(e)))}
         >
           Export…
         </button>
         <button
           className="btn sm"
           onClick={() =>
-            void window.tracebit.project
-              .import()
-              .then((s) => s && (applyAppSnapshot(s), notify('Project imported')))
-              .catch((e) => notify(ipcMessage(e)))
+            void changeProject('Importing project…', () => window.tracebit.project.import(), () => 'Project imported')
           }
         >
           Import…

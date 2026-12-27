@@ -12,8 +12,8 @@ export interface ManagedTab {
   state: BrowserTab
   /** URL the user asked for when a load failed, so reload retries the right thing. */
   failedUrl?: string
-  /** Resolves once instrumentation (network capture) is attached; loads wait for it. */
-  ready: Promise<void>
+  /** The start screen is part of the shell. Boot the native page on first navigation. */
+  ready?: Promise<void>
 }
 
 export interface TabHooks {
@@ -91,7 +91,6 @@ export class TabManager {
       id,
       sessionId: session.id,
       view,
-      ready: Promise.resolve(),
       state: {
         id,
         sessionId: session.id,
@@ -109,7 +108,6 @@ export class TabManager {
     if (opts.insertAt !== undefined) this.order.splice(opts.insertAt, 0, id)
     else this.order.push(id)
     this.wire(tab)
-    tab.ready = this.instrument(tab)
     if (opts.activate !== false) this.activate(id)
     if (opts.url) this.navigate(id, opts.url)
     this.notify()
@@ -220,7 +218,7 @@ export class TabManager {
   setDetached(on: boolean): void {
     if (on === !!this.detachWin) return
     if (on) this.openDetached()
-    else this.detachWin?.close()
+    else if (this.detachWin && !this.detachWin.isDestroyed()) this.detachWin.close()
   }
 
   private openDetached(): void {
@@ -258,7 +256,7 @@ export class TabManager {
     tab.failedUrl = undefined
     tab.state = { ...tab.state, sessionId, loading: false, canGoBack: false, canGoForward: false, error: null, favicon: null }
     this.wire(tab)
-    tab.ready = this.instrument(tab)
+    tab.ready = undefined
     if (wasActive) this.layout()
     if (url && url !== 'about:blank') this.navigate(id, url)
     this.notify()
@@ -280,13 +278,16 @@ export class TabManager {
     tab.failedUrl = undefined
     tab.state.error = null
     tab.state.certError = null
-    void tab.ready.then(() =>
-      tab.view.webContents.isDestroyed()
-        ? undefined
-        : tab.view.webContents.loadURL(url).catch(() => {
-            /* did-fail-load reports the error */
-          })
-    )
+    if (!tab.ready && url === 'about:blank') return
+    const view = tab.view
+    tab.ready ??= this.instrument(tab)
+    void tab.ready.then(() => {
+      // The tab may have closed or acquired a different view during startup.
+      if (this.tabs.get(id) !== tab || tab.view !== view || view.webContents.isDestroyed()) return
+      return view.webContents.loadURL(url).catch(() => {
+        /* did-fail-load reports the error */
+      })
+    })
     if (tab.state.url === 'about:blank') tab.state.url = url
     this.notify()
   }
@@ -301,7 +302,7 @@ export class TabManager {
     const tab = this.tabs.get(id)
     if (!tab) return
     if (tab.failedUrl) this.navigate(id, tab.failedUrl)
-    else tab.view.webContents.reload()
+    else if (tab.ready) tab.view.webContents.reload()
   }
   stop(id: string): void {
     this.tabs.get(id)?.view.webContents.stop()
@@ -321,6 +322,9 @@ export class TabManager {
 
   private layout(): void {
     const active = this.active()
+    // Closing the detached window during disposal must not reattach a page
+    // to the already destroyed main window.
+    if (this.win.isDestroyed() || this.detachWin?.isDestroyed()) return
     const target = this.detachWin ?? this.win
     const other = this.detachWin ? this.win : null
     // Only the active view is ever attached; make sure every other view is detached from both windows.

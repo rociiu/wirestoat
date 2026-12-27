@@ -51,7 +51,8 @@ npm test                # unit & loopback tests (vitest)
 npm run test:integration # native Electron end-to-end integration tests
 npm run typecheck       # tsc for main/preload/shared and for the renderer
 npm run build           # production build into ./out
-npm run package         # build + macOS .app in ./dist/
+npm run package         # build + ad hoc sign the local macOS .app in ./dist/
+npm run test:packaged:mac # test that bundle with a temporary profile for 5 minutes
 npm run package:linux   # build + Linux AppImage/dir in ./dist/
 npm run package:win     # build + Windows portable/dir in ./dist/
 npm run demo-target     # local practice target on http://localhost:4173

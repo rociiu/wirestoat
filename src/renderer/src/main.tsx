@@ -1,3 +1,5 @@
+import { ViewBoundary } from './components/ViewBoundary'
+import { protectDrafts } from './lib/drafts'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
@@ -10,8 +12,10 @@ import './styles/storage.css'
 import './styles/traffic.css'
 import './styles/notebook.css'
 
+window.addEventListener('beforeunload', protectDrafts)
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ViewBoundary shell><App /></ViewBoundary>
   </StrictMode>
 )

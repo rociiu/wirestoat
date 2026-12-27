@@ -1,0 +1,67 @@
+
+> tracebit@0.1.0 test:stability
+> npm run build && node scripts/test-daily.cjs --soak
+
+
+> tracebit@0.1.0 build
+> electron-vite build
+
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 52 modules transformed.
+rendering chunks...
+out/main/index.js  364.75 kB
+✓ built in 321ms
+vite v7.3.6 building ssr environment for production...
+transforming...
+✓ 2 modules transformed.
+rendering chunks...
+out/preload/index.js  4.16 kB
+✓ built in 8ms
+vite v7.3.6 building client environment for production...
+transforming...
+✓ 166 modules transformed.
+rendering chunks...
+../../out/renderer/index.html                     0.62 kB
+../../out/renderer/assets/index-CazG29bD.css     91.41 kB
+../../out/renderer/assets/index-K--dn6oi.js   1,421.26 kB
+✓ built in 819ms
+PASS overflow, keyboard navigation and close
+PASS workspace reset
+PASS shell reset
+PASS renderer recovery
+PASS immediate project change and reopen
+{"seconds":3,"cycles":1,"switches":0,"views":2,"processes":5,"totalMiB":578,"heapMiB":10,"longestMs":425}
+{"seconds":60,"cycles":20,"switches":8,"views":2,"processes":5,"totalMiB":583,"heapMiB":10,"longestMs":437}
+{"seconds":120,"cycles":40,"switches":16,"views":2,"processes":5,"totalMiB":590,"heapMiB":10,"longestMs":439}
+{"seconds":180,"cycles":60,"switches":24,"views":2,"processes":5,"totalMiB":598,"heapMiB":10,"longestMs":439}
+{"seconds":240,"cycles":80,"switches":32,"views":2,"processes":5,"totalMiB":592,"heapMiB":10,"longestMs":439}
+{"seconds":300,"cycles":100,"switches":40,"views":2,"processes":5,"totalMiB":589,"heapMiB":10,"longestMs":439}
+{"seconds":360,"cycles":120,"switches":48,"views":2,"processes":5,"totalMiB":596,"heapMiB":10,"longestMs":439}
+{"seconds":420,"cycles":140,"switches":56,"views":2,"processes":5,"totalMiB":594,"heapMiB":10,"longestMs":440}
+{"seconds":480,"cycles":160,"switches":64,"views":2,"processes":5,"totalMiB":593,"heapMiB":10,"longestMs":440}
+{"seconds":540,"cycles":180,"switches":72,"views":2,"processes":5,"totalMiB":564,"heapMiB":10,"longestMs":440}
+{"seconds":600,"cycles":200,"switches":80,"views":2,"processes":5,"totalMiB":564,"heapMiB":10,"longestMs":440}
+{"seconds":660,"cycles":220,"switches":88,"views":2,"processes":5,"totalMiB":512,"heapMiB":10,"longestMs":1746}
+{"seconds":720,"cycles":240,"switches":96,"views":2,"processes":5,"totalMiB":535,"heapMiB":10,"longestMs":1746}
+{"seconds":780,"cycles":260,"switches":104,"views":2,"processes":5,"totalMiB":536,"heapMiB":10,"longestMs":1746}
+{"seconds":840,"cycles":280,"switches":112,"views":2,"processes":5,"totalMiB":534,"heapMiB":10,"longestMs":1746}
+{"seconds":900,"cycles":300,"switches":120,"views":2,"processes":5,"totalMiB":542,"heapMiB":10,"longestMs":1746}
+{"seconds":960,"cycles":320,"switches":128,"views":2,"processes":5,"totalMiB":539,"heapMiB":10,"longestMs":1746}
+{"seconds":1020,"cycles":340,"switches":136,"views":2,"processes":5,"totalMiB":535,"heapMiB":10,"longestMs":1746}
+{"seconds":1080,"cycles":360,"switches":144,"views":2,"processes":5,"totalMiB":540,"heapMiB":10,"longestMs":1746}
+{"seconds":1140,"cycles":380,"switches":152,"views":2,"processes":5,"totalMiB":531,"heapMiB":10,"longestMs":1746}
+{"seconds":1201,"cycles":400,"switches":160,"views":2,"processes":5,"totalMiB":531,"heapMiB":10,"longestMs":1746}
+{"seconds":1261,"cycles":420,"switches":168,"views":2,"processes":5,"totalMiB":537,"heapMiB":10,"longestMs":1746}
+{"seconds":1321,"cycles":440,"switches":176,"views":2,"processes":5,"totalMiB":534,"heapMiB":10,"longestMs":1746}
+{"seconds":1381,"cycles":460,"switches":184,"views":2,"processes":5,"totalMiB":532,"heapMiB":10,"longestMs":1746}
+{"seconds":1441,"cycles":480,"switches":192,"views":2,"processes":5,"totalMiB":538,"heapMiB":10,"longestMs":1746}
+{"seconds":1501,"cycles":500,"switches":200,"views":2,"processes":5,"totalMiB":536,"heapMiB":10,"longestMs":1746}
+{"seconds":1561,"cycles":520,"switches":208,"views":2,"processes":5,"totalMiB":533,"heapMiB":10,"longestMs":1746}
+{"seconds":1621,"cycles":540,"switches":216,"views":2,"processes":5,"totalMiB":538,"heapMiB":10,"longestMs":1746}
+{"seconds":1681,"cycles":560,"switches":224,"views":2,"processes":5,"totalMiB":538,"heapMiB":10,"longestMs":1746}
+{"seconds":1741,"cycles":580,"switches":232,"views":2,"processes":5,"totalMiB":535,"heapMiB":10,"longestMs":1746}
+{"seconds":1801,"cycles":600,"switches":240,"views":2,"processes":5,"totalMiB":540,"heapMiB":10,"longestMs":1746}
+PASS sustained desktop session
+PASS export and import through Settings
+PASS immediate close saved to SQLite

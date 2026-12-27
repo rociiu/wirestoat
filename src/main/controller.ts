@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BaseWindow, dialog, session as electronSession, type BrowserWindow, type Session, type WebContents } from 'electron'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import type {
   AppSnapshot,
   BodyMatch,
@@ -71,7 +71,7 @@ import { resolveRequest, substitute, type EnvVar } from '@shared/env'
 import { applyResponseRules, applyRules, hasLiveRequestRules, hasLiveResponseRules, liveRules, type Rule } from '@shared/rules'
 import { DEFAULT_NETWORK_SETTINGS, parseHar } from '@shared/importExport'
 import { parseOpenApi } from '@shared/openapi'
-import { findingToMarkdown } from '@shared/notebook'
+import { publishBundle } from './reportBundle'
 import type { Note, NoteLinkInput } from '@shared/types'
 import {
   applyPayloadProcessors,
@@ -210,8 +210,20 @@ export class Controller {
 
   // ---- messaging to the (trusted) UI --------------------------------------
 
+  private rendererUnavailable = false
+
+  setRendererUnavailable(value: boolean): void {
+    this.rendererUnavailable = value
+  }
+
   send(channel: string, payload: unknown): void {
-    if (!this.ui.isDestroyed() && !this.ui.webContents.isDestroyed()) this.ui.webContents.send(channel, payload)
+    if (this.rendererUnavailable || this.ui.isDestroyed()) return
+    const wc = this.ui.webContents
+    // A queued update can run after frame disposal but before render-process-gone.
+    if (wc.isDestroyed() || wc.isCrashed?.()) return
+    const frame = wc.mainFrame
+    if (frame?.isDestroyed() || frame?.detached) return
+    wc.send(channel, payload)
   }
 
   shortcut(name: ShortcutName): void {
@@ -643,6 +655,7 @@ export class Controller {
       scope: this.workspace.scope,
       tabs: this.tabs.list(),
       activeTabId: this.tabs.activeTabId,
+      browserDetached: this.tabs.isDetached(),
       requests: this.traffic.all(),
       replays: this.db.listReplays(this.workspace.project.id),
       findings: this.db.listFindings(this.workspace.project.id),
@@ -1327,26 +1340,7 @@ export class Controller {
       if (res.canceled || !res.filePaths[0]) return null
       parentDir = res.filePaths[0]
     }
-    const slug = f.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'finding'
-    const bundleDir = join(parentDir, `${slug}-report`)
-    await mkdir(bundleDir, { recursive: true })
-    const screenshotFiles = new Map<string, string>()
-    const files: string[] = []
-    let shotNum = 0
-    for (const ev of f.evidence) {
-      if (ev.kind !== 'screenshot') continue
-      const m = ev.dataUrl.match(/^data:image\/(jpeg|png);base64,(.+)$/)
-      if (!m) continue
-      const ext = m[1] === 'png' ? 'png' : 'jpg'
-      const filename = `screenshot-${++shotNum}.${ext}`
-      await writeFile(join(bundleDir, filename), Buffer.from(m[2], 'base64'))
-      screenshotFiles.set(ev.id, filename)
-      files.push(filename)
-    }
-    const md = findingToMarkdown(f, { redact: opts?.redact !== false, screenshotFiles })
-    await writeFile(join(bundleDir, 'report.md'), md, 'utf8')
-    files.unshift('report.md')
-    return { dir: bundleDir, files }
+    return publishBundle(parentDir, f, opts?.redact)
   }
 
   /** Import an OpenAPI 3.x or Swagger 2.0 JSON file into Repeater requests. */

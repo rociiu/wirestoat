@@ -118,20 +118,22 @@ export function App() {
     )
   }
   return (
-    <div className="app">
-      <Sidebar />
-      <div className="main">
-        <TopBar />
-        <Workspace />
-        <StatusBar />
+    <>
+      <div className="app" inert={!!busy}>
+        <Sidebar />
+        <div className="main">
+          <TopBar />
+          <Workspace />
+          <StatusBar />
+        </div>
+        <Dialogs />
+        <ComparePicker />
+        <InterceptQueue />
+        <DecodePopover />
+        <Palette />
+        {toast && <div className="toast">{toast}</div>}
       </div>
-      <Dialogs />
-      <ComparePicker />
-      <InterceptQueue />
-      <DecodePopover />
-      <Palette />
       {busy && <BusyOverlay label={busy} />}
-      {toast && <div className="toast">{toast}</div>}
-    </div>
+    </>
   )
 }

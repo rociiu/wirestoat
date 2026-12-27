@@ -1,3 +1,4 @@
+import { ViewBoundary } from './ViewBoundary'
 import { useCallback, useRef, useState } from 'react'
 import { useUi } from '@/store'
 import { WorkspaceView } from '../views/WorkspaceView'
@@ -51,7 +52,7 @@ export function Workspace() {
       )}
       {!browserOnly && (
         <section className="tool-pane">
-          <WorkspaceView />
+          <ViewBoundary key={workspaceTab}><WorkspaceView /></ViewBoundary>
         </section>
       )}
     </div>

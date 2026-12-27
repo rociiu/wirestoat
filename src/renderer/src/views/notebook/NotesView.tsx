@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { noteLinkLabel } from '@shared/notebook'
 import { useNotes } from '@/notesStore'
 import { openNoteLink } from '@/lib/noteLinks'
@@ -7,13 +7,32 @@ import { Icon } from '@/components/Icon'
 
 /** Notes: free-form investigation notes, each linking the objects it refers to. */
 export function NotesView() {
-  const { notes, selectedId, select, create, update, remove, removeLink } = useNotes()
+  const projectId = useUi(s => s.project?.id)
+  return <ProjectNotes key={projectId} />
+}
+
+function ProjectNotes() {
+  const { notes, selectedId, select, create, update, removeLink } = useNotes()
   const [filter, setFilter] = useState('')
+  const list = useRef<HTMLDivElement>(null)
   const note = notes.find((n) => n.id === selectedId)
   const shown = useMemo(
     () => notes.filter((n) => !filter || `${n.title} ${n.body}`.toLowerCase().includes(filter.toLowerCase())),
     [notes, filter]
   )
+
+  useLayoutEffect(() => {
+    list.current?.querySelector('.nl-item.on')?.scrollIntoView({ block: 'nearest' })
+  }, [selectedId, shown[0]?.id])
+
+  async function newNote() {
+    try {
+      await create('Untitled note')
+      setFilter('')
+    } catch {
+      useUi.getState().notify('Could not create the note. Try again.')
+    }
+  }
 
   return (
     <div className="notes-view">
@@ -23,11 +42,11 @@ export function NotesView() {
             <Icon name="search" size={12} />
             <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter notes…" spellCheck={false} />
           </div>
-          <button className="icon-btn sm" title="New note" aria-label="New note" onClick={() => void create('Untitled note')}>
+          <button className="icon-btn sm" title="New note" aria-label="New note" onClick={() => void newNote()}>
             <Icon name="plus" size={13} />
           </button>
         </div>
-        <div className="nl-scroll">
+        <div className="nl-scroll" ref={list}>
           {shown.length === 0 && <div className="muted pad">{notes.length ? 'No notes match.' : 'No notes yet. Create one, or right-click an object and choose “Add to Note”.'}</div>}
           {shown.map((n) => (
             <button key={n.id} className={`nl-item${n.id === selectedId ? ' on' : ''}`} onClick={() => select(n.id)}>
@@ -42,9 +61,7 @@ export function NotesView() {
           <>
             <div className="note-head">
               <input className="note-title" value={note.title} spellCheck={false} onChange={(e) => update(note.id, { title: e.target.value })} aria-label="Note title" />
-              <button className="icon-btn sm" title="Delete note" aria-label="Delete note" onClick={() => void remove(note.id)}>
-                <Icon name="trash" size={13} />
-              </button>
+              <DeleteNote key={note.id} id={note.id} />
             </div>
             <textarea
               className="textarea note-text"
@@ -74,5 +91,32 @@ export function NotesView() {
         )}
       </div>
     </div>
+  )
+}
+
+function DeleteNote({ id }: { id: string }) {
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  async function remove() {
+    setBusy(true)
+    try {
+      await useNotes.getState().remove(id)
+    } catch {
+      setBusy(false)
+      useUi.getState().notify('Could not delete the note. Check save status and try again.')
+    }
+  }
+
+  if (confirm) return (
+    <>
+      <button className="btn sm danger" disabled={busy} aria-label="Confirm deletion" onClick={() => void remove()}>Delete</button>
+      <button className="btn sm" disabled={busy} aria-label="Cancel deletion" onClick={() => setConfirm(false)}>Cancel</button>
+    </>
+  )
+  return (
+    <button className="icon-btn sm" title="Delete note" aria-label="Delete note" onClick={() => setConfirm(true)}>
+      <Icon name="trash" size={13} />
+    </button>
   )
 }
