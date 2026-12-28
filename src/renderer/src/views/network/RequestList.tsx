@@ -33,7 +33,7 @@ const COLUMNS: Col[] = [
   { id: 'when', label: 'Started', width: 96, min: 60, priority: 0 }
 ]
 
-const WIDTHS_KEY = 'tracebit.trafficColumns'
+const WIDTHS_KEY = 'wirestoat.trafficColumns'
 
 function loadWidths(): Partial<Record<ColId, number>> {
   try {

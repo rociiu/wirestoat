@@ -4,15 +4,15 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { Controller } from '../../src/main/controller'
-import { TracebitDb } from '../../src/main/db/database'
+import { WirestoatDb } from '../../src/main/db/database'
 import { registerIpc } from '../../src/main/ipc'
 import { partitionFor } from '../../src/main/browser/security'
 import { session } from 'electron'
 import { CH } from '../../src/shared/ipc'
 import { evidenceSnapshotText } from '../../src/shared/evidence'
 
-const directory = process.env.TRACEBIT_TEST_DIRECTORY!
-const root = process.env.TRACEBIT_TEST_ROOT!
+const directory = process.env.WIRESTOAT_TEST_DIRECTORY!
+const root = process.env.WIRESTOAT_TEST_ROOT!
 app.setPath('userData', join(directory, 'profile'))
 app.commandLine.appendSwitch('disable-background-networking')
 
@@ -51,7 +51,7 @@ void app.whenReady().then(async () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const dbPath = join(directory, 'test.db')
-    const db = new TracebitDb(dbPath)
+    const db = new WirestoatDb(dbPath)
     window = new BrowserWindow({ show: false, webPreferences: { preload: join(root, 'out/preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } })
     controller = new Controller(db, window)
     const c = controller
@@ -195,7 +195,7 @@ void app.whenReady().then(async () => {
     controller = undefined
     window.destroy()
     window = undefined
-    const reopened = new TracebitDb(dbPath)
+    const reopened = new WirestoatDb(dbPath)
     assert.ok(reopened.listFindings(originalProject)[0].evidence[0].snapshot?.responseBody)
     assert.ok(reopened.getResponseBody(originalProject, proxiedReq.id)?.body.includes('/echo'))
     reopened.close()

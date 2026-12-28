@@ -35,7 +35,7 @@ function commands(): Command[] {
   const tab = activeTab(ui)
   const identity = ui.sessions.find((s) => s.id === tab?.sessionId)
   const host = actions.currentHost()
-  const api = window.tracebit
+  const api = window.wirestoat
   const out: Command[] = [
     { group: 'Go to', label: 'Dashboard', detail: 'Engagement command center & engines', run: () => ui.showWorkspace('dashboard') },
     { group: 'Go to', label: 'Intercept', detail: 'Pause & tamper live requests/responses', run: () => useIntercept.getState().focusWorkspace() },
@@ -111,7 +111,7 @@ function commands(): Command[] {
             label: 'Export full engagement report (HTML)…',
             detail: 'Standalone printable HTML with all findings',
             run: () =>
-              void window.tracebit.notebook
+              void window.wirestoat.notebook
                 .exportAll({ format: 'html', redact: true, includeClosed: false })
                 .then((res) => res && ui.notify(`Exported ${res.count} finding(s) to ${res.path}`, 'success'))
                 .catch((e) => ui.notify(ipcMessage(e), 'error'))
@@ -125,7 +125,7 @@ function commands(): Command[] {
       label: 'Import OpenAPI / Swagger JSON…',
       detail: 'Create Repeater requests from an OpenAPI spec',
       run: () =>
-        void window.tracebit.replay
+        void window.wirestoat.replay
           .importOpenApi()
           .then((res) => {
             if (!res) return
@@ -312,7 +312,7 @@ function PaletteDialog() {
     let live = true
     const t = setTimeout(
       () =>
-        void window.tracebit.traffic.searchBodies(query, 50).then((hits) => {
+        void window.wirestoat.traffic.searchBodies(query, 50).then((hits) => {
           if (!live) return
           const { map } = useTraffic.getState()
           setBodyHits(

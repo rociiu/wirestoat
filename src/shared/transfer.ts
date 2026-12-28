@@ -56,9 +56,33 @@ function arr<T>(v: unknown): T[] {
   return Array.isArray(v) ? (v as T[]) : []
 }
 
+const MAX_IMPORT_SCREENSHOT_CHARS = 4 * 1024 * 1024
+const SAFE_SCREENSHOT_URL = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=\s]+$/
+
+function sanitizeFindings(raw: unknown): Finding[] {
+  return arr<Finding>(raw).map((f) => {
+    if (!f || typeof f !== 'object' || !Array.isArray(f.evidence)) return f
+    return {
+      ...f,
+      evidence: f.evidence.filter((e) => {
+        if (!e || typeof e !== 'object') return false
+        if (e.kind === 'screenshot') {
+          return (
+            typeof e.dataUrl === 'string' &&
+            e.dataUrl.length <= MAX_IMPORT_SCREENSHOT_CHARS &&
+            SAFE_SCREENSHOT_URL.test(e.dataUrl)
+          )
+        }
+        return true
+      })
+    }
+  })
+}
+
 /**
  * Validate a parsed file into a ProjectExport, or return null if it is not one we can import.
  * Unknown fields are ignored; arrays default to empty, so a partial export still imports.
+ * Security-sensitive transport & active-polling settings are always cleared/disabled on import.
  */
 export function sanitizeExport(v: unknown): ProjectExport | null {
   if (!v || typeof v !== 'object') return null
@@ -74,7 +98,7 @@ export function sanitizeExport(v: unknown): ProjectExport | null {
     requests: arr<NetworkRequest>(d.requests),
     replays: arr<ReplayRequest>(d.replays),
     attempts: arr<ReplayAttempt>(d.attempts),
-    findings: arr<Finding>(d.findings),
+    findings: sanitizeFindings(d.findings),
     notes: arr<Note>(d.notes),
     env: sanitizeEnv(d.env),
     rules: sanitizeRules(d.rules),
@@ -92,10 +116,22 @@ export function sanitizeExport(v: unknown): ProjectExport | null {
           }
         }
       : {}),
-    ...(d.networkSettings && typeof d.networkSettings === 'object' ? { networkSettings: sanitizeNetworkSettings(d.networkSettings) } : {}),
+    ...(d.networkSettings && typeof d.networkSettings === 'object'
+      ? {
+          networkSettings: {
+            ...sanitizeNetworkSettings(d.networkSettings),
+            upstreamProxy: '',
+            ignoreTlsErrors: false,
+            clientCertPath: '',
+            clientKeyPath: '',
+            clientPfxPath: '',
+            clientCertPassphrase: ''
+          }
+        }
+      : {}),
     ...(d.identityConfig && typeof d.identityConfig === 'object' ? { identityConfig: sanitizeIdentityConfig(d.identityConfig) } : {}),
-    ...(d.authzConfig && typeof d.authzConfig === 'object' ? { authzConfig: sanitizeAuthzConfig(d.authzConfig) } : {}),
-    ...(d.oastConfig && typeof d.oastConfig === 'object' ? { oastConfig: { ...sanitizeOastConfig(d.oastConfig), authHeader: '' } } : {})
+    ...(d.authzConfig && typeof d.authzConfig === 'object' ? { authzConfig: { ...sanitizeAuthzConfig(d.authzConfig), enabled: false } } : {}),
+    ...(d.oastConfig && typeof d.oastConfig === 'object' ? { oastConfig: { ...sanitizeOastConfig(d.oastConfig), enabled: false, authHeader: '' } } : {})
   }
 }
 

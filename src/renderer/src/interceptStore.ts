@@ -46,7 +46,7 @@ export const useIntercept = create<InterceptUi>((set, get) => ({
   },
   select: (selectedId) => set({ selectedId }),
   toggle: async () => {
-    const s = await window.tracebit.intercept.set({ enabled: !get().enabled })
+    const s = await window.wirestoat.intercept.set({ enabled: !get().enabled })
     get()._apply(s)
     const stageLabel = s.stage === 'both' ? 'requests & responses' : s.stage === 'response' ? 'responses' : 'requests'
     useUi.getState().notify(s.enabled ? `Intercept on: ${stageLabel} are held until you forward them` : 'Intercept off: held items forwarded')
@@ -56,12 +56,12 @@ export const useIntercept = create<InterceptUi>((set, get) => ({
 export const interceptActions = {
   forward: (
     id: string,
-    edited?: Parameters<typeof window.tracebit.intercept.forward>[1],
+    edited?: Parameters<typeof window.wirestoat.intercept.forward>[1],
     editedResponse?: InterceptResponseSnapshot
-  ) => run(window.tracebit.intercept.forward(id, edited, editedResponse)),
-  drop: (id: string, mockResponse?: InterceptResponseSnapshot) => run(window.tracebit.intercept.drop(id, mockResponse)),
-  forwardAll: () => run(window.tracebit.intercept.forwardAll()),
-  setOnlyInScope: (onlyInScope: boolean) => run(window.tracebit.intercept.set({ onlyInScope }).then((s) => useIntercept.getState()._apply(s))),
-  setStage: (stage: InterceptStage) => run(window.tracebit.intercept.set({ stage }).then((s) => useIntercept.getState()._apply(s))),
-  setFilter: (filter: Partial<InterceptFilter>) => run(window.tracebit.intercept.set({ filter }).then((s) => useIntercept.getState()._apply(s)))
+  ) => run(window.wirestoat.intercept.forward(id, edited, editedResponse)),
+  drop: (id: string, mockResponse?: InterceptResponseSnapshot) => run(window.wirestoat.intercept.drop(id, mockResponse)),
+  forwardAll: () => run(window.wirestoat.intercept.forwardAll()),
+  setOnlyInScope: (onlyInScope: boolean) => run(window.wirestoat.intercept.set({ onlyInScope }).then((s) => useIntercept.getState()._apply(s))),
+  setStage: (stage: InterceptStage) => run(window.wirestoat.intercept.set({ stage }).then((s) => useIntercept.getState()._apply(s))),
+  setFilter: (filter: Partial<InterceptFilter>) => run(window.wirestoat.intercept.set({ filter }).then((s) => useIntercept.getState()._apply(s)))
 }

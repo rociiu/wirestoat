@@ -36,7 +36,7 @@ function decodedLength(b: { body: string; base64Encoded: boolean }): number {
 }
 
 /**
- * Everything Tracebit knows about one browser tab's network activity, driven
+ * Everything Wirestoat knows about one browser tab's network activity, driven
  * by CDP. Owns the recorder, response-body caching and DOM storage access.
  */
 export class TabCapture {
@@ -76,7 +76,7 @@ export class TabCapture {
         console.warn(`[capture] ${name} failed:`, e instanceof Error ? e.message : e)
         this.deps.onError?.(`${name}: ${e instanceof Error ? e.message : String(e)}`)
       }
-      if (process.env.TRACEBIT_DEBUG) console.log(`[capture] ${name} ${Date.now() - t}ms`)
+      if (process.env.WIRESTOAT_DEBUG) console.log(`[capture] ${name} ${Date.now() - t}ms`)
     }
     this.cdp.attach()
     await step('Network.enable', () => this.enableSession(undefined))
@@ -86,6 +86,7 @@ export class TabCapture {
 
   stop(): void {
     this.stopped = true
+    this.domMonitor.dispose()
     this.cdp.detach()
     this.children.clear()
     this.childSessions.clear()
@@ -124,7 +125,7 @@ export class TabCapture {
       this.deps.onPaused?.(params, sessionId)
       return
     }
-    if (method === 'Tracebit.detached') {
+    if (method === 'Wirestoat.detached') {
       this.deps.onError?.(`Capture detached: ${params.reason ?? 'unknown reason'}`)
       return
     }

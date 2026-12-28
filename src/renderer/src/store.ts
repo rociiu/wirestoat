@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { AppSnapshot, BrowserAuthPrompt, BrowserSession, BrowserTab, EvidenceInput, NoteLinkInput, Project, ProjectStats, ScopeRule } from '@shared/types'
 
 /**
- * Top-level workspaces, reached from the sidebar. Tracebit is a security workbench first;
+ * Top-level workspaces, reached from the sidebar. Wirestoat is a security workbench first;
  * the embedded Chromium browser is a feature within it (dockable beside any tool, pop-out
  * into its own OS window, or opened full-canvas via the Browser workspace).
  */
@@ -64,7 +64,7 @@ export type DialogState =
   | { kind: 'addToNote'; link: NoteLinkInput; suggestedTitle: string }
   | null
 
-const LAYOUT_KEY = 'tracebit.layout.v2'
+const LAYOUT_KEY = 'wirestoat.layout.v2'
 
 export interface WorkspaceLayout {
   /** Browser shown next to the tool (⌘B). Hiding it keeps its tabs and state alive. */
@@ -210,7 +210,7 @@ export const useUi = create<UiState>((set, get) => ({
   setScope: (scope) => set({ scope }),
   setSessions: (sessions) => set({ sessions }),
   setProjects: (projects) => set({ projects, project: projects.find((p) => p.id === get().project?.id) ?? get().project }),
-  refreshProjectStats: () => void window.tracebit.project.stats().then((projectStats) => set({ projectStats })),
+  refreshProjectStats: () => void window.wirestoat.project.stats().then((projectStats) => set({ projectStats })),
   setLayout: (patch) => {
     const { browserShown, browserDock, browserFraction, sidebarCollapsed } = get()
     const next: WorkspaceLayout = { browserShown, browserDock, browserFraction, sidebarCollapsed, ...patch }
@@ -232,16 +232,16 @@ export const useUi = create<UiState>((set, get) => ({
     const state = get()
     const tab = activeTab(state)
     if (url) {
-      if (tab && tab.url === 'about:blank') void window.tracebit.tab.navigate(tab.id, url)
-      else void window.tracebit.tab.create({ url })
+      if (tab && tab.url === 'about:blank') void window.wirestoat.tab.navigate(tab.id, url)
+      else void window.wirestoat.tab.create({ url })
     }
     if (mode === 'detach') {
       // Ensure tab/address bar controls remain reachable if popping out from a blank hidden browser.
       if (!url && !state.browserShown && (!tab || tab.url === 'about:blank')) state.setLayout({ browserShown: true })
-      if (!state.browserDetached) void window.tracebit.browser.setDetached(true)
+      if (!state.browserDetached) void window.wirestoat.browser.setDetached(true)
       return
     }
-    if (state.browserDetached) void window.tracebit.browser.setDetached(false)
+    if (state.browserDetached) void window.wirestoat.browser.setDetached(false)
     if (mode === 'tab') {
       state.showWorkspace('browser')
     } else {
@@ -266,10 +266,10 @@ export const useUi = create<UiState>((set, get) => ({
     if (browserDetached) {
       // Re-docking should reveal the browser pane even if the detached placeholder had been hidden.
       if (workspaceTab !== 'browser' && !browserShown) setLayout({ browserShown: true })
-      void window.tracebit.browser.setDetached(false)
+      void window.wirestoat.browser.setDetached(false)
     } else {
       if (!browserShown && (!tab || tab.url === 'about:blank')) setLayout({ browserShown: true })
-      void window.tracebit.browser.setDetached(true)
+      void window.wirestoat.browser.setDetached(true)
     }
   },
   showWorkspace: (tab, sub) =>

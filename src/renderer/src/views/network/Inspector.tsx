@@ -64,12 +64,13 @@ function ResponseTab({ req }: { req: NetworkRequest }) {
       break
     case 'ready': {
       const b = state.body
+      const cleanMime = mime.split(';')[0]?.trim().toLowerCase() ?? ''
       if (b.base64Encoded) {
-        body = /^image\/(png|jpe?g|gif|webp|svg\+xml|x-icon|avif)/i.test(mime) ? (
+        body = /^image\/(png|jpe?g|gif|webp|svg\+xml|x-icon|avif)$/.test(cleanMime) ? (
           <div className="pad">
             {/* Image data URLs cannot execute script; the CSP also blocks anything but data: images. */}
-            <img className="preview" src={`data:${mime};base64,${b.body}`} alt="Response preview" />
-            <div className="muted">{mime} · {formatBytes(b.size)}</div>
+            <img className="preview" src={`data:${cleanMime};base64,${b.body}`} alt="Response preview" />
+            <div className="muted">{cleanMime} · {formatBytes(b.size)}</div>
           </div>
         ) : (
           <>

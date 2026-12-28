@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { sanitizeLocalProxyConfig } from '../src/main/proxy/localProxy'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 
 vi.mock('electron', () => ({
@@ -25,7 +25,7 @@ describe('Unified Local Proxy with Intercept, Rules, and Identity', () => {
   })
 
   it('applies live Match & Replace rules to Local Proxy requests and responses when Intercept is OFF', async () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
       const ctrl = new Controller(db, fakeUi)
@@ -66,7 +66,7 @@ describe('Unified Local Proxy with Intercept, Rules, and Identity', () => {
   })
 
   it('holds Local Proxy requests & responses in Intercept queue and supports edit, mock, drop, and forwardAll', async () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
       const ctrl = new Controller(db, fakeUi)

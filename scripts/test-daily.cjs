@@ -7,17 +7,17 @@ const { execFileSync, spawnSync } = require('node:child_process')
 const { once } = require('node:events')
 const assert = require('node:assert/strict')
 
-const duration = Number(process.env.TRACEBIT_SOAK_SECONDS ?? (process.argv.includes('--soak') ? 1800 : 0)) * 1000
+const duration = Number(process.env.WIRESTOAT_SOAK_SECONDS ?? (process.argv.includes('--soak') ? 1800 : 0)) * 1000
 assert.ok(Number.isFinite(duration) && duration >= 0)
 
 // On macOS, launch services can reject sandbox extensions for aliased paths
 // (for example /var/... instead of /private/var/...). Resolve before spawning.
 const nativePath = path => process.platform === 'darwin' ? realpathSync.native(path) : path
-const profilePrefix = join(nativePath(tmpdir()), 'tracebit-daily-')
+const profilePrefix = join(nativePath(tmpdir()), 'wirestoat-daily-')
 if (!process.versions.electron) {
   const profile = mkdtempSync(profilePrefix)
   try {
-    const env = { ...process.env, TRACEBIT_USER_DATA: profile, TRACEBIT_SOAK_SECONDS: String(duration / 1000) }
+    const env = { ...process.env, WIRESTOAT_USER_DATA: profile, WIRESTOAT_SOAK_SECONDS: String(duration / 1000) }
     delete env.ELECTRON_RUN_AS_NODE
     const child = spawnSync(nativePath(electron), [nativePath(__filename)], { env, stdio: 'inherit', timeout: duration + 90000 })
     if (child.error) throw child.error
@@ -33,7 +33,7 @@ if (!process.versions.electron) {
 function verifyClosedProfile(profile) {
   if (process.platform === 'darwin') {
     // macOS ships a stable SQLite CLI. Verify the file independently of Electron.
-    const rows = execFileSync('/usr/bin/sqlite3', ['-bail', join(profile, 'tracebit.db'), `
+    const rows = execFileSync('/usr/bin/sqlite3', ['-bail', join(profile, 'wirestoat.db'), `
       PRAGMA integrity_check;
       SELECT count(*), sum(body='last edit'), sum(body='save before exporting') FROM notes;
     `], { encoding: 'utf8' })
@@ -42,7 +42,7 @@ function verifyClosedProfile(profile) {
     return
   }
   const { DatabaseSync } = require('node:sqlite')
-  const db = new DatabaseSync(join(profile, 'tracebit.db'), { readOnly: true })
+  const db = new DatabaseSync(join(profile, 'wirestoat.db'), { readOnly: true })
   const row = db.prepare('SELECT body FROM notes WHERE body = ?').get('last edit')
   assert.ok(db.prepare('SELECT 1 FROM notes WHERE body = ?').get('save before exporting'))
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
@@ -53,10 +53,10 @@ function verifyClosedProfile(profile) {
 }
 
 const { app, dialog } = electron
-const profile = process.env.TRACEBIT_USER_DATA
+const profile = process.env.WIRESTOAT_USER_DATA
 assert.ok(profile && profile.startsWith(profilePrefix))
 delete process.env.ELECTRON_RENDERER_URL
-delete process.env.TRACEBIT_START_URL
+delete process.env.WIRESTOAT_START_URL
 let recovered = false
 dialog.showMessageBox = async (_window, options) => {
   assert.equal(options.buttons[0], 'Reopen interface')
@@ -105,18 +105,18 @@ async function run(win) {
   console.log('PASS workbench-first dashboard, sidebar rail, Intercept, Match & Replace and browser toggle')
   win.setSize(960, 600)
   // Verify the first navigation of a previously blank tab still works.
-  const page = 'data:text/plain,Tracebit-local-page'
-  const id = await evaluate('window.tracebit.tab.create({})')
-  await evaluate(`window.tracebit.tab.navigate(${JSON.stringify(id)}, ${JSON.stringify(page)})`)
+  const page = 'data:text/plain,Wirestoat-local-page'
+  const id = await evaluate('window.wirestoat.tab.create({})')
+  await evaluate(`window.wirestoat.tab.navigate(${JSON.stringify(id)}, ${JSON.stringify(page)})`)
   const committed = () => electron.webContents.getAllWebContents().find(item => item.getURL() === page)
   for (let n = 0; n < 200 && !committed(); n++) await new Promise(resolve => setTimeout(resolve, 30))
   assert.ok(committed(), 'The blank tab did not navigate')
-  assert.equal(await committed().executeJavaScript('document.body.innerText'), 'Tracebit-local-page')
+  assert.equal(await committed().executeJavaScript('document.body.innerText'), 'Wirestoat-local-page')
   await checkDesktop({ wc, evaluate, waitFor, page, id, committed })
-  await evaluate(`window.tracebit.tab.close(${JSON.stringify(id)})`)
+  await evaluate(`window.wirestoat.tab.close(${JSON.stringify(id)})`)
   console.log('PASS first navigation from a blank tab')
   await evaluate(`(async () => {
-    for (let i = 1; i < 20; i++) await window.tracebit.tab.create({})
+    for (let i = 1; i < 20; i++) await window.wirestoat.tab.create({})
   })()`)
   const visible = `(() => {
     const active = document.querySelector('.tab.active')?.getBoundingClientRect()
@@ -143,7 +143,7 @@ async function run(win) {
   await waitFor("document.querySelector('.note-text')")
   console.log('PASS workspace reset')
   await evaluate(`Element.prototype.scrollIntoView = () => { throw new Error('Intentional shell failure') }
-    window.tracebit.tab.create({})`)
+    window.wirestoat.tab.create({})`)
   await waitFor("document.querySelector('#root > [role=alert] button')")
   const reset = once(wc, 'did-finish-load')
   await evaluate("document.querySelector('#root > [role=alert] button').click()")
@@ -209,7 +209,7 @@ async function run(win) {
   if (duration) await soak({ win, evaluate, waitFor, edit, choose, original, notes })
   await checkTransfer({ evaluate, waitFor, edit })
   if (duration) {
-    await evaluate("window.tracebit.tab.create({ url: 'data:text/plain,closing-window' })")
+    await evaluate("window.wirestoat.tab.create({ url: 'data:text/plain,closing-window' })")
     await waitFor("document.querySelector('.tab.active')?.title.includes('closing-window') && document.querySelector('[aria-label=Reload]:enabled')")
     await evaluate("document.querySelector('[aria-label=\"Detach browser\"]').click()")
     await waitFor("document.querySelector('.page-detached')")
@@ -245,7 +245,7 @@ async function soak({ win, evaluate, waitFor, edit, choose, original, notes }) {
       processes: metrics.length, totalMiB, heapMiB, longestMs: Math.round(longest) }))
     assert.equal(views, initialCount, 'WebContents count changed at rest')
   }
-  const other = await evaluate(`window.tracebit.app.snapshot().then(s => s.projects.find(p => p.id !== s.project.id).name)`)
+  const other = await evaluate(`window.wirestoat.app.snapshot().then(s => s.projects.find(p => p.id !== s.project.id).name)`)
   while (elapsed() < duration) {
     const started = elapsed()
     const value = 'cycle ' + ++cycles + ' – ' + '✎'.repeat(2048)
@@ -273,11 +273,11 @@ async function soak({ win, evaluate, waitFor, edit, choose, original, notes }) {
           }
         })
       })
-      await evaluate(`window.tracebit.tab.create(${JSON.stringify({ url })}).then(id => window.tracebit.tab.close(id))`)
+      await evaluate(`window.wirestoat.tab.create(${JSON.stringify({ url })}).then(id => window.wirestoat.tab.close(id))`)
       await waitFor("document.querySelectorAll('.tab').length === 1")
     }
     await waitFor("document.querySelector('.local-storage')?.textContent === 'Stored locally'")
-    assert.equal(await evaluate('window.tracebit.notes.list().then(records => records[0].body)'), value)
+    assert.equal(await evaluate('window.wirestoat.notes.list().then(records => records[0].body)'), value)
     if (cycles % 30 === 0) {
       const loaded = once(win.webContents, 'did-finish-load')
       win.webContents.reload()
@@ -302,11 +302,11 @@ async function soak({ win, evaluate, waitFor, edit, choose, original, notes }) {
 }
 
 async function checkTransfer({ evaluate, waitFor, edit }) {
-  const file = join(profile, 'round-trip.tracebit.json')
+  const file = join(profile, 'round-trip.wirestoat.json')
   dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
   const click = text => evaluate(`[...document.querySelectorAll('.set-body button')].find(b => b.textContent.trim() === ${JSON.stringify(text)}).click()`)
-  const before = await evaluate('window.tracebit.app.snapshot().then(s => s.project.id)')
+  const before = await evaluate('window.wirestoat.app.snapshot().then(s => s.project.id)')
   await edit('save before exporting')
   await evaluate("document.querySelector('.statusbar [title^=Project]').click()")
   await waitFor("document.querySelector('.set-danger')")
@@ -316,7 +316,7 @@ async function checkTransfer({ evaluate, waitFor, edit }) {
   assert.equal(exported.notes[0].body, 'save before exporting')
   await click('Import…')
   await waitFor("document.querySelector('.ps-name').textContent.endsWith('(imported)')")
-  const imported = await evaluate('window.tracebit.app.snapshot().then(s => ({project:s.project.id, note:s.notes[0]}))')
+  const imported = await evaluate('window.wirestoat.app.snapshot().then(s => ({project:s.project.id, note:s.notes[0]}))')
   assert.notEqual(imported.project, before)
   assert.notEqual(imported.note.id, exported.notes[0].id)
   assert.equal(imported.note.body, exported.notes[0].body)
@@ -340,7 +340,7 @@ async function checkDesktop({ wc, evaluate, waitFor, page, id, committed }) {
     await waitFor("document.querySelector('.tab.active')")
   }
 
-  await waitFor("document.querySelector('.tab.active').title.includes('Tracebit-local-page')")
+  await waitFor("document.querySelector('.tab.active').title.includes('Wirestoat-local-page')")
   await evaluate("document.querySelector('.address input').blur()")
   await waitFor(`document.querySelector('.address input').value === '${page}'`)
   const second = 'data:text/plain,Second-page'
@@ -423,11 +423,11 @@ async function checkDesktop({ wc, evaluate, waitFor, page, id, committed }) {
 
   await evaluate("document.querySelector('.address input').focus()")
   await input('.address input', 'unfinished')
-  const blank = await evaluate('window.tracebit.tab.create({})')
+  const blank = await evaluate('window.wirestoat.tab.create({})')
   await waitFor("document.querySelector('.tab.active').title.includes('about:blank')")
   assert.equal(await evaluate("document.querySelector('.address input').value"), '', 'New tab inherited old address')
-  await evaluate(`window.tracebit.tab.close(${JSON.stringify(blank)})`)
+  await evaluate(`window.wirestoat.tab.close(${JSON.stringify(blank)})`)
   await waitFor(`document.querySelector('.address input').value === '${page}'`)
-  assert.equal(await evaluate("window.tracebit.app.snapshot().then(s => s.activeTabId)"), id)
+  assert.equal(await evaluate("window.wirestoat.app.snapshot().then(s => s.activeTabId)"), id)
   console.log('PASS address reset on tab changes')
 }

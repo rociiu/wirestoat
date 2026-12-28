@@ -4,9 +4,9 @@ import type { BrowserSession } from '@shared/types'
 const prepared = new Set<string>()
 const defaultUserAgents = new Map<string, string>()
 
-/** Partition name for a Tracebit session. Ephemeral sessions have no `persist:` prefix. */
+/** Partition name for a Wirestoat session. Ephemeral sessions have no `persist:` prefix. */
 export function partitionFor(s: Pick<BrowserSession, 'id' | 'ephemeral'>): string {
-  return s.ephemeral ? `tracebit-eph-${s.id}` : `persist:tracebit-${s.id}`
+  return s.ephemeral ? `wirestoat-eph-${s.id}` : `persist:wirestoat-${s.id}`
 }
 
 /** Permissions inspected pages may use without a prompt. Everything else is denied. */
@@ -28,7 +28,7 @@ export function prepareSession(partition: string): Session {
   }
   // Look like the Chrome the user expects; many sites branch on the Electron token.
   if (typeof ses?.getUserAgent === 'function' && typeof ses?.setUserAgent === 'function') {
-    const cleanUa = ses.getUserAgent().replace(/\sElectron\/\S+/, '').replace(/\stracebit\/\S+/i, '')
+    const cleanUa = ses.getUserAgent().replace(/\sElectron\/\S+/, '').replace(/\swirestoat\/\S+/i, '')
     defaultUserAgents.set(partition, cleanUa)
     ses.setUserAgent(cleanUa)
   }

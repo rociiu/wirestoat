@@ -1,4 +1,4 @@
-# Tracebit desktop QA
+# Wirestoat desktop QA
 
 The macOS run used the local Electron build, an isolated temporary profile and offline pages. The desktop checks drive renderer controls and native windows programmatically. They do not verify every control visually or exercise a packaged installer.
 
@@ -16,22 +16,20 @@ The macOS run used the local Electron build, an isolated temporary profile and o
 
 ## Regression checks
 
-Run `npm run test:daily` for ordinary quit. Run `TRACEBIT_SOAK_SECONDS=16 npm run test:daily` on macOS for repeated edits and tab changes followed by closing the main window with a live detached page. Both runs check the final edit independently in SQLite after Electron exits. The short run cannot establish long-term stability.
+Run `npm run test:daily` for ordinary quit. Run `WIRESTOAT_SOAK_SECONDS=16 npm run test:daily` on macOS for repeated edits and tab changes followed by closing the main window with a live detached page. Both runs check the final edit independently in SQLite after Electron exits. The short run cannot establish long-term stability.
 
 The expanded checks reproduced three defects before the fixes. A focused address field retained the old tab's draft, interface reload lost the detached state, and closing the main window could attempt to reattach a page to a destroyed window. The harness now treats uncaught main-process exceptions as failures even when the final database contents are correct.
 
 ## Packaged macOS verification
 
-Tested on Apple Silicon with macOS 27.2.1 and Electron 44.4.5. The original build skipped macOS signing and failed strict resource verification. The local build now uses an ad hoc signature. The rebuilt app passed `codesign --verify --deep --strict dist/mac-arm64/Tracebit.app`. Developer ID distribution, notarization, and opening a quarantined download remain untested.
+Tested on Apple Silicon with macOS 27.2.1 and Electron 44.4.5. The original build skipped macOS signing and failed strict resource verification. The local build now uses an ad hoc signature. The rebuilt app passed `codesign --verify --deep --strict dist/mac-arm64/Wirestoat.app`. Developer ID distribution, notarization, and opening a quarantined download remain untested.
 
-Run `npm run package`, then `npm run test:packaged:mac`. The second command uses the existing architecture-specific bundle and exits if its signature fails verification. It launches the packaged executable from a temporary directory, checks that the renderer loaded from the bundle's app.asar, and drives the interface over a private pipe. It uses a disposable profile and offline text pages. Set `TRACEBIT_SOAK_SECONDS` to override the five-minute default.
+Run `npm run package`, then `npm run test:packaged:mac`. The second command uses the existing architecture-specific bundle and exits if its signature fails verification. It launches the packaged executable from a temporary directory, checks that the renderer loaded from the bundle's app.asar, and drives the interface over a private pipe. It uses a disposable profile and offline text pages. Set `WIRESTOAT_SOAK_SECONDS` to override the five-minute default.
 
 The separate desktop harness ran for five minutes with 100 editing cycles, 40 project switches and 80 tab closures. All 40 tabs closed during navigation were destroyed before their initial load finished. The process count stayed at four and the native view count at two across samples. The longest measured work cycle was 437 ms. Project export, import, shutdown and the independent SQLite check passed.
 
 A separate 30-second packaged run tested closing the main window with a detached page. The final pending edit survived shutdown, SQLite integrity verification and a cold relaunch. The packaged harness now includes this shutdown case.
 
-The [macOS helper warning](audit/macos-metal.md) also appeared during packaged startup. No associated functional failure was observed. Memory samples sum resident sizes across the app process tree, which may count shared pages more than once. Short runs do not rule out slow leaks.
+On macOS Apple Silicon, Electron's GPU helper may emit a benign `sandbox_extension_issue_file failed` warning during first-time Metal shader compilation with no functional impact. Memory samples sum resident sizes across the app process tree, which may count shared pages more than once. Short runs do not rule out slow leaks.
 
 The five-minute packaged run completed 201 editing cycles, 80 project switches and 161 tab closures. Each cycle checked the note in the editor and via the database-backed notes API. The longest cycle took 443 ms. Four processes were present at each sample. Summed resident memory measured 445, 472, 475, 479, 481 and 482 MiB. The ordinary close, SQLite verification and cold relaunch all passed.
-
-[Packaged and desktop test output](audit/mac-packaged-stability.txt)

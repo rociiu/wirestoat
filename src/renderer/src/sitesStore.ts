@@ -19,7 +19,7 @@ export const useSites = create<SitesState>((set) => ({
   load: async () => {
     const gen = projectGeneration()
     try {
-      const status = await window.tracebit.sites.get()
+      const status = await window.wirestoat.sites.get()
       if (isCurrentProject(gen)) set({ status })
     } catch {
       /* ignore during boot */
@@ -28,7 +28,7 @@ export const useSites = create<SitesState>((set) => ({
   triage: async (host, status, inScope = false) => {
     const gen = projectGeneration()
     try {
-      const res = await window.tracebit.sites.set(host, status, inScope)
+      const res = await window.wirestoat.sites.set(host, status, inScope)
       if (!isCurrentProject(gen)) return
       set({ status: res.statuses })
       useUi.getState().setScope(res.scope)

@@ -48,7 +48,7 @@ function PipelineWorkbench({ input, onUseAsInput }: { input: string; onUseAsInpu
       let cur = input
       for (const s of steps) {
         try {
-          if (ASYNC_OPS.has(s.op)) cur = await window.tracebit.decoder.runStep(s.op, cur, s.arg ?? '')
+          if (ASYNC_OPS.has(s.op)) cur = await window.wirestoat.decoder.runStep(s.op, cur, s.arg ?? '')
           else cur = runSyncTransform(s.op, cur)
           next.push({ value: cur })
         } catch (e) {
@@ -233,7 +233,7 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
   const handleSign = async () => {
     setSignError(null)
     try {
-      const signed = await window.tracebit.decoder.signJwt(headerText, payloadText, keyMaterial, alg)
+      const signed = await window.wirestoat.decoder.signJwt(headerText, payloadText, keyMaterial, alg)
       selfSignedRef.current = signed
       onUpdateToken(signed)
       setVerifyResult({ valid: alg !== 'none', reason: alg === 'none' ? 'Rebuilt as unsigned alg:"none" token' : `Signed with ${alg}` })
@@ -246,7 +246,7 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
   const handleVerify = async () => {
     setSignError(null)
     try {
-      const res = await window.tracebit.decoder.verifyJwt(token, keyMaterial)
+      const res = await window.wirestoat.decoder.verifyJwt(token, keyMaterial)
       setVerifyResult(res)
     } catch (e) {
       setVerifyResult({ valid: false, reason: ipcMessage(e) })

@@ -1,4 +1,4 @@
-// A tiny local "target application" for trying Tracebit without touching real sites.
+// A tiny local "target application" for trying Wirestoat without touching real sites.
 //   npm run demo-target   →   http://localhost:4173
 // It has a cookie login, a JWT in localStorage, JSON + GraphQL APIs and two
 // deliberate bugs so Replay / Compare / Replay As have something to show:
@@ -24,7 +24,7 @@ const ORDERS = [
   { id: 2001, owner: 'bob', item: 'Headphones', total: 129 }
 ]
 
-const PAGE = `<!doctype html><meta charset="utf-8"><title>Demo Shop — Tracebit target</title>
+const PAGE = `<!doctype html><meta charset="utf-8"><title>Demo Shop — Wirestoat target</title>
 <style>body{font:15px system-ui;max-width:640px;margin:40px auto;padding:0 20px;color:#222}button{padding:6px 12px;margin:4px 4px 4px 0}
 pre{background:#f4f4f6;padding:10px;border-radius:6px;overflow:auto}img{width:48px;height:48px;border-radius:50%}</style>
 <h1>Demo Shop</h1>
@@ -39,7 +39,7 @@ pre{background:#f4f4f6;padding:10px;border-radius:6px;overflow:auto}img{width:48
   <button id="live">Live updates</button>
   <button id="logout">Log out</button>
 </div>
-<pre id="out">Click a button and watch Tracebit's Network panel.</pre>
+<pre id="out">Click a button and watch Wirestoat's Network panel.</pre>
 <script>
 const out = (v) => (document.getElementById('out').textContent = typeof v === 'string' ? v : JSON.stringify(v, null, 2))
 const auth = () => { const t = localStorage.getItem('access_token'); return t ? { Authorization: 'Bearer ' + t } : {} }
@@ -97,7 +97,7 @@ const json = (res, status, body, headers = {}) => {
   res.end(JSON.stringify(body))
 }
 
-// Minimal RFC 6455 server for /events: enough for Tracebit's WebSocket view.
+// Minimal RFC 6455 server for /events: enough for Wirestoat's WebSocket view.
 function wsFrame(text) {
   const payload = Buffer.from(text)
   const head = payload.length < 126 ? Buffer.from([0x81, payload.length]) : Buffer.from([0x81, 126, payload.length >> 8, payload.length & 255])

@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a workflow improvement or new capability for Wirestoat
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or testing workflow
+      description: Describe the manual web/API security testing workflow this would improve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should this work in Wirestoat?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds considered
+      description: Optional.

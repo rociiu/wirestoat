@@ -1,6 +1,6 @@
 import type { BrowserSession, Project, ScopeRule } from '@shared/types'
 import { normalizeScopePattern } from '@shared/scope'
-import { TracebitDb } from './db/database'
+import { WirestoatDb } from './db/database'
 
 /** The currently open project and its sessions / scope. Thin layer over the DB. */
 export class Workspace {
@@ -8,7 +8,7 @@ export class Workspace {
   sessions: BrowserSession[] = []
   scope: ScopeRule[] = []
 
-  constructor(readonly db: TracebitDb) {
+  constructor(readonly db: WirestoatDb) {
     const lastId = db.getMeta('lastProjectId')
     const project = (lastId && db.getProject(lastId)) || db.listProjects()[0] || db.createProject('My First Project')
     this.load(project)

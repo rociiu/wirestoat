@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 
 it('never persists credentials from ephemeral identities', () => {
-  const db = new TracebitDb(':memory:')
+  const db = new WirestoatDb(':memory:')
   try {
     const p = db.createProject('test')
     const s = db.createSession(p.id, 'private', true)

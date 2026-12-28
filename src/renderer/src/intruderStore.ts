@@ -111,7 +111,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
     const total = Math.min(MAX_PAYLOADS, jobCount(config.mode, countPositions(config.rawTemplate), config.lists))
     set({ running: true, replayId: replayId || null, results: [], total, selectedId: null, error: null, runId: null, loadedRunId: null, loadedRunName: null })
     try {
-      const runId = await window.tracebit.intruder.start(replayId, config)
+      const runId = await window.wirestoat.intruder.start(replayId, config)
       if (!isCurrentProject(generation)) return
       set({ runId })
       const pending = bufferedIntruderEvents.filter((ev) => ev.runId === runId)
@@ -127,7 +127,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
 
   stop: () => {
     const { runId } = get()
-    if (runId) void window.tracebit.intruder.stop(runId)
+    if (runId) void window.wirestoat.intruder.stop(runId)
   },
 
   select: (selectedId) => set({ selectedId }),
@@ -166,7 +166,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   loadRuns: async () => {
     const generation = projectGeneration()
     try {
-      const runs = await window.tracebit.intruder.runs()
+      const runs = await window.wirestoat.intruder.runs()
       if (isCurrentProject(generation)) set({ runs })
     } catch {
       /* ignore during boot */
@@ -176,7 +176,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   openRun: async (id) => {
     const generation = projectGeneration()
     try {
-      const run = await window.tracebit.intruder.run(id)
+      const run = await window.wirestoat.intruder.run(id)
       if (!isCurrentProject(generation)) return
       if (!run) {
         useUi.getState().notify('That run is no longer available.', 'warning')
@@ -221,7 +221,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   deleteRun: async (id) => {
     const generation = projectGeneration()
     try {
-      await window.tracebit.intruder.deleteRun(id)
+      await window.wirestoat.intruder.deleteRun(id)
       if (!isCurrentProject(generation)) return
       set((s) => (s.loadedRunId === id ? { loadedRunId: null, loadedRunName: null } : {}))
       void get().loadRuns()

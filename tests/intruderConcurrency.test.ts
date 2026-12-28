@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { responseBodyFingerprint, summarizeResults, MAX_PAYLOADS } from '@shared/intruder'
 import type { IntruderResult } from '@shared/types'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import type { HttpEngine } from '../src/main/replay/engine'
 
@@ -45,7 +45,7 @@ describe('Intruder body-hash anomaly detection and higher payload ceiling', () =
 
 describe('Intruder worker pool, parallel burst, and Repeater sendReplayParallel', () => {
   it('runs concurrent Intruder workers and persists results in index order', async () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     let inFlight = 0
     let maxInFlight = 0
     const engine: HttpEngine = {
@@ -99,7 +99,7 @@ describe('Intruder worker pool, parallel burst, and Repeater sendReplayParallel'
   })
 
   it('executes Repeater parallel burst concurrently and enforces project scope', async () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     let inFlight = 0
     let maxInFlight = 0
     const engine: HttpEngine = {

@@ -5,7 +5,7 @@ import { Icon } from './Icon'
 
 export function TabStrip() {
   const { tabs, activeTabId, sessions, workspaceTab, browserDetached, toggleBrowser, toggleBrowserOnly, toggleBrowserDetached, showWorkspace } = useUi()
-  const api = window.tracebit
+  const api = window.wirestoat
   const list = useRef<HTMLDivElement>(null)
   const browserOnly = workspaceTab === 'browser'
 

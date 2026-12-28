@@ -55,7 +55,7 @@ function ValueActions({ value, onDelete }: { value: string; onDelete: () => void
 }
 
 function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId: string; reload: () => void }) {
-  const api = window.tracebit
+  const api = window.wirestoat
   const notify = useUi((s) => s.notify)
   if (!cookies.length) return <div className="panel-empty">No cookies match for this page/session.</div>
   return (
@@ -95,7 +95,7 @@ function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId:
 }
 
 function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind: 'local' | 'session'; tabId: string; reload: () => void }) {
-  const api = window.tracebit
+  const api = window.wirestoat
   const notify = useUi((s) => s.notify)
   const [key, setKey] = useState('')
   const [value, setValue] = useState('')
@@ -176,7 +176,7 @@ export function StorageView({ lead }: { lead?: ReactNode }) {
       return
     }
     setBusy(true)
-    const api = window.tracebit
+    const api = window.wirestoat
     void Promise.allSettled([api.storage.cookies(tabId, allCookies), api.storage.domStorage(tabId), api.storage.extended(tabId)]).then(
       ([c, d, e]) => {
         if (reqId !== reqIdRef.current) return

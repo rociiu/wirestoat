@@ -52,7 +52,7 @@ function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requests])
   const menu = useMenu()
-  const api = window.tracebit
+  const api = window.wirestoat
 
   useEffect(() => {
     if (menu.isOpen) refreshProjectStats()
@@ -273,7 +273,7 @@ export function Sidebar() {
         {!sidebarCollapsed && (
           <>
             <Logo size={18} />
-            <span className="sb-brand-name">Tracebit</span>
+            <span className="sb-brand-name">Wirestoat</span>
             <button
               className="icon-btn sm sb-collapse no-drag"
               onClick={toggleSidebar}

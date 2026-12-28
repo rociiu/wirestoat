@@ -5,7 +5,7 @@ import type { Plugin } from 'vite'
 
 /** Strict CSP for production builds (dev needs inline scripts for HMR). */
 const productionCsp = (): Plugin => ({
-  name: 'tracebit-csp',
+  name: 'wirestoat-csp',
   apply: 'build',
   transformIndexHtml: (html) =>
     html.replace(

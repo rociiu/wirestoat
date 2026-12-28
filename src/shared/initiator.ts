@@ -40,7 +40,7 @@ const API_FOR_TYPE: Record<string, (r: NetworkRequest) => string> = {
 /**
  * Builds the causal chain shown in the Initiator tab, from the most
  * "human" cause (a click) down to the request itself. Every step is optional:
- * the chain only contains what Tracebit actually knows.
+ * the chain only contains what Wirestoat actually knows.
  */
 export function buildInitiatorChain(req: NetworkRequest): InitiatorStep[] {
   const steps: InitiatorStep[] = []

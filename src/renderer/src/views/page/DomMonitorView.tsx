@@ -27,13 +27,13 @@ export function DomMonitorView({ lead }: { lead?: ReactNode }) {
     setSelectedId(null)
     if (!tabId) return
     let live = true
-    void window.tracebit.domMonitor
+    void window.wirestoat.domMonitor
       .state(tabId)
       .then((s) => {
         if (live && activeTabIdRef.current === tabId) setState(s)
       })
       .catch(() => {})
-    const off = window.tracebit.on.domMonitor((s) => {
+    const off = window.wirestoat.on.domMonitor((s) => {
       if (live && s.tabId === tabId && activeTabIdRef.current === tabId) setState(s)
     })
     return () => {
@@ -58,7 +58,7 @@ export function DomMonitorView({ lead }: { lead?: ReactNode }) {
   const toggle = async () => {
     const targetTabId = tabId
     try {
-      const next = await window.tracebit.domMonitor.setEnabled(targetTabId, !enabled)
+      const next = await window.wirestoat.domMonitor.setEnabled(targetTabId, !enabled)
       if (activeTabIdRef.current === targetTabId) setState(next)
     } catch (e) {
       notify(ipcMessage(e), 'error')
@@ -68,7 +68,7 @@ export function DomMonitorView({ lead }: { lead?: ReactNode }) {
   const clear = async () => {
     const targetTabId = tabId
     try {
-      const next = await window.tracebit.domMonitor.clear(targetTabId)
+      const next = await window.wirestoat.domMonitor.clear(targetTabId)
       if (activeTabIdRef.current === targetTabId) setState(next)
     } catch (e) {
       notify(ipcMessage(e), 'error')

@@ -85,7 +85,7 @@ function PayloadListTools({
 
   const loadFile = async () => {
     try {
-      const res = await window.tracebit.intruder.loadListFile()
+      const res = await window.wirestoat.intruder.loadListFile()
       if (!res) return
       onAppend(res.lines)
       notify(`Loaded ${res.lines.length} lines from ${res.name}`)

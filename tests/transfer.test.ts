@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EXPORT_VERSION, remapExport, sanitizeExport, type ProjectExport } from '../src/shared/transfer'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 
 function emptyExport(over: Partial<ProjectExport> = {}): ProjectExport {
   return {
@@ -79,7 +79,7 @@ describe('remapExport', () => {
 
 describe('export / import round-trip', () => {
   it('imports a project as a new one, twice from the same document without collision', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const p = db.createProject('Target')
     const [session] = db.listSessions(p.id)
     db.saveRequests(p.id, [
@@ -115,7 +115,7 @@ describe('export / import round-trip', () => {
   })
 
   it('rejects a file that is not an export', () => {
-    const db = new TracebitDb(':memory:')
-    expect(() => db.importProject({ hello: 'world' })).toThrow(/not a Tracebit project export/)
+    const db = new WirestoatDb(':memory:')
+    expect(() => db.importProject({ hello: 'world' })).toThrow(/not a Wirestoat project export/)
   })
 })

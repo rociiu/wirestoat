@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { MAX_REQUESTS_PER_PROJECT, TracebitDb } from '../src/main/db/database'
+import { MAX_REQUESTS_PER_PROJECT, WirestoatDb } from '../src/main/db/database'
 import { MAX_STORED_BODY_BYTES } from '@shared/types'
 import { nextAttemptNumber } from '@shared/replay'
 import { makeRequest } from './helpers'
 
-let db: TracebitDb
+let db: WirestoatDb
 beforeEach(() => {
-  db = new TracebitDb(':memory:')
+  db = new WirestoatDb(':memory:')
 })
 
 describe('projects, sessions, scope', () => {
@@ -141,12 +141,12 @@ describe('migrations', () => {
     const { mkdtempSync } = await import('node:fs')
     const { join } = await import('node:path')
     const { tmpdir } = await import('node:os')
-    const file = join(mkdtempSync(join(tmpdir(), 'tracebit-')), 'old.db')
+    const file = join(mkdtempSync(join(tmpdir(), 'wirestoat-')), 'old.db')
     const old = new DatabaseSync(file)
     old.exec(`CREATE TABLE replay_attempts (id TEXT PRIMARY KEY, replay_id TEXT NOT NULL, number INTEGER NOT NULL, request TEXT NOT NULL,
       response TEXT, error TEXT, sent_at INTEGER NOT NULL, duration_ms REAL NOT NULL)`)
     old.close()
-    const migrated = new TracebitDb(file)
+    const migrated = new WirestoatDb(file)
     const p = migrated.createProject('x')
     const r = migrated.createReplay(p.id, 'r', { method: 'GET', url: 'https://a.com/', headers: [], body: '' })
     migrated.addAttempt(r.id, { request: r.request, sentAt: 1, durationMs: 1, identity: { sessionId: null, name: 'No credentials', color: '#000', runId: 'x', cookies: [], headers: [] } })

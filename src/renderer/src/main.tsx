@@ -1,4 +1,4 @@
-import { applyDensity, applyTheme, loadDensity, loadTheme } from './lib/theme'
+import { applyDensity, applyTheme, isMac, loadDensity, loadTheme } from './lib/theme'
 import { ViewBoundary } from './components/ViewBoundary'
 import { protectDrafts } from './lib/drafts'
 import { StrictMode } from 'react'
@@ -14,6 +14,7 @@ import './styles/storage.css'
 import './styles/traffic.css'
 import './styles/notebook.css'
 
+document.documentElement.dataset.platform = isMac ? 'mac' : 'other'
 applyTheme(loadTheme())
 applyDensity(loadDensity())
 

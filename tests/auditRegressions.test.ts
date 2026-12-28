@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { pickSeenHeaders, applyCredentials, identityMatrix } from '../src/shared/identity'
 import { parseRawRequest } from '../src/shared/http'
 import { sendRequest } from '../src/main/replay/httpClient'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { makeRequest } from './helpers'
 import { NetworkRecorder } from '../src/main/capture/recorder'
 import { TrafficStore } from '../src/main/capture/trafficStore'
@@ -47,7 +47,7 @@ describe('Audit regressions', () => {
   })
 
   it('A04: does not silently shorten a saved request body', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const project = db.createProject('audit')
       const body = 'x'.repeat(40 * 1024)

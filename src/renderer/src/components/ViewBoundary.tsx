@@ -9,7 +9,7 @@ export class ViewBoundary extends Component<{ children: ReactNode; shell?: boole
   }
 
   componentDidCatch() {
-    if (this.props.shell) window.tracebit.layout.setPageVisible(false)
+    if (this.props.shell) window.wirestoat.layout.setPageVisible(false)
   }
 
   reset = async () => {

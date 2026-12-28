@@ -38,7 +38,7 @@ export function useResponseBody(req: NetworkRequest | undefined): BodyState {
     let live = true
     const generation = cacheGeneration
     setState({ status: 'loading' })
-    void window.tracebit.traffic.getBody(id).then((r) => {
+    void window.wirestoat.traffic.getBody(id).then((r) => {
       if (!live || generation !== cacheGeneration) return
       if ('error' in r) setState({ status: 'error', error: r.error })
       else {
@@ -70,7 +70,7 @@ export function useRequestBody(req: NetworkRequest | undefined): { loading: bool
     let live = true
     const generation = cacheGeneration
     setLoading(true)
-    void window.tracebit.traffic.getPostData(id).then((r) => {
+    void window.wirestoat.traffic.getPostData(id).then((r) => {
       if (!live || generation !== cacheGeneration) return
       postCache.set(id, r, (r?.length ?? 0) * 2 + 32)
       setBody(r)

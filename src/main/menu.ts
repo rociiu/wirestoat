@@ -16,11 +16,24 @@ export interface MenuActions {
 
 /** Application menu. Accelerators here also work while the inspected page has focus. */
 export function installMenu(a: MenuActions): void {
+  const isMac = process.platform === 'darwin'
   const template: MenuItemConstructorOptions[] = [
-    {
-      label: app.name,
-      submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }]
-    },
+    ...(isMac
+      ? ([
+          {
+            label: app.name,
+            submenu: [
+              { role: 'about' },
+              { type: 'separator' },
+              { role: 'hide' },
+              { role: 'hideOthers' },
+              { role: 'unhide' },
+              { type: 'separator' },
+              { role: 'quit' }
+            ]
+          }
+        ] as MenuItemConstructorOptions[])
+      : []),
     {
       label: 'File',
       submenu: [
@@ -28,7 +41,8 @@ export function installMenu(a: MenuActions): void {
         { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: a.closeTab },
         { label: 'New Project…', accelerator: 'CmdOrCtrl+Shift+N', click: a.newProject },
         { type: 'separator' },
-        { label: 'Open Location', accelerator: 'CmdOrCtrl+L', click: () => a.shortcut('focusAddress') }
+        { label: 'Open Location', accelerator: 'CmdOrCtrl+L', click: () => a.shortcut('focusAddress') },
+        ...(!isMac ? ([{ type: 'separator' }, { role: 'quit' }] as MenuItemConstructorOptions[]) : [])
       ]
     },
     {
@@ -69,7 +83,7 @@ export function installMenu(a: MenuActions): void {
         { label: 'Send Selected Request to Repeater', accelerator: 'CmdOrCtrl+Shift+R', click: () => a.shortcut('sendToReplay') }
       ]
     },
-    { role: 'windowMenu' }
+    isMac ? { role: 'windowMenu' } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] }
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

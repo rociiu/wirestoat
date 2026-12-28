@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 
 /** Top pane of a master / detail view, resizable by dragging its bottom edge. */
 export function MasterPane({ storageKey, initial = 220, children }: { storageKey: string; initial?: number; children: ReactNode }) {
-  const key = `tracebit.master.${storageKey}`
+  const key = `wirestoat.master.${storageKey}`
   const [height, setHeight] = useState(() => Number(localStorage.getItem(key)) || initial)
   const startDrag = (e: React.PointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId)

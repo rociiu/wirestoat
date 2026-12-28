@@ -49,7 +49,7 @@ async function load(src: CompareSource): Promise<SideData> {
   const r = useTraffic.getState().map.get(src.id)
   if (!r) throw new Error('Request no longer exists')
   if (!r.response) throw new Error('This request has no response')
-  const body = await window.tracebit.traffic.getBody(r.id)
+  const body = await window.wirestoat.traffic.getBody(r.id)
   if ('error' in body) throw new Error(body.error)
   const text = body.base64Encoded ? `[binary content, ${body.size} bytes]` : body.body
   return {

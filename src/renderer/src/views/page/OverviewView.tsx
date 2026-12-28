@@ -19,7 +19,7 @@ interface Card {
   tone?: 'ok' | 'warn'
 }
 
-/** Page → Overview: what Tracebit knows about the current page, in one screen. */
+/** Page → Overview: what Wirestoat knows about the current page, in one screen. */
 export function OverviewView({ lead }: { lead?: ReactNode }) {
   const tab = useUi(activeTab)
   const { sessions, scope, showWorkspace, openSettings } = useUi()
@@ -44,7 +44,7 @@ export function OverviewView({ lead }: { lead?: ReactNode }) {
   useEffect(() => {
     if (!tabId || !host) return
     let live = true
-    void Promise.all([window.tracebit.storage.cookies(tabId), window.tracebit.storage.domStorage(tabId)])
+    void Promise.all([window.wirestoat.storage.cookies(tabId), window.wirestoat.storage.domStorage(tabId)])
       .then(([c, d]) => live && setStorage({ cookies: c.length, local: d?.local.length ?? 0, session: d?.session.length ?? 0 }))
       .catch(() => {})
     return () => {

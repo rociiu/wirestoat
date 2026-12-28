@@ -51,7 +51,7 @@ registerFlusher(async () => {
     saveTimers.delete(id)
     pendingStepSaves.delete(id)
   }
-  await Promise.allSettled(entries.map(([id, steps]) => window.tracebit.sequence.update(id, { steps })))
+  await Promise.allSettled(entries.map(([id, steps]) => window.wirestoat.sequence.update(id, { steps })))
 })
 
 export const useSequences = create<SequenceState>((set, get) => ({
@@ -68,7 +68,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
 
   load: async () => {
     const generation = projectGeneration()
-    const [sequences, runs] = await Promise.all([window.tracebit.sequence.list(), window.tracebit.sequence.runs()])
+    const [sequences, runs] = await Promise.all([window.wirestoat.sequence.list(), window.wirestoat.sequence.runs()])
     if (!isCurrentProject(generation)) return
     set((s) => ({
       sequences,
@@ -79,7 +79,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
 
   loadRuns: async (sequenceId) => {
     const generation = projectGeneration()
-    const runs = await window.tracebit.sequence.runs(sequenceId)
+    const runs = await window.wirestoat.sequence.runs(sequenceId)
     if (isCurrentProject(generation)) set({ runs })
   },
 
@@ -114,7 +114,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
   create: async () => {
     const gen = projectGeneration()
     try {
-      const seq = await window.tracebit.sequence.create('New sequence')
+      const seq = await window.wirestoat.sequence.create('New sequence')
       if (!isCurrentProject(gen)) return
       set((s) => ({ sequences: [...s.sequences, seq], activeId: seq.id, resultsSequenceId: seq.id, results: [], vars: {}, error: null }))
     } catch (e) {
@@ -124,7 +124,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
 
   rename: (id, name) => {
     set((s) => ({ sequences: patch(s.sequences, id, (x) => ({ ...x, name })) }))
-    void window.tracebit.sequence.update(id, { name })
+    void window.wirestoat.sequence.update(id, { name })
   },
 
   setSteps: (id, steps) => {
@@ -136,14 +136,14 @@ export const useSequences = create<SequenceState>((set, get) => ({
       setTimeout(() => {
         saveTimers.delete(id)
         pendingStepSaves.delete(id)
-        void window.tracebit.sequence.update(id, { steps })
+        void window.wirestoat.sequence.update(id, { steps })
       }, 400)
     )
   },
 
   setOptions: (id, options) => {
     set((s) => ({ sequences: patch(s.sequences, id, (x) => ({ ...x, options })) }))
-    void window.tracebit.sequence.update(id, { options })
+    void window.wirestoat.sequence.update(id, { options })
   },
 
   remove: async (id) => {
@@ -152,7 +152,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
     saveTimers.delete(id)
     pendingStepSaves.delete(id)
     try {
-      await window.tracebit.sequence.remove(id)
+      await window.wirestoat.sequence.remove(id)
       if (!isCurrentProject(gen)) return
       set((s) => {
         const sequences = s.sequences.filter((x) => x.id !== id)
@@ -180,9 +180,9 @@ export const useSequences = create<SequenceState>((set, get) => ({
     set({ running: true, runId: null, runningSequenceId: id, resultsSequenceId: id, results: [], vars: {}, error: null })
     try {
       const seq = get().sequences.find((s) => s.id === id)
-      if (seq) await window.tracebit.sequence.update(id, { steps: seq.steps, name: seq.name, options: seq.options })
+      if (seq) await window.wirestoat.sequence.update(id, { steps: seq.steps, name: seq.name, options: seq.options })
       if (!isCurrentProject(generation)) return
-      const runId = await window.tracebit.sequence.run(id)
+      const runId = await window.wirestoat.sequence.run(id)
       if (!isCurrentProject(generation)) return
       set({ runId })
       const pending = bufferedEvents.filter((ev) => ev.runId === runId)
@@ -198,7 +198,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
 
   stop: () => {
     const { runId } = get()
-    if (runId) void window.tracebit.sequence.stop(runId)
+    if (runId) void window.wirestoat.sequence.stop(runId)
   },
 
   viewRun: (record) => {
@@ -208,7 +208,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
   deleteRun: async (runId) => {
     const gen = projectGeneration()
     try {
-      await window.tracebit.sequence.deleteRun(runId)
+      await window.wirestoat.sequence.deleteRun(runId)
       if (isCurrentProject(gen)) set((s) => ({ runs: s.runs.filter((r) => r.id !== runId) }))
     } catch (e) {
       if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
@@ -218,7 +218,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
   exportVarsToEnv: async (vars) => {
     const gen = projectGeneration()
     try {
-      const updated = await window.tracebit.sequence.exportVarsToEnv(vars)
+      const updated = await window.wirestoat.sequence.exportVarsToEnv(vars)
       if (!isCurrentProject(gen)) return
       useEnv.setState({ vars: updated })
       useUi.getState().notify(`Exported ${Object.keys(vars).length} variable(s) to Project Environment`, 'success')

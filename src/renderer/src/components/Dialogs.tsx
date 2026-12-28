@@ -139,7 +139,7 @@ function HttpAuthDialog({ prompt, onClose }: { prompt: BrowserAuthPrompt; onClos
   const cancel = () => {
     if (!answered.current) {
       answered.current = true
-      void window.tracebit.browser.respondAuth(prompt.id, null)
+      void window.wirestoat.browser.respondAuth(prompt.id, null)
     }
     onClose()
   }
@@ -147,7 +147,7 @@ function HttpAuthDialog({ prompt, onClose }: { prompt: BrowserAuthPrompt; onClos
   const submit = () => {
     if (answered.current) return
     answered.current = true
-    void window.tracebit.browser.respondAuth(prompt.id, username, password)
+    void window.wirestoat.browser.respondAuth(prompt.id, username, password)
     onClose()
   }
 
@@ -205,7 +205,7 @@ function HttpAuthDialog({ prompt, onClose }: { prompt: BrowserAuthPrompt; onClos
 
 export function Dialogs() {
   const { dialog, openDialog, project, setSessions, notify } = useUi()
-  const api = window.tracebit
+  const api = window.wirestoat
   const close = () => openDialog(null)
   if (!dialog) return null
 
@@ -228,7 +228,7 @@ export function Dialogs() {
           label="Identity name (e.g. Alice, Admin, Anonymous)"
           initial=""
           confirm="Create"
-          extra={{ key: 'ephemeral', label: 'Ephemeral — wiped when Tracebit quits' }}
+          extra={{ key: 'ephemeral', label: 'Ephemeral — wiped when Wirestoat quits' }}
           onClose={close}
           onSubmit={(name, ephemeral) =>
             void api.session.create(name, ephemeral).then((s) => {

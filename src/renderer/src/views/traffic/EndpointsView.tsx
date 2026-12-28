@@ -81,7 +81,7 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
     const rid = ++introspectReqRef.current
     setIntrospecting(true)
     try {
-      const res = await window.tracebit.graphql.introspect(latest.url, { sessionId: latest.sessionId })
+      const res = await window.wirestoat.graphql.introspect(latest.url, { sessionId: latest.sessionId })
       if (!isCurrentProject(gen) || rid !== introspectReqRef.current) return
       setSchemas((prev) => ({ ...prev, [latest.url]: res }))
       notify(`Loaded GraphQL schema (${res.queries.length} queries, ${res.mutations.length} mutations)`)

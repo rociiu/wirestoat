@@ -139,7 +139,7 @@ export const SESSION_COLORS = ['#5b8def', '#e5a04b', '#4fb286', '#c678dd', '#e06
 
 type Row = Record<string, SQLInputValue | unknown>
 
-export class TracebitDb {
+export class WirestoatDb {
   private db: DatabaseSync
 
   constructor(path: string) {
@@ -404,7 +404,14 @@ export class TracebitDb {
       wsFrames: this.listWsFrames(projectId),
       authzEntries: this.listAuthzEntries(projectId),
       oastData: this.getOastData(projectId),
-      networkSettings: { ...this.getNetworkSettings(projectId), clientCertPassphrase: '' },
+      networkSettings: {
+        ...this.getNetworkSettings(projectId),
+        upstreamProxy: '',
+        clientCertPath: '',
+        clientKeyPath: '',
+        clientPfxPath: '',
+        clientCertPassphrase: ''
+      },
       identityConfig: this.getIdentityConfig(projectId),
       authzConfig: { ...this.getAuthzConfig(projectId), enabled: false },
       oastConfig: { ...this.getOastConfig(projectId), enabled: false, authHeader: '' }
@@ -414,7 +421,7 @@ export class TracebitDb {
   /** Create a new project from an export document, regenerating every id. Returns the new project. */
   importProject(raw: unknown): Project {
     const doc = sanitizeExport(raw)
-    if (!doc) throw new Error('This file is not a Tracebit project export (or is from a newer version).')
+    if (!doc) throw new Error('This file is not a Wirestoat project export (or is from a newer version).')
     const id = randomUUID()
     const now = Date.now()
     const normalizedDoc: ProjectExport = doc.sessions.length

@@ -67,7 +67,7 @@ function WsClientPanel({
   const connect = async () => {
     setConnecting(true)
     try {
-      const conn = await window.tracebit.wsClient.connect(url.trim(), {
+      const conn = await window.wirestoat.wsClient.connect(url.trim(), {
         sessionId: sessionId || undefined,
         subprotocol: subprotocol.trim() || undefined
       })
@@ -83,7 +83,7 @@ function WsClientPanel({
   const sendFrame = async () => {
     if (!active || active.status !== 'open' || !draft) return
     try {
-      await window.tracebit.wsClient.send(active.id, draft, binary)
+      await window.wirestoat.wsClient.send(active.id, draft, binary)
     } catch (e) {
       notify(`Send failed: ${ipcMessage(e)}`, 'error')
     }
@@ -120,7 +120,7 @@ function WsClientPanel({
           {connecting ? 'Connecting…' : 'Connect'}
         </button>
         {active?.status === 'open' && (
-          <button className="btn sm danger" onClick={() => void window.tracebit.wsClient.close(active.id)}>
+          <button className="btn sm danger" onClick={() => void window.wirestoat.wsClient.close(active.id)}>
             Disconnect
           </button>
         )}
@@ -242,7 +242,7 @@ export function WebSocketsView({ lead }: { lead?: ReactNode }) {
     if (!conn || useWs.getState().frames.has(conn.id)) return
     const gen = projectGeneration()
     const targetId = conn.id
-    void window.tracebit.traffic
+    void window.wirestoat.traffic
       .wsFrames(targetId)
       .then((f) => {
         if (isCurrentProject(gen) && f.length) useWs.getState().load(targetId, f)

@@ -2,7 +2,7 @@ import { constants, createCipheriv, generateKeyPairSync, publicEncrypt, randomBy
 import { describe, expect, it, vi } from 'vitest'
 import { signJwt, verifyJwt } from '../src/main/decoder/crypto'
 import { decryptInteractshBatch, InteractshClient } from '../src/main/oast/interactsh'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import type { HttpEngine } from '../src/main/replay/engine'
 
@@ -103,7 +103,7 @@ describe('Native Interactsh v2 OAST client & Controller integration', () => {
       }
     }
 
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
       const ctrl = new Controller(db, fakeUi, mockEngine)

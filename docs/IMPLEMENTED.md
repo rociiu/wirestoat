@@ -1,14 +1,13 @@
-# Tracebit — What's Implemented
+# Wirestoat — What's Implemented
 
 A snapshot of everything the app does today, organized by where each feature lives in the UI, so it
-can be checked by hand. For internals see [ARCHITECTURE.md](ARCHITECTURE.md); for the redesign
-history see [REDESIGN-PLAN.md](REDESIGN-PLAN.md); for the long-range roadmap see
-[FEATURES.md](FEATURES.md).
+can be checked by hand. For internals see [ARCHITECTURE.md](ARCHITECTURE.md); for the long-range
+roadmap see [FEATURES.md](FEATURES.md).
 
 The product model is **Project → Sites → Endpoints → Requests → Evidence**. A project contains many
 sites; a site is not the same as scope (a site can be in, partly in, or out of scope); requests are
 universal objects with the same actions everywhere; the browser is persistent infrastructure, not a
-page you navigate to; Intercept is global state, not a destination. Tracebit describes observed
+page you navigate to; Intercept is global state, not a destination. Wirestoat describes observed
 differences clearly and lets the analyst decide.
 
 ---
@@ -121,7 +120,7 @@ Site → collapsing path tree → endpoint leaves, with per-site scope status an
 | Tool | Details |
 |---|---|
 | **Decoder & JWT Workbench** | Chained Encoder / Decoder / Hash / HMAC / Gzip / Deflate pipeline, plus a full **JWT Workbench** supporting **HS256/384/512**, **RS256/384/512**, **ES256/384/512**, **PS256/384/512**, and unsigned `none` — with HMAC, PEM public key/cert, JWK, and JWKS (`kid`-matched) verification and re-signing. |
-| **Decode Popover** | Highlight an encoded token anywhere in Tracebit's UI to decode inline (JWT / Base64 / URL / Hex), Copy, Search Traffic, or Open in Decoder. |
+| **Decode Popover** | Highlight an encoded token anywhere in Wirestoat's UI to decode inline (JWT / Base64 / URL / Hex), Copy, Search Traffic, or Open in Decoder. |
 | **Comparer** | Side-by-side line diff and structural JSON diff across captured requests, Repeater attempts, and Intruder results. |
 | **OAST Monitor** | Native **Interactsh v2** client (automatic RSA-2048 registration & AES-CFB interaction decryption) plus BYO JSON webhook polling, `{{oast}}` auto-substitution, and request correlation. |
 | **Command Palette (`⌘K`)** | Fast search across commands, findings, notes, Repeater tabs, endpoints, captured URLs, and deep body/header matches (supports `/regex/flags`). |
@@ -131,7 +130,7 @@ Site → collapsing path tree → endpoint leaves, with per-site scope status an
 ## 10. Sites & Project Import / Export
 
 - **Sites** — host inventory with per-site triage (`new` / `known` / `ignored`) independent of scope.
-- **Project Export / Import** — portable `.tracebit.json` archives preserving all project entities while deliberately stripping captured auth headers, OAST auth headers, and mTLS passphrases.
+- **Project Export / Import** — portable `.wirestoat.json` archives preserving all project entities while deliberately stripping captured auth headers, OAST auth headers, and mTLS passphrases.
 
 ---
 

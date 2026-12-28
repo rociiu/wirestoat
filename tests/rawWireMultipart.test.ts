@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { formatRawRequest, parseRawRequest, rawPathFromUrl } from '@shared/http'
 import { buildMultipart, formatHexDump, parseMultipart, sandboxHtmlPreview } from '@shared/multipart'
 import { buildRawWireRequest, decodeChunkedBody, parseRawWireResponse } from '../src/main/replay/httpClient'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import type { HttpEngine } from '../src/main/replay/engine'
 
@@ -86,7 +86,7 @@ describe('Multipart builder, Hex dump, and sandboxed HTML preview', () => {
 
 describe('Repeater pre-request macro (CSRF/nonce refresh before send)', () => {
   it('runs preRequestSequenceId before resolving {{csrf}} and sending the request', async () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const seenRequests: Array<{ url: string; csrf?: string }> = []
     const engine: HttpEngine = {
       name: 'mock',

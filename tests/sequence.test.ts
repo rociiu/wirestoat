@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyExtractions, extractValue, sanitizeSteps, unresolvedVars } from '../src/shared/sequence'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import type { ReplayResponseSnapshot, SequenceStep } from '../src/shared/types'
 
 const response = (over: Partial<ReplayResponseSnapshot> = {}): ReplayResponseSnapshot => ({
@@ -74,7 +74,7 @@ describe('sanitizeSteps', () => {
 
 describe('sequence persistence', () => {
   it('creates, updates steps, lists and cascades on project delete', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const p = db.createProject('x')
     const seq = db.createSequence(p.id, 'Login flow')
     expect(db.listSequences(p.id)).toHaveLength(1)

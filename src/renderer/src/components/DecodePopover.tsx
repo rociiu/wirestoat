@@ -29,7 +29,7 @@ function selectionText(): { text: string; rect: DOMRect } | null {
 }
 
 /**
- * A quick decode popover: select a token anywhere in Tracebit's own UI (a body, a header value, a
+ * A quick decode popover: select a token anywhere in Wirestoat's own UI (a body, a header value, a
  * table cell) and, if it looks encoded, offer JWT / Base64 / URL / Hex decoding inline, plus
  * Search Traffic and Open in Decoder. Selections in the native browser page use the page's own
  * right-click "Send to Decoder" instead.

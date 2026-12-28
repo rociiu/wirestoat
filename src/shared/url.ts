@@ -5,7 +5,7 @@ export interface UrlParts {
   query: string
 }
 
-/** Split a URL into the parts Tracebit indexes on. Never throws. */
+/** Split a URL into the parts Wirestoat indexes on. Never throws. */
 export function splitUrl(raw: string): UrlParts {
   try {
     const u = new URL(raw)

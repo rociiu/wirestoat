@@ -54,7 +54,7 @@ export function JsReconView({ lead }: { lead?: ReactNode }) {
     const gen = projectGeneration()
     const rid = ++reqIdRef.current
     setBusy(true)
-    void window.tracebit.traffic
+    void window.wirestoat.traffic
       .jsRecon()
       .then((r) => {
         if (!isCurrentProject(gen) || rid !== reqIdRef.current) return

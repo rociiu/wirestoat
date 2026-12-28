@@ -21,7 +21,7 @@ import {
 } from '../src/shared/intruder'
 import { runDecoderStep, signJwtHs256, verifyJwtHs256 } from '../src/main/decoder/crypto'
 import { parseServerFrame, WsClientManager } from '../src/main/replay/wsClient'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import { NodeHttpEngine } from '../src/main/replay/engine'
 import type { ReplayResponseSnapshot, WsFrame } from '../src/shared/types'
@@ -43,7 +43,7 @@ describe('Phase 3: Decoder Transform Pipeline & Standard JWT HS256', () => {
     expect(runSyncTransform('base64Decode', runSyncTransform('base64Encode', 'hello 世界'))).toBe('hello 世界')
     expect(runSyncTransform('base64UrlDecode', runSyncTransform('base64UrlEncode', 'a+b/c='))).toBe('a+b/c=')
     expect(runSyncTransform('htmlDecode', runSyncTransform('htmlEncode', '<div class="x">&\'</div>'))).toBe('<div class="x">&\'</div>')
-    expect(runSyncTransform('hexDecode', runSyncTransform('hexEncode', 'Tracebit'))).toBe('Tracebit')
+    expect(runSyncTransform('hexDecode', runSyncTransform('hexEncode', 'Wirestoat'))).toBe('Wirestoat')
     expect(runSyncTransform('unicodeDecode', runSyncTransform('unicodeEncode', 'AB'))).toBe('AB')
     expect(runSyncTransform('jsonUnescape', runSyncTransform('jsonEscape', 'line1\n"quoted"'))).toBe('line1\n"quoted"')
   })
@@ -52,8 +52,8 @@ describe('Phase 3: Decoder Transform Pipeline & Standard JWT HS256', () => {
     expect(runDecoderStep('sha256', 'hello')).toBe('2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824')
     expect(runDecoderStep('md5', 'hello')).toBe('5d41402abc4b2a76b9719d911017c592')
     expect(runDecoderStep('hmacSha256', 'message', 'secret')).toHaveLength(64)
-    const gz = runDecoderStep('gzipBase64', 'hello tracebit compression')
-    expect(runDecoderStep('gunzipBase64', gz)).toBe('hello tracebit compression')
+    const gz = runDecoderStep('gzipBase64', 'hello wirestoat compression')
+    expect(runDecoderStep('gunzipBase64', gz)).toBe('hello wirestoat compression')
     const df = runDecoderStep('deflateBase64', 'hello deflate')
     expect(runDecoderStep('inflateBase64', df)).toBe('hello deflate')
   })
@@ -75,7 +75,7 @@ describe('Phase 3: Decoder Transform Pipeline & Standard JWT HS256', () => {
 
 describe('Phase 3: WebSocket Persistence & Loopback RFC 6455 Client', () => {
   it('persists WebSocket frames per project in SQLite', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const p = db.createProject('ws-proj')
       const frames: WsFrame[] = [
@@ -204,7 +204,7 @@ describe('Phase 3: Automate Cookie Jar, Run History & 401 Session-Refresh Macro'
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const port = (server.address() as AddressInfo).port
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
 
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }

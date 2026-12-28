@@ -1,22 +1,22 @@
-# Tracebit — Feature Roadmap
+# Wirestoat — Feature Roadmap
 
 > **This file is the long-range roadmap and rationale, not the current state.**
 > For what the app actually does today (checkable by hand), see **[IMPLEMENTED.md](IMPLEMENTED.md)**;
-> for the redesign history and deferred items see **[REDESIGN-PLAN.md](REDESIGN-PLAN.md)**.
+> for the internals and security model see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
 > **A security-first browser that understands how web applications work.**
 
-Tracebit combines browser context, application state, JavaScript execution, network traffic, identities, storage, and security testing into one workspace.
+Wirestoat combines browser context, application state, JavaScript execution, network traffic, identities, storage, and security testing into one workspace.
 
 The goal is **not** to recreate Burp Suite feature-for-feature.
 
-Tracebit should take advantage of owning the browser to provide workflows that are difficult or awkward when the browser and security proxy are separate applications.
+Wirestoat should take advantage of owning the browser to provide workflows that are difficult or awkward when the browser and security proxy are separate applications.
 
 ---
 
 # Product Principles
 
-Tracebit should optimize for:
+Wirestoat should optimize for:
 
 - Browse → Inspect → Replay → Compare
 - Browser context + network context
@@ -30,11 +30,11 @@ Tracebit should optimize for:
 - Passive analysis before active scanning
 - Powerful features without overwhelming UI
 
-Tracebit should avoid becoming a collection of unrelated security tools.
+Wirestoat should avoid becoming a collection of unrelated security tools.
 
 Whenever adding a feature, ask:
 
-> Can this feature become better because Tracebit owns the browser?
+> Can this feature become better because Wirestoat owns the browser?
 
 Where each feature lives in the UI is described in [UI-PLAN.md](UI-PLAN.md).
 
@@ -63,9 +63,9 @@ Technical notes:
   SQLite disk-backed `response_bodies` cache (default 50 MB per project, configurable in Settings → Network).
 
 29 Controlled Request Automation (Intruder), 30 BYO / native Interactsh v2 OAST (local-first, no
-Tracebit cloud account), and 34 Local HTTP/HTTPS/WebSocket Proxy are now built — see
+Wirestoat cloud account), and 34 Local HTTP/HTTPS/WebSocket Proxy are now built — see
 [IMPLEMENTED.md](IMPLEMENTED.md). Removed from the roadmap (see [Not planned](#not-planned)):
-35 Active Scanner and hosted Tracebit cloud OAST. 33 Plugins remains an architectural note for future
+35 Active Scanner and hosted Wirestoat cloud OAST. 33 Plugins remains an architectural note for future
 evaluation.
 
 ---
@@ -204,7 +204,7 @@ Convenience:
 
 # 4. Replay
 
-Tracebit's equivalent of a traditional HTTP repeater.
+Wirestoat's equivalent of a traditional HTTP repeater.
 
 ## Request Editing
 
@@ -367,7 +367,7 @@ Each identity should isolate:
 
 # 8. Replay As
 
-One of Tracebit's core differentiating features.
+One of Wirestoat's core differentiating features.
 
 Take:
 
@@ -386,7 +386,7 @@ Replay As
   Anonymous
 ```
 
-Tracebit automatically uses the selected browser identity's relevant authentication state.
+Wirestoat automatically uses the selected browser identity's relevant authentication state.
 
 Possible comparison:
 
@@ -587,7 +587,7 @@ Features:
 
 # 13. Browser Actions
 
-A Tracebit-specific capability.
+A Wirestoat-specific capability.
 
 Group network traffic by user interaction.
 
@@ -882,7 +882,7 @@ could return:
 
 # 20. DOM Security Inspector
 
-Longer-term Tracebit differentiator.
+Longer-term Wirestoat differentiator.
 
 Track browser-side data sources such as:
 
@@ -974,7 +974,7 @@ Actions:
 
 # 22. Security Context View
 
-Combine information Tracebit knows about the current page:
+Combine information Wirestoat knows about the current page:
 
 ```text
 CURRENT PAGE
@@ -1139,7 +1139,7 @@ Support:
 
 Do not make interception the default workflow.
 
-Tracebit should normally allow browsing without interruption.
+Wirestoat should normally allow browsing without interruption.
 
 ---
 
@@ -1293,7 +1293,7 @@ Potential architecture:
 Chromium
     │
     ▼
-Tracebit Proxy
+Wirestoat Proxy
     │
     ├── HTTP/1.1
     ├── HTTP/2
@@ -1316,7 +1316,7 @@ This should be driven by actual limitations discovered in the browser-native imp
 
 # Release Roadmap
 
-## V0.1 — Validate Tracebit
+## V0.1 — Validate Wirestoat
 
 Goal:
 
@@ -1344,7 +1344,7 @@ Do NOT build a custom proxy yet.
 
 ---
 
-# V0.2 — Make Tracebit Different
+# V0.2 — Make Wirestoat Different
 
 Goal:
 
@@ -1364,7 +1364,7 @@ Build:
 - [x] Global search
 - [x] GraphQL inspector
 
-These features should establish Tracebit's identity.
+These features should establish Wirestoat's identity.
 
 ---
 
@@ -1418,7 +1418,7 @@ These should only be built when real users demonstrate a need.
 
 ---
 
-# Tracebit's Core Differentiators
+# Wirestoat's Core Differentiators
 
 These should receive higher priority than cloning more Burp features.
 
@@ -1527,7 +1527,7 @@ DOM update
 
 # North-Star Workflow
 
-The ideal Tracebit workflow should eventually be:
+The ideal Wirestoat workflow should eventually be:
 
 ```text
 BROWSE
@@ -1545,13 +1545,13 @@ INVESTIGATE
 SAVE FINDING
 ```
 
-A security researcher should be able to perform this workflow without leaving Tracebit.
+A security researcher should be able to perform this workflow without leaving Wirestoat.
 
 ---
 
-# What Tracebit Should NOT Become
+# What Wirestoat Should NOT Become
 
-Avoid turning Tracebit into:
+Avoid turning Wirestoat into:
 
 - A generic Chromium fork
 - A generic developer browser
@@ -1563,20 +1563,20 @@ Avoid turning Tracebit into:
 
 The browser itself is the product.
 
-The security capabilities exist because Tracebit understands the relationship between:
+The security capabilities exist because Wirestoat understands the relationship between:
 
 **browser state + identity + DOM + JavaScript + storage + network traffic.**
 
-That relationship should remain the foundation of every major Tracebit feature.
+That relationship should remain the foundation of every major Wirestoat feature.
 ---
 
 # Not planned
 
-Excluded because they conflict with Tracebit's local-first, manual-testing boundaries:
+Excluded because they conflict with Wirestoat's local-first, manual-testing boundaries:
 
-* **Hosted Tracebit Cloud OAST** — requires cloud accounts and Tracebit-operated infrastructure,
+* **Hosted Wirestoat Cloud OAST** — requires cloud accounts and Wirestoat-operated infrastructure,
   which breaks "local-first, no accounts". (User-controlled **BYO / native Interactsh v2 OAST** IS
-  implemented locally with zero Tracebit cloud dependency.)
+  implemented locally with zero Wirestoat cloud dependency.)
 * **Active Scanner** (was 35) — effectively a separate product. Passive Observations and JS Recon are
   the ceiling.
 

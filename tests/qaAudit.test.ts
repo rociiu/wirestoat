@@ -10,7 +10,7 @@ import { sendRequest } from '../src/main/replay/httpClient'
 import { WsClientManager } from '../src/main/replay/wsClient'
 import { LocalProxyServer } from '../src/main/proxy/localProxy'
 import { runDecoderStep, runDecoderStepAsync } from '../src/main/decoder/crypto'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { TrafficStore } from '../src/main/capture/trafficStore'
 import { Controller } from '../src/main/controller'
 import { urlMatchesScope } from '../src/shared/scope'
@@ -182,7 +182,7 @@ describe('QA Audit Regressions', () => {
     })
     const upPort = await listen(upstream)
 
-    const dir = mkdtempSync(join(tmpdir(), 'tracebit-qa-proxy-'))
+    const dir = mkdtempSync(join(tmpdir(), 'wirestoat-qa-proxy-'))
     const captured: { req: any; body?: any }[] = []
     const states: any[] = []
     const proxy = new LocalProxyServer(dir, {
@@ -523,7 +523,7 @@ describe('QA Audit Regressions', () => {
   })
 
   it('preserves traffic annotations on upsert, clears Finding severity in SQLite, and preserves full project export/import', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const p = db.createProject('QA Export')
       const req1 = makeRequest({ id: 'req-1', url: 'http://app.test/1', host: 'app.test' })

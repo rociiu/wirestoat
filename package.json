@@ -1,7 +1,27 @@
 {
-  "name": "tracebit",
+  "name": "wirestoat",
   "version": "0.1.0",
-  "description": "Tracebit — a web application & API security testing workbench with an embedded Chromium browser",
+  "description": "Wirestoat — a local-first web application & API security testing workbench with an embedded Chromium browser",
+  "keywords": [
+    "security",
+    "appsec",
+    "pentesting",
+    "http-proxy",
+    "repeater",
+    "intruder",
+    "electron",
+    "chromium",
+    "api-testing",
+    "devtools"
+  ],
+  "homepage": "https://github.com/rociiu/wirestoat#readme",
+  "bugs": {
+    "url": "https://github.com/rociiu/wirestoat/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rociiu/wirestoat.git"
+  },
   "main": "out/main/index.js",
   "private": true,
   "license": "MIT",
@@ -41,8 +61,8 @@
     "zustand": "^5.0.15"
   },
   "build": {
-    "appId": "dev.tracebit.app",
-    "productName": "Tracebit",
+    "appId": "dev.wirestoat.app",
+    "productName": "Wirestoat",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -62,12 +82,14 @@
     },
     "linux": {
       "category": "Development",
+      "icon": "build/icon.png",
       "target": [
         "AppImage",
         "dir"
       ]
     },
     "win": {
+      "icon": "build/icon.png",
       "target": [
         "portable",
         "dir"
@@ -78,5 +100,5 @@
   "engines": {
     "node": ">=22.13"
   },
-  "author": "Tracebit contributors"
+  "author": "Wirestoat contributors"
 }

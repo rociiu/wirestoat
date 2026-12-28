@@ -24,7 +24,7 @@ export function useObservations(): Observation[] | null {
     const gen = projectGeneration()
     const t = setTimeout(
       () =>
-        void window.tracebit.traffic
+        void window.wirestoat.traffic
           .observations()
           .then((o) => {
             if (!live || !isCurrentProject(gen)) return

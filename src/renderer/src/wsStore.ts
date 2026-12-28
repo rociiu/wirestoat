@@ -72,10 +72,10 @@ export const useWs = create<WsState>((set, get) => ({
   loadClientState: async () => {
     const gen = projectGeneration()
     try {
-      const clientConns = await window.tracebit.wsClient.list()
+      const clientConns = await window.wirestoat.wsClient.list()
       if (!isCurrentProject(gen)) return
       const frameEntries = await Promise.all(
-        clientConns.map(async (c) => [c.id, await window.tracebit.wsClient.frames(c.id).catch(() => [] as WsFrame[])] as const)
+        clientConns.map(async (c) => [c.id, await window.wirestoat.wsClient.frames(c.id).catch(() => [] as WsFrame[])] as const)
       )
       if (!isCurrentProject(gen)) return
       const clientFrames = get().clientFrames

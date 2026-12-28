@@ -24,7 +24,7 @@ it('persists both editors before a snapshot replaces them, preserving edits acro
   vi.useFakeTimers()
   const notes = { update: vi.fn(async () => note) }
   const notebook = { update: vi.fn(async () => finding) }
-  vi.stubGlobal('window', { tracebit: { notes, notebook } })
+  vi.stubGlobal('window', { wirestoat: { notes, notebook } })
   useUi.setState({ project: { id: 'a', name: 'A', createdAt: 1, updatedAt: 1 } })
   const n = useNotes.getState()
   const f = useNotebook.getState()
@@ -75,7 +75,7 @@ it('keeps a failed draft until retry is acknowledged', async () => {
 })
 
 it('isolates simultaneous colliding reports and cleans up after a partial write', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'tracebit-bundles-'))
+  const parent = await mkdtemp(join(tmpdir(), 'wirestoat-bundles-'))
   try {
     const shot = { id: '1', kind: 'screenshot' as const, summary: 'sample', url: '', dataUrl: 'data:image/png;base64,YQ==', addedAt: 1 }
     const [first, second] = await Promise.all([

@@ -280,7 +280,7 @@ export class TabManager {
     const win = new BrowserWindow({
       width: 1024,
       height: 720,
-      title: 'Tracebit Browser',
+      title: 'Wirestoat Browser',
       backgroundColor: '#15171c',
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
     })
@@ -418,7 +418,7 @@ export class TabManager {
       show = active.state.url !== 'about:blank' && w > 0
     } else {
       bounds = this.bounds
-      // A blank tab shows Tracebit's own start screen instead of an empty white view.
+      // A blank tab shows Wirestoat's own start screen instead of an empty white view.
       show = this.visible && active.state.url !== 'about:blank' && this.bounds.width > 0
     }
     if (show) {
@@ -441,13 +441,13 @@ export class TabManager {
       this.notify()
     }
 
-    wc.setWindowOpenHandler(({ url }) => {
-      if (!/^https?:/i.test(url)) return { action: 'deny' }
+    const popupHandler = ({ url }: { url: string }) => {
+      if (!/^https?:/i.test(url)) return { action: 'deny' as const }
       // Preserve window.opener for popup OAuth/SSO & postMessage flows inside a hardened same-session popup window.
       const session = this.hooks.getSession(tab.sessionId)
       const partition = session ? partitionFor(session) : undefined
       return {
-        action: 'allow',
+        action: 'allow' as const,
         overrideBrowserWindowOptions: {
           width: 560,
           height: 680,
@@ -465,11 +465,16 @@ export class TabManager {
           }
         }
       }
-    })
+    }
 
-    wc.on('did-create-window', (childWin) => {
+    const wirePopup = (childWin: BrowserWindow): void => {
       const popupId = `popup:${randomUUID()}`
       this.popups.set(popupId, childWin)
+      childWin.webContents.setWindowOpenHandler(popupHandler)
+      childWin.webContents.on('did-create-window', wirePopup)
+      childWin.webContents.on('will-navigate', (e, url) => {
+        if (url !== 'about:blank' && !/^https?:\/\//i.test(url)) e.preventDefault()
+      })
       childWin.webContents.on('certificate-error', (e, url, error, _cert, callback) => {
         let host = ''
         try {
@@ -508,7 +513,10 @@ export class TabManager {
         this.popups.delete(popupId)
         this.hooks.popupDetached?.(popupId)
       })
-    })
+    }
+
+    wc.setWindowOpenHandler(popupHandler)
+    wc.on('did-create-window', wirePopup)
 
     wc.on('did-start-loading', () => {
       s.loading = true

@@ -7,7 +7,7 @@
 .app.sidebar-collapsed {
   grid-template-columns: 54px minmax(0, 1fr);
 }
-.app.sidebar-collapsed .topbar {
+:root[data-platform='mac'] .app.sidebar-collapsed .topbar {
   /* Clear macOS traffic lights when the left rail is narrower than them. */
   padding-left: 28px;
 }
@@ -1050,10 +1050,13 @@
   gap: 7px;
   height: 38px;
   flex: none;
-  /* Clear the macOS traffic lights when expanded. */
-  padding: 0 8px 0 78px;
+  padding: 0 8px 0 12px;
   font-weight: 600;
   color: var(--text-strong);
+}
+:root[data-platform='mac'] .sb-brand {
+  /* Clear the macOS traffic lights when expanded. */
+  padding-left: 78px;
 }
 .sb-brand-name {
   font-size: 13px;

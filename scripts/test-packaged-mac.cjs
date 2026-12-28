@@ -8,15 +8,15 @@ const { setTimeout: delay } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const { pathToFileURL } = require('node:url')
 
-const seconds = Number(process.env.TRACEBIT_SOAK_SECONDS ?? 300)
+const seconds = Number(process.env.WIRESTOAT_SOAK_SECONDS ?? 300)
 assert.ok(Number.isFinite(seconds) && seconds >= 0)
-const bundle = realpathSync(resolve(__dirname, '../dist', process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Tracebit.app'))
-const binary = join(bundle, 'Contents/MacOS/Tracebit')
+const bundle = realpathSync(resolve(__dirname, '../dist', process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Wirestoat.app'))
+const binary = join(bundle, 'Contents/MacOS/Wirestoat')
 const shell = pathToFileURL(join(bundle, 'Contents/Resources/app.asar/out/renderer/index.html')).href
 execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle])
-const profile = mkdtempSync(join(realpathSync(tmpdir()), 'tracebit-packaged-'))
-const env = { ...process.env, TRACEBIT_USER_DATA: profile }
-for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'TRACEBIT_START_URL']) delete env[key]
+const profile = mkdtempSync(join(realpathSync(tmpdir()), 'wirestoat-packaged-'))
+const env = { ...process.env, WIRESTOAT_USER_DATA: profile }
+for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'WIRESTOAT_START_URL']) delete env[key]
 
 async function launch(test) {
   const child = spawn(binary, ['--remote-debugging-pipe'], { env, cwd: profile, stdio: ['ignore', 'inherit', 'inherit', 'pipe', 'pipe'] })
@@ -65,7 +65,7 @@ async function launch(test) {
       throw Error('Timed out waiting for ' + condition)
     }
     await wait("document.querySelector('.tab.active')")
-    assert.ok(existsSync(join(profile, 'tracebit.db')), 'Temporary profile was not initialized')
+    assert.ok(existsSync(join(profile, 'wirestoat.db')), 'Temporary profile was not initialized')
     console.log('PASS loaded packaged app.asar')
     await test({ evaluate, wait, pid: child.pid })
     await evaluate('setTimeout(() => window.close(), 0)')
@@ -131,16 +131,16 @@ async function exercise({ evaluate, wait, pid }) {
       switches += 2
     } else {
       const url = 'data:text/plain,offline-' + cycles
-      const id = await evaluate(`window.tracebit.tab.create({url:${JSON.stringify(url)}})`)
+      const id = await evaluate(`window.wirestoat.tab.create({url:${JSON.stringify(url)}})`)
       if (cycles % 2) {
         await wait(`document.querySelector('.tab.active')?.title.includes('${url}') && document.querySelector('[aria-label=Reload]:enabled')`)
         await evaluate("document.querySelector('.tab.active .close').click()")
-      } else await evaluate(`window.tracebit.tab.close(${JSON.stringify(id)})`)
+      } else await evaluate(`window.wirestoat.tab.close(${JSON.stringify(id)})`)
       await wait("document.querySelectorAll('.tab').length === 1")
     }
     await wait("document.querySelector('.local-storage')?.textContent === 'Stored locally'")
     assert.equal(await evaluate("document.querySelector('.note-text').value"), value)
-    assert.equal(await evaluate("window.tracebit.notes.list().then(rows => rows[0].body)"), value)
+    assert.equal(await evaluate("window.wirestoat.notes.list().then(rows => rows[0].body)"), value)
     assert.equal(await evaluate("document.querySelectorAll('[role=alert]').length"), 0)
     longest = Math.max(longest, Math.round(performance.now() - began))
     if (elapsed() >= next || elapsed() >= seconds) {
@@ -151,7 +151,7 @@ async function exercise({ evaluate, wait, pid }) {
     await delay(Math.max(0, 1500 - (performance.now() - began)))
   } while (true)
   // Regress shutdown while the secondary browser window owns a live page.
-  await evaluate("window.tracebit.tab.create({url:'data:text/plain,detached-page'})")
+  await evaluate("window.wirestoat.tab.create({url:'data:text/plain,detached-page'})")
   await wait("document.querySelector('.tab.active')?.title.includes('detached-page') && document.querySelector('[aria-label=Reload]:enabled')")
   await evaluate(`document.querySelector('[aria-label="Detach browser"]').click()`)
   await wait("document.querySelector('.page-detached')")
@@ -160,7 +160,7 @@ async function exercise({ evaluate, wait, pid }) {
 
 async function main() {
   await launch(exercise)
-  const rows = execFileSync('/usr/bin/sqlite3', ['-bail', join(profile, 'tracebit.db'),
+  const rows = execFileSync('/usr/bin/sqlite3', ['-bail', join(profile, 'wirestoat.db'),
     "PRAGMA integrity_check; SELECT body FROM notes;"], { encoding: 'utf8' })
   assert.equal(rows.trim(), 'ok\nsaved on close')
   await launch(async ({ evaluate, wait }) => {

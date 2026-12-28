@@ -23,7 +23,7 @@ export const useProxy = create<ProxyStore>((set) => ({
 
   load: async () => {
     try {
-      const state = await window.tracebit.proxy.state()
+      const state = await window.wirestoat.proxy.state()
       set({ ...state })
     } catch {
       /* ignore during boot */
@@ -32,11 +32,11 @@ export const useProxy = create<ProxyStore>((set) => ({
 
   setConfig: async (patch) => {
     try {
-      const state = await window.tracebit.proxy.setConfig(patch)
+      const state = await window.wirestoat.proxy.setConfig(patch)
       set({ ...state })
       useUi.getState().notify(state.running ? `Local proxy listening on ${state.host}:${state.port}` : 'Local proxy stopped')
     } catch (e) {
-      const state = await window.tracebit.proxy.state().catch(() => null)
+      const state = await window.wirestoat.proxy.state().catch(() => null)
       if (state) set({ ...state })
       else set({ error: ipcMessage(e), running: false })
       useUi.getState().notify(`Local proxy: ${ipcMessage(e)}`, 'error')
@@ -45,7 +45,7 @@ export const useProxy = create<ProxyStore>((set) => ({
 
   exportCa: async () => {
     try {
-      const res = await window.tracebit.proxy.exportCa()
+      const res = await window.wirestoat.proxy.exportCa()
       if (res) useUi.getState().notify(`Saved local CA certificate to ${res.path}`, 'success')
     } catch (e) {
       useUi.getState().notify(`Export CA failed: ${ipcMessage(e)}`, 'error')

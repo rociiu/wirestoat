@@ -9,7 +9,7 @@ import { compareResponses, snapshotToCompareInput } from './diff'
  *  - its cookie jar (the Electron partition), read at send time for the target URL;
  *  - auth headers its own pages sent (Authorization, API keys, CSRF tokens…),
  *    which live in JS memory or localStorage and are invisible to the jar, so
- *    Tracebit remembers the last value seen per identity and origin.
+ *    Wirestoat remembers the last value seen per identity and origin.
  *
  * Projects may also configure custom auth header names, explicit cross-origin
  * auth mappings (e.g. app.target.com → api.target.com), and body/query token

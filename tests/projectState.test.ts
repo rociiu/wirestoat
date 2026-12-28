@@ -19,7 +19,7 @@ it('resets attack results, identity variables and history between projects', () 
 
 it('ignores a late environment response from the previous project', async () => {
   let resolve!: (v: unknown) => void
-  vi.stubGlobal('window', { tracebit: { env: { get: () => new Promise((r) => { resolve = r }) } } })
+  vi.stubGlobal('window', { wirestoat: { env: { get: () => new Promise((r) => { resolve = r }) } } })
   const pending = useEnv.getState().load()
   nextProjectGeneration()
   useEnv.setState({ vars: [] })

@@ -35,7 +35,7 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
     let live = true
     setDeepBusy(true)
     const t = setTimeout(() => {
-      void window.tracebit.traffic
+      void window.wirestoat.traffic
         .searchBodies(deepQuery.trim(), 200)
         .then((hits) => {
           if (live) setDeepHits(hits)

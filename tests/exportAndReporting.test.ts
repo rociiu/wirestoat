@@ -17,7 +17,7 @@ vi.mock('electron', () => ({
 import { buildHar, parseHar } from '../src/shared/importExport'
 import { projectReportToHtml, projectReportToMarkdown, sortFindingsBySeverity } from '../src/shared/notebook'
 import { publishProjectBundle, publishProjectHtml } from '../src/main/reportBundle'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import type { BodyResult, Finding, NetworkRequest } from '../src/shared/types'
 
@@ -173,8 +173,8 @@ describe('Step 9: HAR 1.2 Export, Combined Engagement Reports, and Restore Limit
   })
 
   it('publishes combined folder bundle (MD + HTML + screenshots) and standalone HTML via Controller', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tracebit-step9-'))
-    const db = new TracebitDb(join(dir, 'test.db'))
+    const dir = mkdtempSync(join(tmpdir(), 'wirestoat-step9-'))
+    const db = new WirestoatDb(join(dir, 'test.db'))
     try {
       const ui: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: () => {}, mainFrame: { isDestroyed: () => false, detached: false } } }
       const ctrl = new Controller(db, ui)

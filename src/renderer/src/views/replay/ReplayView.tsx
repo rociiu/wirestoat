@@ -482,7 +482,7 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
   const notify = useUi((s) => s.notify)
   const item = items.find((i) => i.replay.id === activeId)
   const importOpenApi = () =>
-    void window.tracebit.replay
+    void window.wirestoat.replay
       .importOpenApi()
       .then((res) => {
         if (!res) return

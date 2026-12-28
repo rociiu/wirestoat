@@ -180,7 +180,7 @@ export function RequestFields({
   const commitMultipart = (nextParts: MultipartPart[]) => {
     mpLocalEditRef.current = true
     setMpParts(nextParts)
-    const boundary = extractBoundary(contentType) ?? '----TracebitFormBoundary7MA4YWxkTrZu0gW'
+    const boundary = extractBoundary(contentType) ?? '----WirestoatFormBoundary7MA4YWxkTrZu0gW'
     const built = buildMultipart(nextParts, boundary)
     update({
       body: built.body,
@@ -191,7 +191,7 @@ export function RequestFields({
 
   const attachBinaryBody = async () => {
     try {
-      const picked = await window.tracebit.replay.pickFile()
+      const picked = await window.wirestoat.replay.pickFile()
       if (!picked) return
       update({
         body: `[binary file: ${picked.name}, ${formatBytes(picked.size)}]`,
@@ -206,7 +206,7 @@ export function RequestFields({
 
   const attachMultipartFile = async (partIdx: number) => {
     try {
-      const picked = await window.tracebit.replay.pickFile()
+      const picked = await window.wirestoat.replay.pickFile()
       if (!picked) return
       const next = mpParts.map((p, idx) =>
         idx === partIdx

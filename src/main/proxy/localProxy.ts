@@ -5,7 +5,7 @@ import tls from 'node:tls'
 import zlib from 'node:zlib'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Duplex } from 'node:stream'
@@ -18,6 +18,7 @@ const execFileAsync = promisify(execFile)
 const MAX_CAPTURE_BODY = 2 * 1024 * 1024
 const MAX_DECOMPRESSED_BODY = 8 * 1024 * 1024
 const MAX_WS_FRAME_BYTES = 64 * 1024
+const MAX_HOST_CERTS = 500
 
 export type ProxyRequestDecision =
   | { action: 'forward'; request: ReplayRequestSnapshot }
@@ -139,7 +140,7 @@ export interface LocalProxyDeps {
 
 /**
  * Local HTTP/HTTPS/WebSocket developer proxy for capturing & intercepting external clients
- * (curl, mobile apps, SDKs, external browsers) into Tracebit's Traffic, Intercept, Rules, and WebSockets stores.
+ * (curl, mobile apps, SDKs, external browsers) into Wirestoat's Traffic, Intercept, Rules, and WebSockets stores.
  * Off by default; generates a local CA on demand via OpenSSL for HTTPS MITM.
  */
 export class LocalProxyServer {
@@ -161,11 +162,11 @@ export class LocalProxyServer {
   }
 
   get caCertPath(): string {
-    return join(this.caDir, 'tracebit-local-ca.pem')
+    return join(this.caDir, 'wirestoat-local-ca.pem')
   }
 
   private get caKeyPath(): string {
-    return join(this.caDir, 'tracebit-local-ca.key')
+    return join(this.caDir, 'wirestoat-local-ca.key')
   }
 
   private sessionId(): string {
@@ -197,8 +198,10 @@ export class LocalProxyServer {
     if (this.caCertPem && this.caKeyPem) return { certPem: this.caCertPem, certPath: this.caCertPath }
     if (this.caInFlight) return this.caInFlight
     this.caInFlight = (async () => {
-      await mkdir(this.caDir, { recursive: true })
+      await mkdir(this.caDir, { recursive: true, mode: 0o700 })
+      await chmod(this.caDir, 0o700).catch(() => {})
       if ((await exists(this.caCertPath)) && (await exists(this.caKeyPath))) {
+        await chmod(this.caKeyPath, 0o600).catch(() => {})
         this.caCertPem = await readFile(this.caCertPath, 'utf8')
         this.caKeyPem = await readFile(this.caKeyPath, 'utf8')
         return { certPem: this.caCertPem, certPath: this.caCertPath }
@@ -216,8 +219,9 @@ export class LocalProxyServer {
         '-out',
         this.caCertPath,
         '-subj',
-        '/CN=Tracebit Local Dev CA/O=Tracebit'
+        '/CN=Wirestoat Local Dev CA/O=Wirestoat'
       ])
+      await chmod(this.caKeyPath, 0o600).catch(() => {})
       this.caCertPem = await readFile(this.caCertPath, 'utf8')
       this.caKeyPem = await readFile(this.caKeyPath, 'utf8')
       return { certPem: this.caCertPem, certPath: this.caCertPath }
@@ -225,6 +229,14 @@ export class LocalProxyServer {
       this.caInFlight = null
     })
     return this.caInFlight
+  }
+
+  private cacheHostCert(host: string, pair: { cert: string; key: string }): void {
+    if (this.hostCerts.size >= MAX_HOST_CERTS) {
+      const oldest = this.hostCerts.keys().next().value
+      if (oldest !== undefined) this.hostCerts.delete(oldest)
+    }
+    this.hostCerts.set(host, pair)
   }
 
   private async certForHost(hostname: string): Promise<{ cert: string; key: string } | null> {
@@ -247,6 +259,7 @@ export class LocalProxyServer {
         const serial = `0x${randomBytes(16).toString('hex')}`
         await writeFile(extPath, `subjectAltName=${isIp ? 'IP' : 'DNS'}:${clean}\n`, 'utf8')
         await execFileAsync('openssl', ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyPath, '-out', csrPath, '-subj', `/CN=${clean}`])
+        await chmod(keyPath, 0o600).catch(() => {})
         await execFileAsync('openssl', [
           'x509',
           '-req',
@@ -266,7 +279,7 @@ export class LocalProxyServer {
           extPath
         ])
         const pair = { cert: await readFile(crtPath, 'utf8'), key: await readFile(keyPath, 'utf8') }
-        this.hostCerts.set(clean, pair)
+        this.cacheHostCert(clean, pair)
         return pair
       } catch {
         return null
@@ -418,7 +431,7 @@ export class LocalProxyServer {
       if (clientRes.destroyed) return
       if (decision.action === 'drop') {
         if (!clientRes.headersSent) clientRes.writeHead(502)
-        if (!clientRes.writableEnded) clientRes.end('Dropped by Tracebit Intercept')
+        if (!clientRes.writableEnded) clientRes.end('Dropped by Wirestoat Intercept')
         return
       }
       if (decision.action === 'mock') {
@@ -591,7 +604,7 @@ export class LocalProxyServer {
               }
               if (resDec.action === 'drop') {
                 if (!clientRes.headersSent) clientRes.writeHead(502)
-                if (!clientRes.writableEnded) clientRes.end('Response dropped by Tracebit Intercept')
+                if (!clientRes.writableEnded) clientRes.end('Response dropped by Wirestoat Intercept')
                 return
               }
               if (resDec.modified) {

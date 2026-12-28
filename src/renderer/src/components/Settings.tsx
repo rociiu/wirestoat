@@ -37,7 +37,7 @@ function ScopeSettings() {
   const { scope, setScope } = useUi()
   const [pattern, setPattern] = useState('')
   const [kind, setKind] = useState<'include' | 'exclude'>('include')
-  const api = window.tracebit
+  const api = window.wirestoat
   const tab = useUi(activeTab)
   const host = currentHost()
   const suggest = host && tab && !isInScope(scope, tab.url) ? host : null
@@ -110,7 +110,7 @@ function IdentityCredentialsEditor({
   onAuthChange: (next: SeenAuth[]) => void
 }) {
   const notify = useUi((s) => s.notify)
-  const api = window.tracebit
+  const api = window.wirestoat
   const [origin, setOrigin] = useState('')
   const [hdrName, setHdrName] = useState('Authorization')
   const [hdrVal, setHdrVal] = useState('')
@@ -263,7 +263,7 @@ function IdentitySettings() {
   const [savedCfg, setSavedCfg] = useState<IdentityConfig>(DEFAULT_IDENTITY_CONFIG)
   const [cfg, setCfg] = useState<IdentityConfig>(DEFAULT_IDENTITY_CONFIG)
   const [customHeadersText, setCustomHeadersText] = useState('')
-  const api = window.tracebit
+  const api = window.wirestoat
 
   useEffect(() => {
     let live = true
@@ -429,7 +429,7 @@ function IdentitySettings() {
         }}
       >
         <input className="input grow" value={name} onChange={(e) => setName(e.target.value)} placeholder="New identity, e.g. Alice, Admin, Anonymous" spellCheck={false} />
-        <label className="check-sm" title="Wiped when Tracebit quits">
+        <label className="check-sm" title="Wiped when Wirestoat quits">
           <input type="checkbox" checked={ephemeral} onChange={(e) => setEphemeral(e.target.checked)} /> Ephemeral
         </label>
         <button className="btn primary sm" type="submit" disabled={!name.trim()}>Create</button>
@@ -554,12 +554,12 @@ function ProjectSettings() {
   if (!project) return null
   return (
     <>
-      <p className="muted">Tracebit stores this project on this computer. Changes stay local.</p>
+      <p className="muted">Wirestoat stores this project on this computer. Changes stay local.</p>
       <form className="project-name" onSubmit={(e) => {
         e.preventDefault()
         const next = name.trim()
         if (!next || next === project.name) return
-        void window.tracebit.project.rename(project.id, next).then((projects) => {
+        void window.wirestoat.project.rename(project.id, next).then((projects) => {
           setProjects(projects)
           notify('Project renamed', 'success')
         }).catch((error) => notify(ipcMessage(error), 'error'))
@@ -572,18 +572,20 @@ function ProjectSettings() {
       </form>
       <section className="project-files">
         <h3>Project files</h3>
-        <p className="muted small">Export a local copy or import a project from a file. Exports exclude captured authorization headers.</p>
+        <p className="muted small">
+          Export a local copy or import a project from a file. Exports exclude reusable identity auth cache, mTLS certificate paths/passphrases, upstream proxy settings, and OAST auth tokens, but still contain captured traffic and request headers — use Finding Report export for redacted sharing.
+        </p>
         <div className="set-add">
           <button
             className="btn"
-            onClick={() => void flushDrafts().then(() => window.tracebit.project.export()).then((r) => r && notify(`Exported to ${r.path}`, 'success')).catch((e) => notify(ipcMessage(e), 'error'))}
+            onClick={() => void flushDrafts().then(() => window.wirestoat.project.export()).then((r) => r && notify(`Exported to ${r.path}`, 'success')).catch((e) => notify(ipcMessage(e), 'error'))}
           >
             Export…
           </button>
           <button
             className="btn"
             onClick={() =>
-              void changeProject('Importing project…', () => window.tracebit.project.import(), () => 'Project imported')
+              void changeProject('Importing project…', () => window.wirestoat.project.import(), () => 'Project imported')
             }
           >
             Import…
@@ -670,7 +672,7 @@ function NetworkSettingsPanel() {
 
   useEffect(() => {
     let live = true
-    void Promise.all([window.tracebit.network.get(), window.tracebit.network.bodyCacheStats()]).then(([s, st]) => {
+    void Promise.all([window.wirestoat.network.get(), window.wirestoat.network.bodyCacheStats()]).then(([s, st]) => {
       if (!live) return
       setSaved(s)
       setDraft(s)
@@ -685,17 +687,17 @@ function NetworkSettingsPanel() {
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const save = async () => {
     try {
-      const next = await window.tracebit.network.set(draft)
+      const next = await window.wirestoat.network.set(draft)
       setSaved(next)
       setDraft(next)
-      setCacheStats(await window.tracebit.network.bodyCacheStats())
+      setCacheStats(await window.wirestoat.network.bodyCacheStats())
       notify('Network settings saved', 'success')
     } catch (e) {
       notify(ipcMessage(e), 'error')
     }
   }
   const clearCache = async () => {
-    const st = await window.tracebit.network.clearBodyCache()
+    const st = await window.wirestoat.network.clearBodyCache()
     setCacheStats(st)
     notify('Disk response body cache cleared')
   }
@@ -799,7 +801,7 @@ function NetworkSettingsPanel() {
             <button
               className="btn xs ghost"
               onClick={() =>
-                void window.tracebit.network.pickCertFile('cert').then((r) => r && setDraft({ ...draft, clientCertPath: r.path }))
+                void window.wirestoat.network.pickCertFile('cert').then((r) => r && setDraft({ ...draft, clientCertPath: r.path }))
               }
             >
               Browse…
@@ -817,7 +819,7 @@ function NetworkSettingsPanel() {
             <button
               className="btn xs ghost"
               onClick={() =>
-                void window.tracebit.network.pickCertFile('key').then((r) => r && setDraft({ ...draft, clientKeyPath: r.path }))
+                void window.wirestoat.network.pickCertFile('key').then((r) => r && setDraft({ ...draft, clientKeyPath: r.path }))
               }
             >
               Browse…
@@ -835,7 +837,7 @@ function NetworkSettingsPanel() {
             <button
               className="btn xs ghost"
               onClick={() =>
-                void window.tracebit.network.pickCertFile('pfx').then((r) => r && setDraft({ ...draft, clientPfxPath: r.path }))
+                void window.wirestoat.network.pickCertFile('pfx').then((r) => r && setDraft({ ...draft, clientPfxPath: r.path }))
               }
             >
               Browse…
@@ -922,7 +924,7 @@ function NetworkSettingsPanel() {
                     </option>
                   ))}
                 </select>
-                <label className="check-sm" title="Decrypt HTTPS CONNECT traffic using a locally generated Tracebit Dev CA certificate">
+                <label className="check-sm" title="Decrypt HTTPS CONNECT traffic using a locally generated Wirestoat Dev CA certificate">
                   <input type="checkbox" checked={mitmTls} onChange={(e) => setMitmTls(e.target.checked)} /> HTTPS MITM (Local CA)
                 </label>
                 <button className="btn sm" onClick={() => void proxy.exportCa()} title="Generate and export local CA certificate (.pem) for curl/iOS/Android">
@@ -930,6 +932,11 @@ function NetworkSettingsPanel() {
                 </button>
               </div>
               {!portValid && <div className="notice err">Port must be an integer between 1024 and 65535.</div>}
+              {!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(cleanHost.toLowerCase()) && (
+                <div className="notice warn">
+                  Binding to <code>{cleanHost}</code> exposes an unauthenticated proxy on your network. Use only on trusted LANs.
+                </div>
+              )}
               {proxy.error && <div className="notice err">{proxy.error}</div>}
             </>
           )
@@ -991,7 +998,7 @@ function OastSettingsPanel() {
 
   useEffect(() => {
     let live = true
-    void window.tracebit.oast.state().then((st) => {
+    void window.wirestoat.oast.state().then((st) => {
       if (!live) return
       setSaved(st.config)
       setDraft(st.config)
@@ -1005,7 +1012,7 @@ function OastSettingsPanel() {
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const save = async () => {
     try {
-      const next = await window.tracebit.oast.setConfig(draft)
+      const next = await window.wirestoat.oast.setConfig(draft)
       setSaved(next.config)
       setDraft(next.config)
       notify('OAST settings saved', 'success')

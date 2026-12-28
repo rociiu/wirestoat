@@ -28,7 +28,7 @@ export const useOast = create<OastStore>((set, get) => ({
   load: async () => {
     const gen = projectGeneration()
     try {
-      const state = await window.tracebit.oast.state()
+      const state = await window.wirestoat.oast.state()
       if (isCurrentProject(gen)) set({ ...state })
     } catch {
       /* ignore during boot */
@@ -38,7 +38,7 @@ export const useOast = create<OastStore>((set, get) => ({
   setConfig: async (patch) => {
     const gen = projectGeneration()
     try {
-      const state = await window.tracebit.oast.setConfig(patch)
+      const state = await window.wirestoat.oast.setConfig(patch)
       if (isCurrentProject(gen)) set({ ...state })
     } catch (e) {
       if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
@@ -48,7 +48,7 @@ export const useOast = create<OastStore>((set, get) => ({
   generate: async (label, sourceUrl) => {
     const gen = projectGeneration()
     try {
-      const rec = await window.tracebit.oast.generate(label, sourceUrl)
+      const rec = await window.wirestoat.oast.generate(label, sourceUrl)
       return isCurrentProject(gen) ? rec : null
     } catch (e) {
       if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
@@ -61,7 +61,7 @@ export const useOast = create<OastStore>((set, get) => ({
     const gen = projectGeneration()
     set({ polling: true })
     try {
-      const state = await window.tracebit.oast.poll()
+      const state = await window.wirestoat.oast.poll()
       if (isCurrentProject(gen)) set({ ...state, polling: false })
     } catch (e) {
       if (isCurrentProject(gen)) {
@@ -74,7 +74,7 @@ export const useOast = create<OastStore>((set, get) => ({
   clear: async () => {
     const gen = projectGeneration()
     try {
-      const state = await window.tracebit.oast.clear()
+      const state = await window.wirestoat.oast.clear()
       if (isCurrentProject(gen)) set({ ...state })
     } catch (e) {
       if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')

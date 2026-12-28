@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { app, BaseWindow, dialog, session as electronSession, type BrowserWindow, type Session, type WebContents } from 'electron'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import type {
   AppSnapshot,
   BodyMatch,
@@ -106,7 +106,7 @@ import { TabCapture } from './capture/tabCapture'
 import { AuthTracker } from './capture/authTracker'
 import { WsFrameStore } from './capture/wsStore'
 import { TrafficStore } from './capture/trafficStore'
-import { TracebitDb } from './db/database'
+import { WirestoatDb } from './db/database'
 import { NodeHttpEngine, type HttpEngine } from './replay/engine'
 import { loadClientTlsFromSettings, type ClientTlsCredentials } from './replay/httpClient'
 import { WsClientManager } from './replay/wsClient'
@@ -177,10 +177,10 @@ export class Controller {
   private hookedPartitions = new Set<string>()
 
   constructor(
-    readonly db: TracebitDb,
+    readonly db: WirestoatDb,
     private ui: BrowserWindow,
     private engine: HttpEngine = new NodeHttpEngine(),
-    caDir = join(tmpdir(), 'tracebit-ca')
+    caDir = join(tmpdir(), 'wirestoat-ca')
   ) {
     this.workspace = new Workspace(db)
     this.traffic = new TrafficStore({
@@ -1206,8 +1206,8 @@ export class Controller {
     const safe = this.workspace.project.name.replace(/[^\w.-]+/g, '-').slice(0, 60) || 'project'
     const res = await dialog.showSaveDialog(this.ui, {
       title: 'Export project',
-      defaultPath: `${safe}.tracebit.json`,
-      filters: [{ name: 'Tracebit project', extensions: ['json'] }]
+      defaultPath: `${safe}.wirestoat.json`,
+      filters: [{ name: 'Wirestoat project', extensions: ['json'] }]
     })
     if (res.canceled || !res.filePath) return null
     await writeFile(res.filePath, JSON.stringify(doc, null, 2), 'utf8')
@@ -1219,9 +1219,11 @@ export class Controller {
     const res = await dialog.showOpenDialog(this.ui, {
       title: 'Import project',
       properties: ['openFile'],
-      filters: [{ name: 'Tracebit project', extensions: ['json'] }]
+      filters: [{ name: 'Wirestoat project', extensions: ['json'] }]
     })
     if (res.canceled || !res.filePaths[0]) return null
+    const info = await stat(res.filePaths[0])
+    if (info.size > 100 * 1024 * 1024) throw new Error('Project export file is too large (limit: 100 MiB).')
     let raw: unknown
     try {
       raw = JSON.parse(await readFile(res.filePaths[0], 'utf8'))
@@ -1444,7 +1446,7 @@ export class Controller {
 
     let targetPath = opts?.targetPath
     if (!targetPath) {
-      const slug = this.workspace.project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'tracebit'
+      const slug = this.workspace.project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'wirestoat'
       const picked = await dialog.showSaveDialog(this.ui, {
         title: 'Export HAR archive',
         defaultPath: `${slug}-traffic.har`,
@@ -1492,8 +1494,8 @@ export class Controller {
   async exportProxyCa(): Promise<{ path: string } | null> {
     const { certPem } = await this.localProxy.ensureCa()
     const res = await dialog.showSaveDialog(this.ui, {
-      title: 'Export Tracebit Local CA Certificate',
-      defaultPath: 'tracebit-local-ca.pem',
+      title: 'Export Wirestoat Local CA Certificate',
+      defaultPath: 'wirestoat-local-ca.pem',
       filters: [{ name: 'PEM Certificate', extensions: ['pem', 'crt'] }]
     })
     if (res.canceled || !res.filePath) return null

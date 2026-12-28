@@ -2,7 +2,7 @@ import { tmpdir } from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 import { filterRequests, matchesQuick } from '../src/shared/filter'
 import { sanitizeNetworkSettings } from '../src/shared/importExport'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import { NodeHttpEngine } from '../src/main/replay/engine'
 import { makeRequest } from './helpers'
@@ -20,7 +20,7 @@ vi.mock('electron', () => ({
 
 describe('Phase 6: Disk-Backed Response Body Cache', () => {
   it('persists response bodies in SQLite, survives memory cache clear, and supports regex search', async () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
     const ctrl = new Controller(db, fakeUi, new NodeHttpEngine())
     const pid = ctrl.workspace.project.id
@@ -53,7 +53,7 @@ describe('Phase 6: Disk-Backed Response Body Cache', () => {
   })
 
   it('prunes oldest cached bodies when exceeding the configured MB cap', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const p = db.createProject('Cap Test')
     const chunk = 'A'.repeat(400 * 1024) // ~400 KB each
     db.saveResponseBody(p.id, 'r1', { body: chunk, base64Encoded: false, size: chunk.length, truncated: false }, 1)
@@ -106,7 +106,7 @@ describe('Phase 6: Traffic Filter Clauses (color, note, source, has)', () => {
 
 describe('Phase 6: Project Export/Import v2 Round-Trip', () => {
   it('preserves structured Finding metadata, replay appliedRules, sequence options, and configs without leaking OAST authHeader', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const p = db.createProject('Full Export')
     const [alice] = db.listSessions(p.id)
     const bob = db.createSession(p.id, 'Bob', false)

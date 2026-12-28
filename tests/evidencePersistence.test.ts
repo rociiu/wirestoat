@@ -1,13 +1,13 @@
 import { expect, it, vi } from 'vitest'
 import { Controller } from '../src/main/controller'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { makeRequest } from './helpers'
 import { findingToMarkdown } from '@shared/notebook'
 
 vi.mock('electron', () => ({ session: {}, dialog: {}, BaseWindow: class {}, BrowserWindow: class {}, WebContentsView: class {}, Menu: {}, clipboard: {} }))
 
 it('freezes evidence and preserves it after clearing and export/import', async () => {
-  const db = new TracebitDb(':memory:')
+  const db = new WirestoatDb(':memory:')
   try {
     const project = db.createProject('audit')
     const request = makeRequest({ status: 200, postData: 'submitted' })
@@ -29,7 +29,7 @@ it('freezes evidence and preserves it after clearing and export/import', async (
 })
 
 it('pins a full Replay response even when its editor preview was capped', async () => {
-  const db = new TracebitDb(':memory:')
+  const db = new WirestoatDb(':memory:')
   try {
     const project = db.createProject('audit')
     const request = { method: 'GET', url: 'https://example.com/', headers: [], body: '' }

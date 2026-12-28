@@ -392,7 +392,7 @@ export function AuthzView() {
           <div style={{ maxWidth: 440 }}>
             <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>Live Authorization Matrix (Auto-Authz)</p>
             <p className="muted" style={{ margin: '0 0 12px', lineHeight: 1.55 }}>
-              Browse normally as a privileged identity (e.g. <b>Admin</b> or <b>Alice</b>). While <b>Auto-Authz</b> is on, Tracebit automatically
+              Browse normally as a privileged identity (e.g. <b>Admin</b> or <b>Alice</b>). While <b>Auto-Authz</b> is on, Wirestoat automatically
               replays every in-scope API request in the background as your selected test identities and flags potential IDORs / broken access controls.
               You can also right-click any request in Traffic → <b>Test in Auto-Authz</b>.
             </p>

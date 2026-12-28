@@ -8,7 +8,7 @@ import { calculateCvss31, parseCvss31, redactText } from '../src/shared/redactio
 import { findingToMarkdown } from '../src/shared/notebook'
 import { parseOpenApi } from '../src/shared/openapi'
 import { LocalProxyServer } from '../src/main/proxy/localProxy'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import { NodeHttpEngine } from '../src/main/replay/engine'
 import { makeRequest } from './helpers'
@@ -58,7 +58,7 @@ describe('Phase 5: CVSS v3.1 Calculator & Report Redaction', () => {
   })
 
   it('exports a redacted report folder bundle with real screenshot files', async () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const tempDir = await mkdtemp(join(tmpdir(), 'tb-bundle-'))
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
@@ -131,7 +131,7 @@ describe('Phase 5: OpenAPI Importer, Traffic Annotations & Regex Search', () => 
   })
 
   it('persists Traffic row annotations and searches headers + bodies with regex', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
       const ctrl = new Controller(db, fakeUi, new NodeHttpEngine())

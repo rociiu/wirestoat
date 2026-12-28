@@ -24,7 +24,7 @@ export class ElectronCdp implements CdpTransport {
     if (!dbg.isAttached()) dbg.attach('1.3')
     this.listener = (_e: unknown, method: string, params: unknown, sessionId?: string) => this.cb?.(method, params, sessionId || undefined)
     dbg.on('message', this.listener)
-    this.detached = (_event, reason) => this.cb?.('Tracebit.detached', { reason })
+    this.detached = (_event, reason) => this.cb?.('Wirestoat.detached', { reason })
     dbg.on('detach', this.detached)
   }
 

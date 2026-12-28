@@ -23,7 +23,7 @@ interface NotebookState {
   remove(id: string): Promise<void>
 }
 
-const enqueue = draftQueue<FindingPatch>((id, patch) => window.tracebit.notebook.update(id, patch))
+const enqueue = draftQueue<FindingPatch>((id, patch) => window.wirestoat.notebook.update(id, patch))
 
 export const useNotebook = create<NotebookState>((set, get) => ({
   findings: [],
@@ -42,7 +42,7 @@ export const useNotebook = create<NotebookState>((set, get) => ({
     })
   },
   create: async (title, evidence) => {
-    const f = await window.tracebit.notebook.create(title, evidence)
+    const f = await window.wirestoat.notebook.create(title, evidence)
     get().put(f)
     if (f.projectId === useUi.getState().project?.id) set({ selectedId: f.id })
     return f
@@ -58,13 +58,13 @@ export const useNotebook = create<NotebookState>((set, get) => ({
     const project = useUi.getState().project
     if (project) enqueue(project.id, id, patch)
   },
-  addEvidence: async (id, evidence) => get().put(await window.tracebit.notebook.addEvidence(id, evidence)),
-  removeEvidence: async (id, evidenceId) => get().put(await window.tracebit.notebook.removeEvidence(id, evidenceId)),
+  addEvidence: async (id, evidence) => get().put(await window.wirestoat.notebook.addEvidence(id, evidence)),
+  removeEvidence: async (id, evidenceId) => get().put(await window.wirestoat.notebook.removeEvidence(id, evidenceId)),
   remove: async (id) => {
     const project = useUi.getState().project
     if (project) enqueue.cancel(project.id, id)
     await flushDrafts()
-    await window.tracebit.notebook.remove(id)
+    await window.wirestoat.notebook.remove(id)
     set((s) => {
       const findings = s.findings.filter((f) => f.id !== id)
       return { findings, selectedId: s.selectedId === id ? (findings[0]?.id ?? null) : s.selectedId }

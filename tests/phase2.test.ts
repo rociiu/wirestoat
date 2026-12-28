@@ -35,7 +35,7 @@ import {
 } from '../src/shared/authz'
 import { AuthTracker } from '../src/main/capture/authTracker'
 import { TabCapture } from '../src/main/capture/tabCapture'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import { NodeHttpEngine } from '../src/main/replay/engine'
 import { ByteLru } from '../src/main/util/lru'
@@ -394,7 +394,7 @@ describe('Phase 2: Live Background Auto-Authz Engine', () => {
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const port = (server.address() as AddressInfo).port
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
 
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }

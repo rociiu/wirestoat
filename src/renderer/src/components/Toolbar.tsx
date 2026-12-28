@@ -35,7 +35,7 @@ function AddressBar() {
   }, [tab?.id, tab?.url, browserVisible])
 
   useEffect(() => {
-    return window.tracebit.on.shortcut((name) => {
+    return window.wirestoat.on.shortcut((name) => {
       if (name === 'focusAddress') {
         requestAnimationFrame(() => {
           input.current?.focus()
@@ -54,7 +54,7 @@ function AddressBar() {
       className="address no-drag"
       onSubmit={(e) => {
         e.preventDefault()
-        if (tab) window.tracebit.tab.navigate(tab.id, value)
+        if (tab) window.wirestoat.tab.navigate(tab.id, value)
         input.current?.blur()
       }}
     >
@@ -88,7 +88,7 @@ function AddressBar() {
           className="badge scope-badge out"
           title={`${tab.captureError} — click to re-attach network capture for this tab`}
           onClick={() =>
-            void window.tracebit.tab
+            void window.wirestoat.tab
               .reattachCapture(tab.id)
               .then(() => useUi.getState().notify('Re-attached tab capture', 'success'))
               .catch((err) => useUi.getState().notify(String(err), 'error'))
@@ -102,7 +102,7 @@ function AddressBar() {
           type="button"
           className="badge scope-badge out"
           title={`Certificate error (${tab.certError.error}) — click to trust ${tab.certError.host} for this session and reload`}
-          onClick={() => void window.tracebit.browser.allowCertHost(tab.certError!.host)}
+          onClick={() => void window.wirestoat.browser.allowCertHost(tab.certError!.host)}
         >
           Trust cert: {tab.certError.host}
         </button>
@@ -164,7 +164,7 @@ function IdentityChip() {
 
 export function Toolbar() {
   const tab = useUi(activeTab)
-  const api = window.tracebit
+  const api = window.wirestoat
   const id = tab?.id
 
   return (

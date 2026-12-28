@@ -13,13 +13,13 @@ export const useEnv = create<EnvState>((set) => ({
   vars: [],
   load: async () => {
     const generation = projectGeneration()
-    const vars = await window.tracebit.env.get()
+    const vars = await window.wirestoat.env.get()
     if (isCurrentProject(generation)) set({ vars })
   },
   save: async (vars) => {
     const generation = projectGeneration()
     set({ vars })
-    const saved = await window.tracebit.env.set(vars)
+    const saved = await window.wirestoat.env.set(vars)
     if (isCurrentProject(generation)) set({ vars: saved })
   }
 }))

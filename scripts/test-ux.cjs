@@ -9,12 +9,12 @@ const { setTimeout: delay } = require('node:timers/promises')
 
 if (!process.versions.electron) {
   const { spawnSync } = require('node:child_process')
-  const profile = mkdtempSync(join(tmpdir(), 'tracebit-ux-'))
+  const profile = mkdtempSync(join(tmpdir(), 'wirestoat-ux-'))
   try {
-    const env = { ...process.env, TRACEBIT_USER_DATA: profile }
+    const env = { ...process.env, WIRESTOAT_USER_DATA: profile }
     delete env.ELECTRON_RUN_AS_NODE
     delete env.ELECTRON_RENDERER_URL
-    delete env.TRACEBIT_START_URL
+    delete env.WIRESTOAT_START_URL
     const child = spawnSync(require('electron'), [__filename, profile], { env, stdio: 'inherit', timeout: 50000 })
     if (child.error) throw child.error
     process.exitCode = child.status ?? 1
@@ -23,7 +23,7 @@ if (!process.versions.electron) {
   }
   return
 }
-assert.ok(process.env.TRACEBIT_USER_DATA && process.env.TRACEBIT_USER_DATA === process.argv[2])
+assert.ok(process.env.WIRESTOAT_USER_DATA && process.env.WIRESTOAT_USER_DATA === process.argv[2])
 const timeout = setTimeout(() => { console.error('UI check timed out'); app.exit(1) }, 45000)
 app.once('browser-window-created', (_, win) => {
   check(win).then(() => {

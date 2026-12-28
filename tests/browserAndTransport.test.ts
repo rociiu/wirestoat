@@ -15,7 +15,7 @@ vi.mock('electron', () => ({
 }))
 
 import { sanitizeNetworkSettings } from '../src/shared/importExport'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { loadClientTlsFromSettings } from '../src/main/replay/httpClient'
 import { TabManager } from '../src/main/browser/tabManager'
 import { Controller } from '../src/main/controller'
@@ -23,8 +23,8 @@ import { CH } from '../src/shared/ipc'
 
 describe('Step 8: Browser usability, User-Agent override, and mTLS transport', () => {
   it('sanitizes User-Agent and mTLS settings and strips passphrase on project export', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tracebit-step8-'))
-    const db = new TracebitDb(join(dir, 'test.db'))
+    const dir = mkdtempSync(join(tmpdir(), 'wirestoat-step8-'))
+    const db = new WirestoatDb(join(dir, 'test.db'))
     try {
       const p = db.createProject('mTLS Project')
       const saved = db.setNetworkSettings(p.id, {
@@ -57,7 +57,7 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
   })
 
   it('loads PEM cert+key and PKCS#12 mTLS bundles and rejects partial PEM configs', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tracebit-mtls-'))
+    const dir = mkdtempSync(join(tmpdir(), 'wirestoat-mtls-'))
     try {
       expect(loadClientTlsFromSettings({})).toBeUndefined()
       expect(() => loadClientTlsFromSettings({ clientCertPath: '/nonexistent.pem' })).toThrow(/both a client certificate path and a private key path/i)
@@ -180,7 +180,7 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
   })
 
   it('forwards custom User-Agent and loaded mTLS credentials into transportOptions', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tracebit-topt-'))
+    const dir = mkdtempSync(join(tmpdir(), 'wirestoat-topt-'))
     try {
       const certPath = join(dir, 'c.pem')
       const keyPath = join(dir, 'k.key')
@@ -194,7 +194,7 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
           defaultHttp2: false,
           defaultFollowRedirects: false,
           bodyCacheMaxMb: 50,
-          userAgent: 'TracebitTestUA/1.0',
+          userAgent: 'WirestoatTestUA/1.0',
           clientCertPath: certPath,
           clientKeyPath: keyPath,
           clientPfxPath: '',
@@ -203,7 +203,7 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
         identityConfig: () => ({ customAuthHeaders: [] })
       })
       const opts = c.transportOptions()
-      expect(opts.defaultUserAgent).toBe('TracebitTestUA/1.0')
+      expect(opts.defaultUserAgent).toBe('WirestoatTestUA/1.0')
       expect(opts.clientTls?.cert?.toString()).toBe('CERT')
       expect(opts.clientTls?.key?.toString()).toBe('KEY')
     } finally {

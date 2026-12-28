@@ -94,20 +94,20 @@ function InterceptToggle() {
           className="tb-state no-drag"
           onClick={() => void toggle()}
           onContextMenu={(e) => (e.preventDefault(), menu.openAt(e.clientX, e.clientY))}
-          title="Hold requests before they are sent (⌘I). Right-click to open Intercept workspace."
+          title={`Hold requests before they are sent (${formatShortcut('⌘I')}). Right-click to open Intercept workspace.`}
         >
           <span className="dot off" />
           Intercept
         </button>
         {menu.node([
-          { label: 'Turn Intercept On', hint: '⌘I', onClick: () => void toggle() },
+          { label: 'Turn Intercept On', hint: formatShortcut('⌘I'), onClick: () => void toggle() },
           { label: 'Open Intercept Workspace', onClick: focusWorkspace }
         ])}
       </>
     )
   const items: MenuItem[] = [
     { label: 'Open Intercept Workspace', onClick: focusWorkspace },
-    { label: 'Turn Intercept Off', hint: '⌘I', onClick: () => void toggle() }
+    { label: 'Turn Intercept Off', hint: formatShortcut('⌘I'), onClick: () => void toggle() }
   ]
   return (
     <>
@@ -115,7 +115,7 @@ function InterceptToggle() {
         className="tb-state no-drag intercepting"
         onClick={focusWorkspace}
         onContextMenu={(e) => (e.preventDefault(), menu.openAt(e.clientX, e.clientY))}
-        title="Intercept is on: click to open Intercept workspace, ⌘I to turn off."
+        title={`Intercept is on: click to open Intercept workspace, ${formatShortcut('⌘I')} to turn off.`}
       >
         <span className="dot hold" />
         {queue.length ? `Intercepting ${queue.length}` : 'Intercept ON'}
@@ -222,7 +222,7 @@ export function TopBar() {
         className="tb-state no-drag"
         onClick={() => {
           if (errors.length) {
-            void Promise.all(errors.map((t) => window.tracebit.tab.reattachCapture(t.id)))
+            void Promise.all(errors.map((t) => window.wirestoat.tab.reattachCapture(t.id)))
               .then(() => useUi.getState().notify('Re-attached capture on affected tab(s)', 'success'))
               .catch(() => showWorkspace('traffic', 'requests'))
           } else {
@@ -281,7 +281,7 @@ export function TopBar() {
         <button
           className={`tb-toggle${browserOn ? ' on' : ''}`}
           onClick={toggleBrowser}
-          title="Show / hide the Embedded Browser (⌘B). Hiding keeps every tab and its state."
+          title={`Show / hide the Embedded Browser (${formatShortcut('⌘B')}). Hiding keeps every tab and its state.`}
         >
           <Icon name="browser" size={13} />
           Browser

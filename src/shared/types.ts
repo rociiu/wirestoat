@@ -1,5 +1,5 @@
 /**
- * Tracebit domain model. These types are shared by the main process, the
+ * Wirestoat domain model. These types are shared by the main process, the
  * preload bridge and the renderer, so they must stay plain JSON-serialisable
  * data (no classes, Maps or functions).
  */
@@ -329,7 +329,7 @@ export interface ReplayAttempt {
   appliedRules?: string[]
 }
 
-/** What Tracebit would send for an identity on a URL (names only, for the Replay As picker). */
+/** What Wirestoat would send for an identity on a URL (names only, for the Replay As picker). */
 export interface IdentityAuthPreview {
   sessionId: string
   cookies: string[]

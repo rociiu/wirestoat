@@ -44,4 +44,4 @@ api.on = {
   notice: subscribe(CH.notice) as Fn
 }
 
-contextBridge.exposeInMainWorld('tracebit', api)
+contextBridge.exposeInMainWorld('wirestoat', api)

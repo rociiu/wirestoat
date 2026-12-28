@@ -102,7 +102,7 @@ export function DashboardView() {
   }, [findings])
 
   const importOpenApi = () =>
-    void window.tracebit.replay
+    void window.wirestoat.replay
       .importOpenApi()
       .then((res) => {
         if (!res) return
@@ -157,7 +157,7 @@ export function DashboardView() {
                 </button>
               )}
             </div>
-            <h1 title={project?.name}>{project?.name || 'Tracebit Workbench'}</h1>
+            <h1 title={project?.name}>{project?.name || 'Wirestoat Workbench'}</h1>
           </div>
 
           <div className="dash-hero-actions">

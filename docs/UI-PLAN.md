@@ -1,4 +1,4 @@
-# Tracebit — UI plan
+# Wirestoat — UI plan
 
 How the features fit into the app without crowding it. For the current, checkable feature list see
 [IMPLEMENTED.md](IMPLEMENTED.md).
@@ -41,7 +41,7 @@ How the features fit into the app without crowding it. For the current, checkabl
 
 ## The browser is an integrated feature, not the whole app
 
-Tracebit launches workbench-first into the **Dashboard** with full-canvas security tools. The
+Wirestoat launches workbench-first into the **Dashboard** with full-canvas security tools. The
 embedded Chromium browser is an on-demand feature within the suite: summon it docked beside any tool
 (`⌘B`, right/left/top), expand it full-canvas (`⌘\\`), or pop it out into its own OS window — all
 without losing tab, history, cookie, or page state. **Intercept** and **Match & Replace** are

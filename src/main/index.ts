@@ -1,12 +1,12 @@
 import { app, BrowserWindow, dialog, shell } from 'electron'
 import { join } from 'node:path'
 import { Controller } from './controller'
-import { TracebitDb } from './db/database'
+import { WirestoatDb } from './db/database'
 import { registerIpc } from './ipc'
 import { installMenu } from './menu'
 
-if (process.env.TRACEBIT_USER_DATA) app.setPath('userData', process.env.TRACEBIT_USER_DATA)
-app.setName('Tracebit')
+if (process.env.WIRESTOAT_USER_DATA) app.setPath('userData', process.env.WIRESTOAT_USER_DATA)
+app.setName('Wirestoat')
 
 let controller: Controller | null = null
 
@@ -14,16 +14,16 @@ let controller: Controller | null = null
 const devIcon = app.isPackaged ? undefined : join(__dirname, '../../build/icon.png')
 
 function createWindow(): void {
+  const isMac = process.platform === 'darwin'
   const ui = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    title: 'Tracebit',
+    title: 'Wirestoat',
     icon: devIcon,
     backgroundColor: '#0f1115',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 14 },
+    ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 14 } } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -42,7 +42,7 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  const db = new TracebitDb(join(app.getPath('userData'), 'tracebit.db'))
+  const db = new WirestoatDb(join(app.getPath('userData'), 'wirestoat.db'))
   controller = new Controller(db, ui, undefined, join(app.getPath('userData'), 'ca'))
   registerIpc(ui, controller)
   const c = controller
@@ -61,7 +61,7 @@ function createWindow(): void {
 
   ui.webContents.once('did-finish-load', () => {
     c.ensureTab()
-    if (process.env.TRACEBIT_START_URL && c.tabs.activeTabId) c.tabs.navigate(c.tabs.activeTabId, process.env.TRACEBIT_START_URL)
+    if (process.env.WIRESTOAT_START_URL && c.tabs.activeTabId) c.tabs.navigate(c.tabs.activeTabId, process.env.WIRESTOAT_START_URL)
   })
 
   const loadShell = () => process.env.ELECTRON_RENDERER_URL
@@ -75,7 +75,7 @@ function createWindow(): void {
     c.tabs.setVisible(false)
     void dialog.showMessageBox(ui, {
       type: 'error',
-      message: 'Tracebit’s interface stopped unexpectedly.',
+      message: 'Wirestoat’s interface stopped unexpectedly.',
       detail: 'Reopen the interface to recover saved work. Unsaved changes may be lost.',
       buttons: ['Reopen interface', 'Quit'],
       cancelId: 1
@@ -86,7 +86,7 @@ function createWindow(): void {
     }).catch(error => {
       if (ui.isDestroyed()) return
       console.error('Unable to reopen interface', error)
-      dialog.showErrorBox('Unable to reopen Tracebit', 'Quit and reopen Tracebit to recover saved work.')
+      dialog.showErrorBox('Unable to reopen Wirestoat', 'Quit and reopen Wirestoat to recover saved work.')
     })
   })
   void loadShell()

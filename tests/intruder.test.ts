@@ -16,7 +16,7 @@ import {
   summarizeResults
 } from '../src/shared/intruder'
 import type { IntruderConfig, IntruderResult } from '../src/shared/types'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 
 const result = (over: Partial<IntruderResult>): IntruderResult => ({
   id: Math.random().toString(36),
@@ -175,7 +175,7 @@ describe('intruder run persistence', () => {
   const config: IntruderConfig = { rawTemplate: 'GET /?id=§1§ HTTP/1.1', baseUrl: 'https://h/', mode: 'sniper', lists: [['1', '2']], encode: true, delayMs: 0 }
 
   it('saves, lists, reloads and prunes runs per project', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const p = db.createProject('x')
     const run = db.saveIntruderRun({
       id: 'run1', projectId: p.id, replayId: null, name: 'orders', status: 'complete', config,
@@ -194,7 +194,7 @@ describe('intruder run persistence', () => {
   })
 
   it('cascades runs when the project is deleted', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const p = db.createProject('y')
     db.saveIntruderRun({ id: 'r', projectId: p.id, replayId: null, name: 'n', status: 'stopped', config, results: [result({ id: 'z' })] })
     db.removeProject(p.id)

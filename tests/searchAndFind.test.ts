@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { filterRequests } from '@shared/filter'
 import { findTextMatches, highlightSearchMatches } from '../src/renderer/src/lib/highlight'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import { makeRequest } from './helpers'
 
@@ -61,7 +61,7 @@ describe('In-pane Find helpers', () => {
 
 describe('Deep body search (Controller.searchBodies)', () => {
   it('searches request bodies, response bodies, and headers with where tags and higher limit', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
       const ctrl = new Controller(db, fakeUi)

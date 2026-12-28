@@ -7,7 +7,7 @@ import { observe } from '@shared/observations'
 import { parseCurl, parseHar } from '@shared/importExport'
 import type { NetworkRequest, ScopeRule } from '@shared/types'
 import { sendRequest } from '../src/main/replay/httpClient'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { makeRequest } from './helpers'
 
 const scopeRule = (pattern: string, kind: 'include' | 'exclude' = 'include'): ScopeRule => ({
@@ -292,7 +292,7 @@ describe('Phase 1 — HTTP transport (Host decoupling, redirects, binary, proxy,
   })
 
   it('persists appliedRules on replay attempts and network settings in SQLite', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const proj = db.createProject('Phase1')
     const replay = db.createReplay(proj.id, 'Test', { method: 'GET', url: 'https://example.com/', headers: [], body: '' })
     const attempt = db.addAttempt(replay.id, {

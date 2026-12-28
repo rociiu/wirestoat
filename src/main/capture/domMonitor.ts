@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import type { DomEventKind, DomMonitorEvent } from '@shared/types'
 import type { CdpTransport } from './cdp'
 
-const BINDING = '__tracebitDomMonitor'
+const BINDING = '__wirestoatDomMonitor'
 const MAX_EVENTS = 300
+const MAX_BINDING_PAYLOAD_CHARS = 8192
+const NOTIFY_THROTTLE_MS = 50
 
 /**
  * Opt-in passive page script that logs:
@@ -14,11 +16,11 @@ const MAX_EVENTS = 300
  * Strictly observational — never injects or alters application data.
  */
 const MONITOR_SCRIPT = `(() => {
-  if (window.__tracebitDomMonInstalled) { window.__tracebitDomMonActive = true; return; }
-  window.__tracebitDomMonInstalled = true;
-  window.__tracebitDomMonActive = true;
+  if (window.__wirestoatDomMonInstalled) { window.__wirestoatDomMonActive = true; return; }
+  window.__wirestoatDomMonInstalled = true;
+  window.__wirestoatDomMonActive = true;
   const send = (kind, subject, detail, flag, stack) => {
-    if (!window.__tracebitDomMonActive || typeof window.${BINDING} !== 'function') return;
+    if (!window.__wirestoatDomMonActive || typeof window.${BINDING} !== 'function') return;
     try {
       window.${BINDING}(JSON.stringify({ kind, subject, detail: String(detail ?? '').slice(0, 600), flag: flag || '', stack: String(stack ?? '').slice(0, 600) }));
     } catch {}
@@ -47,7 +49,7 @@ const MONITOR_SCRIPT = `(() => {
     return out;
   };
   const checkSink = (sinkName, val) => {
-    if (!window.__tracebitDomMonActive || typeof val !== 'string' || val.length < 4) return;
+    if (!window.__wirestoatDomMonActive || typeof val !== 'string' || val.length < 4) return;
     const sources = collectSources();
     for (const [src, needle] of sources) {
       if (val.includes(needle)) {
@@ -60,7 +62,7 @@ const MONITOR_SCRIPT = `(() => {
   // 1. Observe message listener registrations
   const origAdd = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function(type, listener, options) {
-    if (window.__tracebitDomMonActive && type === 'message' && typeof listener === 'function') {
+    if (window.__wirestoatDomMonActive && type === 'message' && typeof listener === 'function') {
       const src = Function.prototype.toString.call(listener);
       const hasOriginCheck = /\\.origin\\b/.test(src);
       send(
@@ -76,7 +78,7 @@ const MONITOR_SCRIPT = `(() => {
 
   // 2. Observe incoming postMessage events
   origAdd.call(window, 'message', (ev) => {
-    if (!window.__tracebitDomMonActive) return;
+    if (!window.__wirestoatDomMonActive) return;
     let preview = '';
     try { preview = typeof ev.data === 'string' ? ev.data : JSON.stringify(ev.data); } catch { preview = String(ev.data); }
     send('postMessage-event', ev.origin || '(empty origin)', preview, ev.source === window ? 'same-window' : 'cross-window', '');
@@ -113,11 +115,35 @@ export class DomMonitor {
   events: DomMonitorEvent[] = []
   private scriptId: string | null = null
   private bindingInstalled = false
+  private notifyTimer: NodeJS.Timeout | null = null
 
   constructor(
     private tabId: string,
     private onChange: () => void
   ) {}
+
+  private scheduleNotify(): void {
+    if (this.notifyTimer) return
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null
+      this.onChange()
+    }, NOTIFY_THROTTLE_MS)
+  }
+
+  private flushNotify(): void {
+    if (this.notifyTimer) {
+      clearTimeout(this.notifyTimer)
+      this.notifyTimer = null
+    }
+    this.onChange()
+  }
+
+  dispose(): void {
+    if (this.notifyTimer) {
+      clearTimeout(this.notifyTimer)
+      this.notifyTimer = null
+    }
+  }
 
   async setEnabled(cdp: CdpTransport, on: boolean): Promise<void> {
     if (on === this.enabled) return
@@ -137,13 +163,14 @@ export class DomMonitor {
         await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.scriptId }).catch(() => {})
         this.scriptId = null
       }
-      await cdp.send('Runtime.evaluate', { expression: 'window.__tracebitDomMonActive = false;', silent: true }).catch(() => {})
+      await cdp.send('Runtime.evaluate', { expression: 'window.__wirestoatDomMonActive = false;', silent: true }).catch(() => {})
     }
-    this.onChange()
+    this.flushNotify()
   }
 
   onBinding(params: { name?: string; payload?: string }): boolean {
     if (params.name !== BINDING || !this.enabled || typeof params.payload !== 'string') return false
+    if (params.payload.length > MAX_BINDING_PAYLOAD_CHARS) return true
     try {
       const p = JSON.parse(params.payload) as { kind?: DomEventKind; subject?: string; detail?: string; flag?: string; stack?: string }
       const kind: DomEventKind =
@@ -159,7 +186,7 @@ export class DomMonitor {
         ...(p.stack ? { stack: String(p.stack).slice(0, 600) } : {})
       }
       this.events = [ev, ...this.events].slice(0, MAX_EVENTS)
-      this.onChange()
+      this.scheduleNotify()
       return true
     } catch {
       return true
@@ -168,6 +195,6 @@ export class DomMonitor {
 
   clear(): void {
     this.events = []
-    this.onChange()
+    this.flushNotify()
   }
 }

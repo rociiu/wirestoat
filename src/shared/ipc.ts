@@ -59,7 +59,7 @@ export interface Bounds {
 }
 
 /** The complete, minimal surface the renderer may call on the main process. */
-export interface TracebitApi {
+export interface WirestoatApi {
   app: {
     snapshot(): Promise<AppSnapshot>
   }
@@ -331,23 +331,23 @@ export type ShortcutName =
   | 'newProject'
 
 export const CH = {
-  invoke: 'tracebit:invoke',
-  send: 'tracebit:send',
-  tabs: 'tracebit:tabs',
-  traffic: 'tracebit:traffic',
-  shortcut: 'tracebit:shortcut',
-  decoder: 'tracebit:decoder',
-  ws: 'tracebit:ws',
-  wsClient: 'tracebit:wsClient',
-  intruder: 'tracebit:intruder',
-  intercept: 'tracebit:intercept',
-  sequence: 'tracebit:sequence',
-  authz: 'tracebit:authz',
-  domMonitor: 'tracebit:domMonitor',
-  oast: 'tracebit:oast',
-  proxy: 'tracebit:proxy',
-  authPrompt: 'tracebit:authPrompt',
-  notice: 'tracebit:notice'
+  invoke: 'wirestoat:invoke',
+  send: 'wirestoat:send',
+  tabs: 'wirestoat:tabs',
+  traffic: 'wirestoat:traffic',
+  shortcut: 'wirestoat:shortcut',
+  decoder: 'wirestoat:decoder',
+  ws: 'wirestoat:ws',
+  wsClient: 'wirestoat:wsClient',
+  intruder: 'wirestoat:intruder',
+  intercept: 'wirestoat:intercept',
+  sequence: 'wirestoat:sequence',
+  authz: 'wirestoat:authz',
+  domMonitor: 'wirestoat:domMonitor',
+  oast: 'wirestoat:oast',
+  proxy: 'wirestoat:proxy',
+  authPrompt: 'wirestoat:authPrompt',
+  notice: 'wirestoat:notice'
 } as const
 
 /** Request/response methods exposed through the preload bridge (allow-list). */

@@ -47,7 +47,7 @@ registerFlusher(async () => {
     persistTimers.delete(id)
     pendingDrafts.delete(id)
   }
-  await Promise.allSettled(entries.map(([id, request]) => window.tracebit.replay.update(id, { request })))
+  await Promise.allSettled(entries.map(([id, request]) => window.wirestoat.replay.update(id, { request })))
 })
 
 function patch(items: ReplayItem[], id: string, fn: (i: ReplayItem) => Partial<ReplayItem>): ReplayItem[] {
@@ -81,7 +81,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     clearTimeout(persistTimers.get(id))
     persistTimers.delete(id)
     pendingDrafts.delete(id)
-    void window.tracebit.replay.remove(id)
+    void window.wirestoat.replay.remove(id)
     set((s) => {
       const items = s.items.filter((i) => i.replay.id !== id)
       return { items, activeId: s.activeId === id ? (items[items.length - 1]?.replay.id ?? null) : s.activeId }
@@ -100,14 +100,14 @@ export const useReplay = create<ReplayState>((set, get) => ({
       setTimeout(() => {
         persistTimers.delete(id)
         pendingDrafts.delete(id)
-        void window.tracebit.replay.update(id, { request: draft })
+        void window.wirestoat.replay.update(id, { request: draft })
       }, 500)
     )
   },
 
   rename: (id, name) => {
     set((s) => ({ items: patch(s.items, id, (i) => ({ replay: { ...i.replay, name } })) }))
-    void window.tracebit.replay.update(id, { name })
+    void window.wirestoat.replay.update(id, { name })
   },
 
   send: async (id) => {
@@ -119,7 +119,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     pendingDrafts.delete(id)
     set((s) => ({ items: patch(s.items, id, () => ({ sending: true })) }))
     try {
-      const attempt = await window.tracebit.replay.send(id, item.draft)
+      const attempt = await window.wirestoat.replay.send(id, item.draft)
       if (!isCurrentProject(gen)) return
       set((s) => ({
         items: patch(s.items, id, (i) => ({ attempts: [...i.attempts, attempt], selectedAttemptId: attempt.id, sending: false }))
@@ -140,7 +140,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     pendingDrafts.delete(id)
     set((s) => ({ items: patch(s.items, id, () => ({ sending: true })) }))
     try {
-      const attempts = await window.tracebit.replay.sendParallel(id, item.draft, count)
+      const attempts = await window.wirestoat.replay.sendParallel(id, item.draft, count)
       if (!isCurrentProject(gen)) return
       set((s) => ({
         items: patch(s.items, id, (i) => ({
@@ -161,7 +161,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
   },
 
   cancel: (id) => {
-    void window.tracebit.replay.cancel(id)
+    void window.wirestoat.replay.cancel(id)
   },
 
   sendAs: async (id, targets) => {
@@ -173,7 +173,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     pendingDrafts.delete(id)
     set((s) => ({ items: patch(s.items, id, () => ({ sending: true })) }))
     try {
-      const attempts = await window.tracebit.replay.sendAs(id, item.draft, targets)
+      const attempts = await window.wirestoat.replay.sendAs(id, item.draft, targets)
       if (!isCurrentProject(gen)) return false
       set((s) => ({
         items: patch(s.items, id, (i) => ({ attempts: [...i.attempts, ...attempts], selectedAttemptId: attempts[0]?.id ?? i.selectedAttemptId, sending: false }))
@@ -203,13 +203,13 @@ export const useReplay = create<ReplayState>((set, get) => ({
           : { selectedAttemptId: attemptId, draft: attempt.request, restoreSeq: i.restoreSeq + 1 }
       )
     }))
-    if (!attempt.identity) void window.tracebit.replay.update(id, { request: attempt.request })
+    if (!attempt.identity) void window.wirestoat.replay.update(id, { request: attempt.request })
   }
 }))
 
 async function loadAttempts(id: string): Promise<ReplayAttempt[]> {
   const generation = projectGeneration()
-  const attempts = await window.tracebit.replay.attempts(id)
+  const attempts = await window.wirestoat.replay.attempts(id)
   if (!isCurrentProject(generation)) return []
   useReplay.setState((s) => ({
     items: patch(s.items, id, () => ({ attempts, loaded: true, selectedAttemptId: attempts[attempts.length - 1]?.id ?? null }))
@@ -227,7 +227,7 @@ export async function ensureAttemptsLoaded(id: string): Promise<ReplayAttempt[]>
 /** Create a Replay from a captured request and show it. */
 export async function sendToReplay(requestId: string): Promise<string | null> {
   try {
-    const replay = await window.tracebit.replay.create({ fromRequestId: requestId })
+    const replay = await window.wirestoat.replay.create({ fromRequestId: requestId })
     useReplay.getState().add(replay)
     useUi.getState().showWorkspace('replay', 'requests')
     return replay.id
@@ -256,7 +256,7 @@ export async function replayAsFromRequest(requestId: string): Promise<void> {
 /** Promote a concrete request (e.g. one Intruder result) into a persistent Replay tab. */
 export async function createReplayFrom(request: ReplayRequestSnapshot, name?: string): Promise<ReplayRequest | null> {
   try {
-    const replay = await window.tracebit.replay.create({ request, name })
+    const replay = await window.wirestoat.replay.create({ request, name })
     useReplay.getState().add(replay)
     useUi.getState().showWorkspace('replay', 'requests')
     return replay
@@ -268,7 +268,7 @@ export async function createReplayFrom(request: ReplayRequestSnapshot, name?: st
 
 export async function newBlankReplay(): Promise<ReplayRequest | null> {
   try {
-    const replay = await window.tracebit.replay.create({ request: { method: 'GET', url: 'https://', headers: [], body: '' }, name: 'New request' })
+    const replay = await window.wirestoat.replay.create({ request: { method: 'GET', url: 'https://', headers: [], body: '' }, name: 'New request' })
     useReplay.getState().add(replay)
     useUi.getState().showWorkspace('replay', 'requests')
     return replay

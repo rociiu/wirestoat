@@ -98,7 +98,7 @@ export function parseMultipart(body: string, contentType: string | undefined): M
 /** Build a valid RFC 7578 CRLF `multipart/form-data` body (supports binary file parts via `base64`). */
 export function buildMultipart(
   parts: MultipartPart[],
-  boundary = '----TracebitFormBoundary7MA4YWxkTrZu0gW'
+  boundary = '----WirestoatFormBoundary7MA4YWxkTrZu0gW'
 ): { contentType: string; body: string; bodyBase64?: string } {
   const chunks: Uint8Array[] = []
   let hasBinary = false
@@ -180,11 +180,11 @@ export function formatHexDump(
 /**
  * Wrap untrusted HTML with an offline-only CSP meta tag for rendering inside `<iframe sandbox="">`.
  * Scripts, forms, popups, same-origin access, and external network fetches are all disabled.
+ * Emits the CSP `<meta>` ahead of all untrusted bytes so HTML comments (`<!--<head>-->`) or raw-text
+ * tags cannot trap or suppress the policy.
  */
 export function sandboxHtmlPreview(html: string): string {
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">`
-  if (/<head\b[^>]*>/i.test(html)) {
-    return html.replace(/<head\b[^>]*>/i, (m) => `${m}${cspMeta}`)
-  }
-  return `<!doctype html><html><head><meta charset="utf-8">${cspMeta}</head><body>${html}</body></html>`
+  const body = html.replace(/^\uFEFF?\s*<!doctype[^>]*>/i, '')
+  return `<!doctype html><meta charset="utf-8">${cspMeta}${body}`
 }

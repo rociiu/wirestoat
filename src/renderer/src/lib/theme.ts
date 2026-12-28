@@ -1,6 +1,6 @@
 export type ThemeMode = 'dark' | 'light' | 'system'
 
-const THEME_KEY = 'tracebit.theme'
+const THEME_KEY = 'wirestoat.theme'
 
 export function loadTheme(): ThemeMode {
   try {
@@ -44,7 +44,7 @@ export type Density = 'compact' | 'comfortable'
 
 export function loadDensity(): Density {
   try {
-    return localStorage.getItem('tracebit.density') === 'comfortable' ? 'comfortable' : 'compact'
+    return localStorage.getItem('wirestoat.density') === 'comfortable' ? 'comfortable' : 'compact'
   } catch {
     return 'compact'
   }
@@ -53,7 +53,7 @@ export function loadDensity(): Density {
 export function applyDensity(density: Density): void {
   document.documentElement.dataset.density = density
   try {
-    localStorage.setItem('tracebit.density', density)
+    localStorage.setItem('wirestoat.density', density)
   } catch {
     // The selection still applies to this window.
   }

@@ -47,11 +47,11 @@ export function App() {
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
-    return startLoad(() => window.tracebit.app.snapshot(), applyAppSnapshot, () => setFailed(true))
+    return startLoad(() => window.wirestoat.app.snapshot(), applyAppSnapshot, () => setFailed(true))
   }, [attempt])
 
   useEffect(() => {
-    const api = window.tracebit
+    const api = window.wirestoat
     const { setTabs, openDialog } = useUi.getState()
     void api.intercept.state().then((s) => useIntercept.getState()._apply(s))
     void api.authz.state().then((s) => useAuthz.getState()._apply(s))
@@ -105,8 +105,8 @@ export function App() {
           <Logo size={40} />
           {failed ? (
             <>
-              <h1 role="alert">Tracebit couldn’t open your project</h1>
-              <p>Try again. If the problem continues, quit and reopen Tracebit.</p>
+              <h1 role="alert">Wirestoat couldn’t open your project</h1>
+              <p>Try again. If the problem continues, quit and reopen Wirestoat.</p>
               <button className="btn primary" autoFocus onClick={() => {
                 setFailed(false)
                 setAttempt((value) => value + 1)

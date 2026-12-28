@@ -221,7 +221,7 @@ function harResourceType(entry: Record<string, unknown>, mime: string): Resource
 }
 
 /**
- * Import a HAR 1.2 JSON object into Tracebit NetworkRequest records + cached response bodies.
+ * Import a HAR 1.2 JSON object into Wirestoat NetworkRequest records + cached response bodies.
  */
 export function parseHar(
   input: unknown,
@@ -355,12 +355,12 @@ function parseResponseCookiesForHar(headers: Header[]): Array<{ name: string; va
 }
 
 /**
- * Serialize captured Tracebit NetworkRequests (and optional response bodies) to a standard HAR 1.2 object.
+ * Serialize captured Wirestoat NetworkRequests (and optional response bodies) to a standard HAR 1.2 object.
  */
 export function buildHar(
   requests: NetworkRequest[],
   getBody: (requestId: string) => BodyResult | undefined,
-  creator: { name: string; version: string } = { name: 'Tracebit', version: '0.1.0' }
+  creator: { name: string; version: string } = { name: 'Wirestoat', version: '0.1.0' }
 ): { log: { version: '1.2'; creator: { name: string; version: string }; entries: Array<Record<string, unknown>> } } {
   const entries = requests.map((req) => {
     const body = getBody(req.id)

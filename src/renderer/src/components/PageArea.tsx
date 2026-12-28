@@ -25,7 +25,7 @@ export function PageArea({ hidden }: { hidden: boolean }) {
       cancelAnimationFrame(raf)
       raf = requestAnimationFrame(() => {
         const r = el.getBoundingClientRect()
-        window.tracebit.layout.setPageBounds({ x: r.left, y: r.top, width: r.width, height: r.height })
+        window.wirestoat.layout.setPageBounds({ x: r.left, y: r.top, width: r.width, height: r.height })
       })
     }
     report()
@@ -40,7 +40,7 @@ export function PageArea({ hidden }: { hidden: boolean }) {
   }, [browserDock, browserFraction, workspaceTab, sidebarCollapsed, hidden, browserDetached])
 
   useEffect(() => {
-    window.tracebit.layout.setPageVisible(overlays === 0 && !hidden)
+    window.wirestoat.layout.setPageVisible(overlays === 0 && !hidden)
   }, [overlays, hidden])
 
   const blank = !tab || tab.url === 'about:blank'

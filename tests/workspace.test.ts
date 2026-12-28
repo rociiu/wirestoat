@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Workspace } from '../src/main/workspace'
 
-const make = () => new Workspace(new TracebitDb(':memory:'))
+const make = () => new Workspace(new WirestoatDb(':memory:'))
 
 describe('Workspace', () => {
   it('bootstraps a first project with a Default session', () => {
@@ -13,7 +13,7 @@ describe('Workspace', () => {
   })
 
   it('reopens the last project and keeps projects isolated', () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     const w = new Workspace(db)
     const first = w.project.id
     w.addScope('*.example.com', 'include')

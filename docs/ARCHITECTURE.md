@@ -1,6 +1,6 @@
-# Tracebit architecture
+# Wirestoat architecture
 
-Tracebit is a local-first Electron security workbench whose central idea is that the embedded browser
+Wirestoat is a local-first Electron security workbench whose central idea is that the embedded browser
 **is** part of the testing engine: it joins browser context (tab, identity, DOM interaction, storage,
 OAuth popups) with network context (request, response, initiator, timing) — and unifies both CDP
 capture and an optional local HTTP/HTTPS/WebSocket proxy into one pipeline.
@@ -8,7 +8,7 @@ capture and an optional local HTTP/HTTPS/WebSocket proxy into one pipeline.
 ```
 ┌────────────────────────────── main process (Node) ──────────────────────────────┐
 │                                                                                 │
-│  Controller ── Workspace ── TracebitDb (node:sqlite, 16 tables + meta)          │
+│  Controller ── Workspace ── WirestoatDb (node:sqlite, 16 tables + meta)          │
 │      │              projects · sessions · scope                                 │
 │      │                                                                          │
 │      ├── TabManager ── WebContentsView per tab + OAuth/SSO popups               │
@@ -35,7 +35,7 @@ capture and an optional local HTTP/HTTPS/WebSocket proxy into one pipeline.
 ## Process and window model
 
 * **UI window** — a `BrowserWindow` loading the React app with `contextIsolation`, `sandbox` and a
-  preload that exposes `window.tracebit`, generated from the allow-lists in `src/shared/ipc.ts`.
+  preload that exposes `window.wirestoat`, generated from the allow-lists in `src/shared/ipc.ts`.
   If the shell renderer crashes (`render-process-gone`), the main process prompts to reopen the UI
   and recover saved SQLite work.
 * **Tab pages** — one `WebContentsView` per browser tab, added as a child view of the UI window and
@@ -43,7 +43,7 @@ capture and an optional local HTTP/HTTPS/WebSocket proxy into one pipeline.
   (`layout.setPageBounds`); it never touches page content. Only the active tab's view is attached.
   Overlays (menus, dialogs, auth prompts) hide the native view while open, because native views sit
   above HTML.
-* A blank tab defers page boot until navigation and hides its view so Tracebit's start screen shows
+* A blank tab defers page boot until navigation and hides its view so Wirestoat's start screen shows
   through.
 * **OAuth/SSO popups** — `window.open` on `http(s):` URLs opens a hardened child `BrowserWindow`
   sharing the opener tab's session partition (preserving `window.opener` and `postMessage` flows),
@@ -63,13 +63,14 @@ capture and an optional local HTTP/HTTPS/WebSocket proxy into one pipeline.
 
 | Boundary | Enforcement |
 |---|---|
-| Page → Tracebit APIs | Tab `WebContentsView` and popup `BrowserWindow`: `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, `webSecurity:true`, `allowRunningInsecureContent:false`, `safeDialogs:true`, **no preload**. There is nothing to call. |
+| Page → Wirestoat APIs | Tab `WebContentsView` and popup `BrowserWindow` (including nested popups): `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, `webSecurity:true`, `allowRunningInsecureContent:false`, `safeDialogs:true`, **no preload**, plus `will-navigate` scheme restrictions on popups. There is nothing to call. |
 | Page → privileged IPC | Pages have no `ipcRenderer`. Additionally `ipcMain` handlers verify `event.sender === uiWindow.webContents && senderFrame === mainFrame`, and dispatch only names in `INVOKE_METHODS` / `SEND_METHODS`. |
 | Page permissions | Per-session handlers (`src/main/browser/security.ts`) deny everything except `fullscreen` and `clipboard-sanitized-write`. |
 | Page → UI navigation | UI `will-navigate` is prevented; UI `window.open` opens external `http(s):` links via OS shell and denies everything else. |
-| Untrusted content in the UI | Bodies/headers render as escaped text (highlight.js escapes; plain/find fallback escapes). Images use validated `data:` URLs. Favicons are fetched by the main process inside the tab's session and handed over as `data:` URLs. Optional HTML response previews render inside `<iframe sandbox="">` with an injected offline-only CSP (`default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:`). Standalone HTML engagement reports escape every analyst and captured string and validate screenshot data URLs. Production UI CSP (injected in `electron.vite.config.ts`): `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'`. |
-| Instrumentation visibility | The interaction tracker runs in a CDP **isolated world** (suppressing sensitive form values): page scripts cannot see, call or tamper with it. The optional **DOM & `postMessage` Monitor** (`domMonitor.ts`) is strictly opt-in per tab and disabled by default because observing main-world sinks requires main-world hooks. |
-| Session isolation & TLS | Each Tracebit identity is an Electron partition (`persist:tracebit-<id>`, or an in-memory `tracebit-eph-<id>` partition when ephemeral): separate cookies, storage, cache, and custom User-Agent override. Deleting or clearing a session wipes its data, and ephemeral credentials are never persisted to SQLite. Session-level `setCertificateVerifyProc` enforces standard Chromium TLS verification unless the user explicitly trusts a host (`allowCertHost`) or enables project-wide `ignoreTlsErrors`. |
+| Untrusted content in the UI | Bodies/headers render as escaped text (highlight.js escapes; plain/find fallback escapes). Images use validated `data:` URLs. Favicons are fetched by the main process inside the tab's session and handed over as `data:` URLs. Optional HTML response previews render inside `<iframe sandbox="">` with an offline-only CSP (`default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:`) prepended ahead of all untrusted bytes so HTML comments cannot suppress it. Standalone HTML engagement reports escape every analyst and captured string and validate screenshot data URLs. Production UI CSP (injected in `electron.vite.config.ts`): `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'`. |
+| Instrumentation visibility | The interaction tracker runs in a CDP **isolated world** (suppressing sensitive form values): page scripts cannot see, call or tamper with it. The optional **DOM & `postMessage` Monitor** (`domMonitor.ts`) is strictly opt-in per tab, disabled by default, caps binding payload length, and throttles IPC notifications. |
+| Project import/export & local CA | Portable `.wirestoat.json` exports exclude `identity_auth`, `upstreamProxy`, mTLS cert/key paths & passphrases, and OAST `authHeader`; imports also clear `upstreamProxy`, `ignoreTlsErrors`, mTLS paths/passphrases, disable active Auto-Authz/OAST polling, and validate screenshot data URLs. The local proxy CA directory and private key are restricted to `0700`/`0600` on POSIX systems, and cached host leaf certs are bounded. |
+| Session isolation & TLS | Each Wirestoat identity is an Electron partition (`persist:wirestoat-<id>`, or an in-memory `wirestoat-eph-<id>` partition when ephemeral): separate cookies, storage, cache, and custom User-Agent override. Deleting or clearing a session wipes its data, and ephemeral credentials are never persisted to SQLite. Session-level `setCertificateVerifyProc` enforces standard Chromium TLS verification unless the user explicitly trusts a host (`allowCertHost`) or enables project-wide `ignoreTlsErrors`. |
 | Downloads & HTTP auth | Each partition attaches `will-download` (prompting via native Save dialog in the Downloads folder and emitting completion notices) and `login` (opening an in-app modal prompt via `CH.authPrompt` / `browser.respondAuth`, cancelling cleanly on dismiss or tab close). |
 
 ## Data flow: capture & proxy
@@ -113,7 +114,7 @@ passive observation of `postMessage` listener registrations (`.origin` check heu
 
 ## Data model & SQLite schema (`src/shared/types.ts`, `src/main/db/database.ts`)
 
-Everything crossing IPC is plain JSON. `TracebitDb` runs on Node's built-in `node:sqlite` (WAL mode,
+Everything crossing IPC is plain JSON. `WirestoatDb` runs on Node's built-in `node:sqlite` (WAL mode,
 foreign keys with cascade, additive `CREATE TABLE IF NOT EXISTS` + `migrate()` column additions).
 
 * **16 tables**:
@@ -238,14 +239,15 @@ persists entries to `authz_entries`.
   full-project engagement reports (**Export All…** → severity-sorted Markdown bundle + standalone
   escaped printable HTML report).
 * **Import / Export (`shared/transfer.ts`, `shared/importExport.ts`, `shared/openapi.ts`)**:
-  Portable `.tracebit.json` project round-trip (regenerating all IDs and stripping `identity_auth`,
-  OAST `authHeader`, and mTLS `clientCertPassphrase`), HAR 1.2 import & export, cURL import/export,
-  and OpenAPI 3.x / Swagger 2.0 import into Repeater.
+  Portable `.wirestoat.json` project round-trip (regenerating all IDs, excluding `identity_auth`,
+  `upstreamProxy`, mTLS cert/key paths & passphrases, and OAST `authHeader`, and resetting active
+  Auto-Authz/OAST polling and `ignoreTlsErrors` on import), HAR 1.2 import & export, cURL
+  import/export, and OpenAPI 3.x / Swagger 2.0 import into Repeater.
 
 ## Testing
 
-* **Unit & loopback suite (`npm test`)**: 51 Vitest files (270 tests) covering all `src/shared/*` pure
-  modules, `NetworkRecorder`, `TrafficStore`, `TabCapture`, `TabManager`, `TracebitDb`, `Workspace`,
+* **Unit & loopback suite (`npm test`)**: 52 Vitest files (275 tests) covering all `src/shared/*` pure
+  modules, `NetworkRecorder`, `TrafficStore`, `TabCapture`, `TabManager`, `WirestoatDb`, `Workspace`,
   `httpClient` (HTTP/1.1, HTTP/2, raw wire, redirects, proxies, mTLS, body limits), `LocalProxyServer`
   (MITM, Intercept, live rules, WebSocket framing, upstream proxy), `InteractshClient`, JWT crypto,
   HAR import/export, reporting/redaction, and all audit regressions.

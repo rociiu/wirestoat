@@ -44,7 +44,7 @@ export const useAuthz = create<AuthzStore>((set, get) => ({
 
   load: async () => {
     const gen = projectGeneration()
-    const state = await run(gen, window.tracebit.authz.state())
+    const state = await run(gen, window.wirestoat.authz.state())
     if (state) get()._apply(state)
   },
 
@@ -52,14 +52,14 @@ export const useAuthz = create<AuthzStore>((set, get) => ({
 
   setConfig: async (patch) => {
     const gen = projectGeneration()
-    const state = await run(gen, window.tracebit.authz.setConfig(patch))
+    const state = await run(gen, window.wirestoat.authz.setConfig(patch))
     if (state) get()._apply(state)
   },
 
   toggle: async () => {
     const gen = projectGeneration()
     const next = !get().config.enabled
-    const state = await run(gen, window.tracebit.authz.setConfig({ enabled: next }))
+    const state = await run(gen, window.wirestoat.authz.setConfig({ enabled: next }))
     if (state) {
       get()._apply(state)
       useUi.getState().notify(state.config.enabled ? 'Auto-Authz enabled: testing in-scope requests in background' : 'Auto-Authz paused')
@@ -68,18 +68,18 @@ export const useAuthz = create<AuthzStore>((set, get) => ({
 
   clear: async () => {
     const gen = projectGeneration()
-    const state = await run(gen, window.tracebit.authz.clear())
+    const state = await run(gen, window.wirestoat.authz.clear())
     if (state) get()._apply(state)
   },
 
   retest: async (entryId) => {
     const gen = projectGeneration()
-    await run(gen, window.tracebit.authz.retest(entryId))
+    await run(gen, window.wirestoat.authz.retest(entryId))
   },
 
   testRequest: async (requestId) => {
     const gen = projectGeneration()
-    const ok = await run(gen, window.tracebit.authz.testRequest(requestId))
+    const ok = await run(gen, window.wirestoat.authz.testRequest(requestId))
     if (ok) useUi.getState().notify('Queued request for Auto-Authz testing')
   },
 

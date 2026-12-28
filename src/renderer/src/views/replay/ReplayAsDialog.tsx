@@ -51,7 +51,7 @@ export function ReplayAsDialog({ replayId }: { replayId: string }) {
 
   useEffect(() => {
     let live = true
-    void window.tracebit.identity.preview(url).then((p) => live && setPreview(p))
+    void window.wirestoat.identity.preview(url).then((p) => live && setPreview(p))
     return () => {
       live = false
     }

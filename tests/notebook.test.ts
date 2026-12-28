@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { findingToMarkdown } from '@shared/notebook'
 import { WsFrameStore } from '../src/main/capture/wsStore'
 import { NetworkRecorder } from '../src/main/capture/recorder'
 import type { WsFrame } from '@shared/types'
 
-let db: TracebitDb
+let db: WirestoatDb
 beforeEach(() => {
-  db = new TracebitDb(':memory:')
+  db = new WirestoatDb(':memory:')
 })
 
 describe('findings', () => {

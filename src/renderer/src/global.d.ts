@@ -1,8 +1,8 @@
-import type { TracebitApi } from '@shared/ipc'
+import type { WirestoatApi } from '@shared/ipc'
 
 declare global {
   interface Window {
-    tracebit: TracebitApi
+    wirestoat: WirestoatApi
   }
 }
 export {}

@@ -855,7 +855,7 @@ async function sendRawHttp1Once(
 }
 
 /**
- * Tracebit's own HTTP client for Replay, Replay As, Intruder, and Automate.
+ * Wirestoat's own HTTP client for Replay, Replay As, Intruder, and Automate.
  * Low-level and explicit: sends the exact headers given, supports decoupled
  * target host/port (for Host-header / vhost testing), optional TLS bypass,
  * optional redirect following, HTTP/2 over TLS, binary bodies, and HTTP/SOCKS5

@@ -141,7 +141,7 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
     setBusy(true)
     try {
       await flushDrafts()
-      const res = await window.tracebit.notebook.exportBundle(f.id, { redact })
+      const res = await window.wirestoat.notebook.exportBundle(f.id, { redact })
       if (res) {
         notify(`Exported ${res.files.length} file(s) to ${res.dir}`, 'success')
         onClose()
@@ -223,7 +223,7 @@ function ExportAllReportDialog({ findings, onClose }: { findings: Finding[]; onC
     setBusy(format)
     try {
       await flushDrafts()
-      const res = await window.tracebit.notebook.exportAll({ redact, format, includeClosed })
+      const res = await window.wirestoat.notebook.exportAll({ redact, format, includeClosed })
       if (res) {
         notify(`Exported ${res.count} finding${res.count === 1 ? '' : 's'} to ${res.path}`, 'success')
         onClose()
@@ -355,7 +355,7 @@ function FindingDetail({ f }: { f: Finding }) {
   const screenshot = async () => {
     if (!tab) return notify('Open a web page to take a screenshot', 'warning')
     try {
-      const shot = await window.tracebit.notebook.screenshot(tab.id)
+      const shot = await window.wirestoat.notebook.screenshot(tab.id)
       if (!shot) return notify('Open a web page to take a screenshot', 'warning')
       await addEvidence(f.id, { kind: 'screenshot', dataUrl: shot.dataUrl, url: shot.url, summary: tab.title || shot.url })
       notify('Screenshot added', 'success')
@@ -493,7 +493,7 @@ function FindingDetail({ f }: { f: Finding }) {
             <span className="ev-kind">{evidenceLabel(e)}</span>
             {e.kind === 'screenshot' ? (
               <button className="ev-shot" onClick={() => setViewing(e)} title="View screenshot">
-                <img src={e.dataUrl} alt="" />
+                {/^data:image\/(jpeg|png);base64,/i.test(e.dataUrl) && <img src={e.dataUrl} alt="" />}
                 <span className="ev-summary">{e.summary}</span>
               </button>
             ) : (
@@ -600,7 +600,7 @@ function Lightbox({ shot, onClose }: { shot: { dataUrl: string; url: string }; o
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <figure className="lightbox" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Image preview">
-        <img src={shot.dataUrl} alt="" />
+        {/^data:image\/(jpeg|png);base64,/i.test(shot.dataUrl) && <img src={shot.dataUrl} alt="" />}
         <figcaption className="muted small mono">{shot.url}</figcaption>
       </figure>
     </div>

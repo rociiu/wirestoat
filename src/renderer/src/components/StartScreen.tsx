@@ -25,7 +25,7 @@ export function StartScreen() {
   )
 
   const navigate = (url: string) => {
-    if (tab) void window.tracebit.tab.navigate(tab.id, url)
+    if (tab) void window.wirestoat.tab.navigate(tab.id, url)
   }
 
   return (

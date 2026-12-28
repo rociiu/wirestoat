@@ -7,7 +7,7 @@ import type { Finding } from '@shared/types'
 export async function publishBundle(parentDir: string, f: Finding, redact = true) {
   await mkdir(parentDir, { recursive: true })
   // Stage on the destination filesystem so the final rename publishes all files together.
-  const staging = await mkdtemp(join(parentDir, '.tracebit-'))
+  const staging = await mkdtemp(join(parentDir, '.wirestoat-'))
   try {
     const slug = f.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'finding'
     const bundleDir = join(parentDir, `${slug}-report-${randomUUID()}`)
@@ -47,7 +47,7 @@ export async function publishProjectBundle(
   opts?: { redact?: boolean; includeClosed?: boolean; scopePatterns?: string[] }
 ): Promise<{ path: string; files: string[]; count: number }> {
   await mkdir(parentDir, { recursive: true })
-  const staging = await mkdtemp(join(parentDir, '.tracebit-'))
+  const staging = await mkdtemp(join(parentDir, '.wirestoat-'))
   const redact = opts?.redact !== false
   const includeClosed = opts?.includeClosed !== false
   const ordered = sortFindingsBySeverity(

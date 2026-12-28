@@ -17,7 +17,7 @@ interface NotesState {
 }
 
 const enqueue = draftQueue<{ title?: string; body?: string }>(async (id, patch) => {
-  const saved = await window.tracebit.notes.update(id, patch)
+  const saved = await window.wirestoat.notes.update(id, patch)
   // A save can finish after further typing or link edits. Only accept its timestamp.
   if (saved) useNotes.setState(state => {
     const current = state.notes.find(n => n.id === id && n.projectId === saved.projectId)
@@ -45,7 +45,7 @@ export const useNotes = create<NotesState>((set, get) => ({
     })
   },
   create: async (title, links) => {
-    const n = await window.tracebit.notes.create(title, links)
+    const n = await window.wirestoat.notes.create(title, links)
     get().put(n)
     if (n.projectId === useUi.getState().project?.id) set({ selectedId: n.id })
     return n
@@ -55,13 +55,13 @@ export const useNotes = create<NotesState>((set, get) => ({
     const project = useUi.getState().project
     if (project) enqueue(project.id, id, patch)
   },
-  addLink: async (id, link) => get().put(await window.tracebit.notes.addLink(id, link)),
-  removeLink: async (id, linkId) => get().put(await window.tracebit.notes.removeLink(id, linkId)),
+  addLink: async (id, link) => get().put(await window.wirestoat.notes.addLink(id, link)),
+  removeLink: async (id, linkId) => get().put(await window.wirestoat.notes.removeLink(id, linkId)),
   remove: async (id) => {
     const project = useUi.getState().project
     if (project) enqueue.cancel(project.id, id)
     await flushDrafts()
-    await window.tracebit.notes.remove(id)
+    await window.wirestoat.notes.remove(id)
     set((s) => {
       const notes = s.notes.filter((n) => n.id !== id)
       return { notes, selectedId: s.selectedId === id ? (notes[0]?.id ?? null) : s.selectedId }

@@ -12,7 +12,7 @@ import {
 import { observe } from '../src/shared/observations'
 import { buildOastPayload, normalizePolledCallbacks, sanitizeOastConfig } from '../src/shared/oast'
 import { DomMonitor } from '../src/main/capture/domMonitor'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import { NodeHttpEngine } from '../src/main/replay/engine'
 import { makeRequest } from './helpers'
@@ -159,7 +159,7 @@ describe('Phase 4: GraphQL Workbench & Introspection', () => {
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const port = (server.address() as AddressInfo).port
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
       const ctrl = new Controller(db, fakeUi, new NodeHttpEngine())
@@ -219,7 +219,7 @@ describe('Phase 4: Passive Security Leads & Opt-In DOM Monitor', () => {
     const changed = vi.fn()
     const mon = new DomMonitor('tab-1', changed)
     expect(mon.enabled).toBe(false)
-    expect(mon.onBinding({ name: '__tracebitDomMonitor', payload: '{}' })).toBe(false)
+    expect(mon.onBinding({ name: '__wirestoatDomMonitor', payload: '{}' })).toBe(false)
 
     await mon.setEnabled(cdp as any, true)
     expect(mon.enabled).toBe(true)
@@ -227,7 +227,7 @@ describe('Phase 4: Passive Security Leads & Opt-In DOM Monitor', () => {
     expect(calls).toContain('Page.addScriptToEvaluateOnNewDocument')
 
     const handled = mon.onBinding({
-      name: '__tracebitDomMonitor',
+      name: '__wirestoatDomMonitor',
       payload: JSON.stringify({
         kind: 'postMessage-listener',
         subject: 'onMsg',
@@ -282,7 +282,7 @@ describe('Phase 4: BYO OAST / Webhook Poller & {{oast}} Correlation', () => {
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const port = (server.address() as AddressInfo).port
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
 
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }

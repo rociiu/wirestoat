@@ -13,7 +13,7 @@ import { useTraffic } from '@/traffic'
 import { useWs } from '@/wsStore'
 
 async function bodyOf(req: NetworkRequest): Promise<string> {
-  return req.postData ?? (req.hasPostData ? ((await window.tracebit.traffic.getPostData(req.id)) ?? '') : '')
+  return req.postData ?? (req.hasPostData ? ((await window.wirestoat.traffic.getPostData(req.id)) ?? '') : '')
 }
 
 export async function copyUrl(req: NetworkRequest): Promise<void> {
@@ -38,7 +38,7 @@ export async function copyFfuf(req: NetworkRequest): Promise<void> {
 
 export async function importHar(): Promise<void> {
   try {
-    const res = await window.tracebit.traffic.importHar()
+    const res = await window.wirestoat.traffic.importHar()
     if (res) useUi.getState().notify(`Imported ${res.count} request${res.count === 1 ? '' : 's'} from HAR`, 'success')
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
@@ -48,7 +48,7 @@ export async function importHar(): Promise<void> {
 
 export async function exportHar(requestIds?: string[]): Promise<void> {
   try {
-    const res = await window.tracebit.traffic.exportHar(requestIds ? { requestIds } : undefined)
+    const res = await window.wirestoat.traffic.exportHar(requestIds ? { requestIds } : undefined)
     if (res) useUi.getState().notify(`Exported ${res.count} request${res.count === 1 ? '' : 's'} to ${res.path}`, 'success')
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
@@ -78,7 +78,7 @@ export function filterByHost(req: NetworkRequest): void {
 export function clearTraffic(): void {
   const { allTabs, select } = useNet.getState()
   const id = allTabs ? undefined : activeTab(useUi.getState())?.id
-  void window.tracebit.traffic.clear(id).then(() => {
+  void window.wirestoat.traffic.clear(id).then(() => {
     useTraffic.getState().clear(id)
     clearBodyCaches()
     const { map } = useTraffic.getState()
@@ -114,7 +114,7 @@ export function revealRequest(req: NetworkRequest): void {
 /** Open a captured request's URL in a new tab with the same session (GET only; the browser re-sends it). */
 export function openInBrowser(req: NetworkRequest): void {
   const ui = useUi.getState()
-  void window.tracebit.tab.create({ url: req.url, sessionId: req.sessionId })
+  void window.wirestoat.tab.create({ url: req.url, sessionId: req.sessionId })
   if (!ui.browserDetached && ui.workspaceTab !== 'browser' && !ui.browserShown) ui.setLayout({ browserShown: true })
 }
 
@@ -128,12 +128,12 @@ export function filterBySite(req: NetworkRequest): void {
 export function openPageAs(sessionId: string): void {
   const tab = activeTab(useUi.getState())
   const url = tab && tab.url !== 'about:blank' ? tab.url : undefined
-  void window.tracebit.tab.create({ url, sessionId })
+  void window.wirestoat.tab.create({ url, sessionId })
 }
 
 export function setTabIdentity(sessionId: string): void {
   const tab = activeTab(useUi.getState())
-  if (tab) void window.tracebit.tab.setSession(tab.id, sessionId)
+  if (tab) void window.wirestoat.tab.setSession(tab.id, sessionId)
 }
 
 export function currentHost(): string | null {
@@ -148,5 +148,5 @@ export function currentHost(): string | null {
 
 export function addToScope(pattern: string): void {
   const { setScope, notify } = useUi.getState()
-  void window.tracebit.scope.add(pattern, 'include').then((rules) => (setScope(rules), notify(`${pattern} added to scope`)))
+  void window.wirestoat.scope.add(pattern, 'include').then((rules) => (setScope(rules), notify(`${pattern} added to scope`)))
 }

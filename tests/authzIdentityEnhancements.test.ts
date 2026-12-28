@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { authzDedupKey } from '@shared/authz'
 import { AuthTracker } from '../src/main/capture/authTracker'
-import { TracebitDb } from '../src/main/db/database'
+import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 
 vi.mock('electron', () => ({
@@ -53,7 +53,7 @@ describe('Auto-Authz GraphQL & RPC deduplication', () => {
 
 describe('Identity rename, clear, and manual auth credentials', () => {
   it('supports manual header set/remove in AuthTracker and persistence in SQLite', async () => {
-    const db = new TracebitDb(':memory:')
+    const db = new WirestoatDb(':memory:')
     try {
       const fakeUi: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
       const ctrl = new Controller(db, fakeUi)

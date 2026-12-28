@@ -14,10 +14,10 @@ interface Interaction {
 
 /** How long after a click/submit a script-initiated request is still attributed to it. */
 const WINDOW_MS = 1500
-const BINDING = '__tracebitInteraction'
+const BINDING = '__wirestoatInteraction'
 /** Process-wide, so ids stay unique when a tab is re-attached (e.g. after switching identity). */
 let interactionSeq = 0
-const WORLD = 'tracebit-interactions'
+const WORLD = 'wirestoat-interactions'
 
 /**
  * Runs in an isolated JS world inside the page (like a content script): it can

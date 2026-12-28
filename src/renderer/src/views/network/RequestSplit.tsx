@@ -15,8 +15,8 @@ import { Inspector } from './Inspector'
 import { RequestList } from './RequestList'
 import { openComparePicker } from '../compare/pickerStore'
 
-const INSPECTOR_H_KEY = 'tracebit.inspectorHeight'
-const INSPECTOR_W_KEY = 'tracebit.inspectorWidth'
+const INSPECTOR_H_KEY = 'wirestoat.inspectorHeight'
+const INSPECTOR_W_KEY = 'wirestoat.inspectorWidth'
 
 /** Every captured request of the selected site (all sites by default), in capture order. */
 export function useAllRequests(): NetworkRequest[] {
@@ -57,7 +57,7 @@ const TAG_COLORS: Array<{ id: RequestColorTag; label: string }> = [
 /** The same verbs on a request wherever it is listed. */
 export function requestMenuItems(r: NetworkRequest): MenuItem[] {
   const annotate = (patch: { color?: RequestColorTag | null; note?: string }) =>
-    void window.tracebit.traffic.setAnnotation(r.id, patch)
+    void window.wirestoat.traffic.setAnnotation(r.id, patch)
 
   return [
     { label: 'Send to Repeater', hint: '⇧⌘R', onClick: () => void sendToReplay(r.id) },

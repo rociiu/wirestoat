@@ -16,7 +16,7 @@ export const useRules = create<RulesState>((set, get) => ({
   load: async () => {
     const generation = projectGeneration()
     try {
-      const rules = await window.tracebit.rules.get()
+      const rules = await window.wirestoat.rules.get()
       if (isCurrentProject(generation)) set({ rules })
     } catch {
       /* ignore during boot */
@@ -27,7 +27,7 @@ export const useRules = create<RulesState>((set, get) => ({
     const prev = get().rules
     set({ rules })
     try {
-      const saved = await window.tracebit.rules.set(rules)
+      const saved = await window.wirestoat.rules.set(rules)
       if (isCurrentProject(generation)) {
         set({ rules: saved })
         useUi.getState().notify('Rules saved', 'success')
