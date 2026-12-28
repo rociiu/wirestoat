@@ -145,6 +145,8 @@ export interface TracebitApi {
     attempts(id: string): Promise<ReplayAttempt[]>
     /** Replay As: one attempt per identity (null = no credentials). */
     sendAs(id: string, request: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]>
+    /** Send `count` concurrent copies of a request in a synchronized parallel burst (in-scope only). */
+    sendParallel(id: string, request: ReplayRequestSnapshot, count: number): Promise<ReplayAttempt[]>
     /** Import OpenAPI 3.x / Swagger 2.0 JSON into Repeater tabs. */
     importOpenApi(): Promise<{ replays: ReplayRequest[] } | null>
   }
@@ -337,7 +339,7 @@ export const INVOKE_METHODS = [
   'graphql.introspect',
   'domMonitor.state', 'domMonitor.setEnabled', 'domMonitor.clear',
   'oast.state', 'oast.setConfig', 'oast.generate', 'oast.poll', 'oast.clear',
-  'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.cancel', 'replay.attempts', 'replay.sendAs', 'replay.importOpenApi',
+  'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.sendParallel', 'replay.cancel', 'replay.attempts', 'replay.sendAs', 'replay.importOpenApi',
   'intruder.start', 'intruder.stop', 'intruder.runs', 'intruder.run', 'intruder.deleteRun', 'intruder.loadListFile',
   'decoder.runStep', 'decoder.signJwtHs256', 'decoder.verifyJwtHs256',
   'wsClient.list', 'wsClient.frames', 'wsClient.connect', 'wsClient.send', 'wsClient.close',

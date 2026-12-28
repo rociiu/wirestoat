@@ -24,6 +24,8 @@ export interface IntruderDraft {
   showGrep: boolean
   encode: boolean
   delayMs: number
+  concurrency: number
+  parallelBurst: boolean
 }
 
 export const defaultIntruderDraft = (): IntruderDraft => ({
@@ -36,7 +38,9 @@ export const defaultIntruderDraft = (): IntruderDraft => ({
   grepExtract: [],
   showGrep: false,
   encode: true,
-  delayMs: 0
+  delayMs: 0,
+  concurrency: 5,
+  parallelBurst: false
 })
 
 let bufferedIntruderEvents: IntruderProgress[] = []
@@ -188,7 +192,9 @@ export const useIntruder = create<IntruderState>((set, get) => ({
         grepExtract: cfg.grepExtract ?? [],
         showGrep: (cfg.grepMatch?.length ?? 0) > 0 || (cfg.grepExtract?.length ?? 0) > 0,
         encode: cfg.encode,
-        delayMs: cfg.delayMs
+        delayMs: cfg.delayMs,
+        concurrency: cfg.concurrency ?? 1,
+        parallelBurst: !!cfg.parallelBurst
       }
       set({
         running: false,

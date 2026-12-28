@@ -22,7 +22,8 @@ const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 type RespTab = 'body' | 'headers' | 'raw' | 'sent'
 
 function RequestEditor({ item }: { item: ReplayItem }) {
-  const { setDraft, send, cancel } = useReplay()
+  const { setDraft, send, sendParallel, cancel } = useReplay()
+  const burstMenu = useMenu()
   const sequences = useSequences((s) => s.sequences)
   const d = item.draft
   const id = item.replay.id
@@ -95,9 +96,24 @@ function RequestEditor({ item }: { item: ReplayItem }) {
             <Icon name="stop" size={12} /> Stop
           </button>
         ) : (
-          <button className="btn primary" onClick={() => void send(id)} title="Send (⌘↵)">
-            Send <Icon name="send" size={12} />
-          </button>
+          <>
+            <button className="btn primary" onClick={() => void send(id)} title="Send (⌘↵)">
+              Send <Icon name="send" size={12} />
+            </button>
+            <button
+              className="btn"
+              onClick={(e) => burstMenu.openBelow(e.currentTarget)}
+              title="Send multiple concurrent copies in parallel (for concurrency / race-condition testing)"
+            >
+              Burst ▾
+            </button>
+            {burstMenu.node([
+              { heading: 'Parallel burst (in-scope)' },
+              { label: 'Send 5× in parallel', onClick: () => void sendParallel(id, 5) },
+              { label: 'Send 10× in parallel', onClick: () => void sendParallel(id, 10) },
+              { label: 'Send 20× in parallel', onClick: () => void sendParallel(id, 20) }
+            ])}
+          </>
         )}
         <button className="btn" disabled={item.sending} onClick={() => openReplayAs(id)} title="Send this request once per identity and compare the responses">
           Replay As…

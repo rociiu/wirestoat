@@ -4,6 +4,7 @@ import { snapshotToCompareInput } from '@shared/diff'
 import type { ReplayRequestSnapshot } from '@shared/types'
 import { useReplay } from '@/replayStore'
 import { useTraffic } from '@/traffic'
+import { useIntruder } from '@/intruderStore'
 import { statusText } from '@/lib/requests'
 import type { CompareSource } from './pickerStore'
 
@@ -23,6 +24,10 @@ export function describeSource(src: CompareSource): string {
     const a = item?.attempts.find((x) => x.id === src.attemptId)
     return a ? `${item!.replay.name} · Attempt ${a.number}${a.identity ? ` as ${a.identity.name}` : ''}` : 'Replay attempt'
   }
+  if (src.kind === 'intruder') {
+    const r = useIntruder.getState().results.find((x) => x.id === src.resultId)
+    return r ? `Intruder #${r.index + 1} · ${r.payload || '∅'} (${r.response?.status ?? 'ERR'})` : 'Intruder result'
+  }
   const r = useTraffic.getState().map.get(src.id)
   return r ? `${r.method} ${r.path} · ${statusText(r)}` : 'Captured request'
 }
@@ -34,6 +39,12 @@ async function load(src: CompareSource): Promise<SideData> {
     if (!a) throw new Error('Attempt no longer exists')
     if (!a.response) throw new Error(`Attempt ${a.number} has no response (${a.error ?? 'request failed'})`)
     return { label: describeSource(src), input: snapshotToCompareInput(a.response, a.durationMs), request: a.request }
+  }
+  if (src.kind === 'intruder') {
+    const r = useIntruder.getState().results.find((x) => x.id === src.resultId)
+    if (!r) throw new Error('Intruder result no longer exists')
+    if (!r.response) throw new Error(`Intruder #${r.index + 1} has no response (${r.error ?? 'request failed'})`)
+    return { label: describeSource(src), input: snapshotToCompareInput(r.response, r.durationMs), request: r.request }
   }
   const r = useTraffic.getState().map.get(src.id)
   if (!r) throw new Error('Request no longer exists')
@@ -55,7 +66,8 @@ async function load(src: CompareSource): Promise<SideData> {
   }
 }
 
-const key = (s: CompareSource | null) => (s ? (s.kind === 'attempt' ? `a:${s.replayId}:${s.attemptId}` : `r:${s.id}`) : '')
+const key = (s: CompareSource | null) =>
+  s ? (s.kind === 'attempt' ? `a:${s.replayId}:${s.attemptId}` : s.kind === 'intruder' ? `i:${s.resultId}` : `r:${s.id}`) : ''
 
 export function useSide(src: CompareSource | null): SideState | null {
   const [state, setState] = useState<SideState | null>(null)
@@ -64,12 +76,18 @@ export function useSide(src: CompareSource | null): SideState | null {
       ? s.items.some((i) => i.replay.id === src.replayId && i.attempts.some((a) => a.id === src.attemptId))
       : true
   )
+  const intruderExists = useIntruder((s) => (src?.kind === 'intruder' ? s.results.some((r) => r.id === src.resultId) : true))
   const trafficExists = useTraffic((s) => (src?.kind === 'request' ? s.map.has(src.id) : true))
-  const present = src ? (src.kind === 'attempt' ? exists : trafficExists) : false
+  const present = src ? (src.kind === 'attempt' ? exists : src.kind === 'intruder' ? intruderExists : trafficExists) : false
   const k = key(src)
   useEffect(() => {
     if (!src) return setState(null)
-    if (!present) return setState({ status: 'error', error: src.kind === 'attempt' ? 'Attempt no longer exists' : 'Request no longer exists' })
+    if (!present) {
+      return setState({
+        status: 'error',
+        error: src.kind === 'attempt' ? 'Attempt no longer exists' : src.kind === 'intruder' ? 'Intruder result no longer exists' : 'Request no longer exists'
+      })
+    }
     let live = true
     setState({ status: 'loading' })
     load(src).then(

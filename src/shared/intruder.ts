@@ -11,9 +11,12 @@ import { runSyncTransform } from './decode'
 /** Delimiter that brackets the insertion point, e.g. `id=§1§`. Burp uses the same character. */
 export const MARKER = '§'
 
-/** Hard ceilings so a stray paste can't launch tens of thousands of requests. */
-export const MAX_PAYLOADS = 5000
+/** Hard ceilings so a stray paste can't launch runaway requests. */
+export const MAX_PAYLOADS = 50_000
 export const MAX_DELAY_MS = 5000
+export const MAX_CONCURRENCY = 20
+export const DEFAULT_CONCURRENCY = 1
+export const MAX_PARALLEL_BURST = 30
 
 const SPAN = /§[^§]*§/
 const SPAN_G = /§[^§]*§/g
@@ -184,37 +187,59 @@ export interface ResultSummary {
   baselineStatus: number | null
   /** Modal response length (bytes). */
   baselineLength: number | null
+  /** Modal response body fingerprint (short hash). */
+  baselineHash: string | null
+  /** Distinct body fingerprints seen across completed results. */
+  uniqueHashes: number
   /** Median response time (ms) of completed results. */
   medianMs: number | null
   /** Ids of results that stand out on any signal. */
   anomalies: Set<string>
-  /** Per-result short reasons it stands out (e.g. "status 200", "length", "slow"). */
+  /** Per-result short reasons it stands out (e.g. "status 200", "length", "body", "slow"). */
   reasons: Map<string, string[]>
 }
 
-function modal(counts: Map<number, number>): number | null {
-  let best: number | null = null
+/** Stable 8-char fingerprint of a response body (prefers server-computed SHA-256 `bodyHash`). */
+export function responseBodyFingerprint(res: ReplayResponseSnapshot | undefined): string {
+  if (!res) return ''
+  if (res.bodyHash) return res.bodyHash.slice(0, 8)
+  const src = res.bodyBase64 ?? res.body ?? ''
+  let h = 2166136261
+  for (let i = 0; i < src.length; i++) {
+    h ^= src.charCodeAt(i)
+    h = Math.imul(h, 1677619)
+  }
+  return (h >>> 0).toString(16).padStart(8, '0')
+}
+
+function modal<T>(counts: Map<T, number>): T | null {
+  let best: T | null = null
   let bestN = 0
   for (const [value, n] of counts) if (n > bestN) ((best = value), (bestN = n))
   return best
 }
 
 /**
- * Flag the results worth looking at first: the common status / length is treated
+ * Flag the results worth looking at first: the common status / length / body hash is treated
  * as the baseline, and anything that deviates is marked so the UI can highlight it.
  */
 export function summarizeResults(results: IntruderResult[]): ResultSummary {
   const done = results.filter((r) => r.response)
   const statusCounts = new Map<number, number>()
   const lengthCounts = new Map<number, number>()
+  const hashCounts = new Map<string, number>()
   const times: number[] = []
   for (const r of done) {
     statusCounts.set(r.response!.status, (statusCounts.get(r.response!.status) ?? 0) + 1)
     lengthCounts.set(r.response!.size, (lengthCounts.get(r.response!.size) ?? 0) + 1)
+    const fp = responseBodyFingerprint(r.response)
+    hashCounts.set(fp, (hashCounts.get(fp) ?? 0) + 1)
     times.push(r.durationMs)
   }
   const baselineStatus = modal(statusCounts)
   const baselineLength = modal(lengthCounts)
+  const baselineHash = modal(hashCounts)
+  const uniqueHashes = hashCounts.size
   times.sort((a, b) => a - b)
   const medianMs = times.length ? times[Math.floor(times.length / 2)] : null
   const anomalies = new Set<string>()
@@ -234,12 +259,15 @@ export function summarizeResults(results: IntruderResult[]): ResultSummary {
       }
       if (!r.response) continue
       if (r.response.status !== baselineStatus) add(r.id, `status ${r.response.status}`)
-      if ((lengthCounts.get(r.response.size) ?? 0) === 1 && baselineLength !== r.response.size) add(r.id, 'length')
+      const uniqueLen = (lengthCounts.get(r.response.size) ?? 0) === 1 && baselineLength !== r.response.size
+      if (uniqueLen) add(r.id, 'length')
+      const fp = responseBodyFingerprint(r.response)
+      if (!uniqueLen && (hashCounts.get(fp) ?? 0) === 1 && baselineHash !== null && fp !== baselineHash) add(r.id, 'body')
       // Timing outlier: markedly slower than the median (and slow in absolute terms).
       if (medianMs !== null && medianMs > 0 && r.durationMs > medianMs * 3 && r.durationMs - medianMs > 250) add(r.id, 'slow')
     }
   }
-  return { baselineStatus, baselineLength, medianMs, anomalies, reasons }
+  return { baselineStatus, baselineLength, baselineHash, uniqueHashes, medianMs, anomalies, reasons }
 }
 
 

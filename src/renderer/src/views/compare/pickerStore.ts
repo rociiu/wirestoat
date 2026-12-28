@@ -1,6 +1,9 @@
 import { create } from 'zustand'
 
-export type CompareSource = { kind: 'request'; id: string } | { kind: 'attempt'; replayId: string; attemptId: string }
+export type CompareSource =
+  | { kind: 'request'; id: string }
+  | { kind: 'attempt'; replayId: string; attemptId: string }
+  | { kind: 'intruder'; resultId: string }
 
 interface PickerState {
   /** Set while the user is choosing the second side of a comparison. */

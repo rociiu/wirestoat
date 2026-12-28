@@ -30,6 +30,7 @@ interface ReplayState {
   setDraft(id: string, draft: ReplayRequestSnapshot): void
   rename(id: string, name: string): void
   send(id: string): Promise<void>
+  sendParallel(id: string, count: number): Promise<void>
   cancel(id: string): void
   /** Replay As: send once per identity (null = no credentials). Resolves true on success. */
   sendAs(id: string, targets: Array<string | null>): Promise<boolean>
@@ -127,6 +128,35 @@ export const useReplay = create<ReplayState>((set, get) => ({
       if (!isCurrentProject(gen)) return
       set((s) => ({ items: patch(s.items, id, () => ({ sending: false })) }))
       useUi.getState().notify(`Send failed: ${ipcMessage(e)}`, 'error')
+    }
+  },
+
+  sendParallel: async (id, count) => {
+    const gen = projectGeneration()
+    const item = get().items.find((i) => i.replay.id === id)
+    if (!item || item.sending) return
+    clearTimeout(persistTimers.get(id))
+    persistTimers.delete(id)
+    pendingDrafts.delete(id)
+    set((s) => ({ items: patch(s.items, id, () => ({ sending: true })) }))
+    try {
+      const attempts = await window.tracebit.replay.sendParallel(id, item.draft, count)
+      if (!isCurrentProject(gen)) return
+      set((s) => ({
+        items: patch(s.items, id, (i) => ({
+          attempts: [...i.attempts, ...attempts],
+          selectedAttemptId: attempts[attempts.length - 1]?.id ?? i.selectedAttemptId,
+          sending: false
+        }))
+      }))
+      const statuses = new Map<number, number>()
+      for (const a of attempts) if (a.response) statuses.set(a.response.status, (statuses.get(a.response.status) ?? 0) + 1)
+      const summary = [...statuses.entries()].map(([code, n]) => `${n}×${code}`).join(', ')
+      useUi.getState().notify(`Parallel burst (${attempts.length}): ${summary || 'completed'}`, 'success')
+    } catch (e) {
+      if (!isCurrentProject(gen)) return
+      set((s) => ({ items: patch(s.items, id, () => ({ sending: false })) }))
+      useUi.getState().notify(`Parallel burst failed: ${ipcMessage(e)}`, 'error')
     }
   },
 

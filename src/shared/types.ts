@@ -321,6 +321,10 @@ export interface IntruderConfig {
   encode: boolean
   /** Pause between requests, in ms (politeness / rate limiting). */
   delayMs: number
+  /** Number of concurrent workers (1–20; default 1). */
+  concurrency?: number
+  /** When true, fire synchronized concurrent waves (`Promise.all`) for concurrency/race-condition checks. */
+  parallelBurst?: boolean
   /** Optional per-position transform chains applied before insertion. */
   processors?: import('./intruder').PayloadProcessor[][]
   /** Optional response grep-match rules evaluated on every result. */

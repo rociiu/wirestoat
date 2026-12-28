@@ -4,6 +4,7 @@ import { formatBytes, formatDuration } from '@shared/format'
 import { formatRawRequest } from '@shared/http'
 import { useReplay } from '@/replayStore'
 import { useTraffic } from '@/traffic'
+import { useIntruder } from '@/intruderStore'
 import { statusText } from '@/lib/requests'
 import { Toggle } from '../network/parts'
 import { describeSource, useSide, type SideData } from './sources'
@@ -206,17 +207,21 @@ export function CompareView({ lead }: { lead?: ReactNode }) {
   )
 }
 
-const srcKey = (s: CompareSource | null) => (s ? (s.kind === 'attempt' ? `a:${s.replayId}:${s.attemptId}` : `r:${s.id}`) : '')
+const srcKey = (s: CompareSource | null) =>
+  s ? (s.kind === 'attempt' ? `a:${s.replayId}:${s.attemptId}` : s.kind === 'intruder' ? `i:${s.resultId}` : `r:${s.id}`) : ''
 
-/** Everything that can be compared: replay attempts with a response, then recent captured requests. */
+/** Everything that can be compared: replay attempts, Intruder results, then recent captured requests. */
 export function useAllSources(): Array<{ src: CompareSource; label: string }> {
   const items = useReplay((s) => s.items)
+  const intruderResults = useIntruder((s) => s.results)
   const version = useTraffic((s) => s.version)
   return useMemo(() => {
     const out: Array<{ src: CompareSource; label: string }> = []
     for (const item of items)
       for (const a of item.attempts)
         if (a.response) out.push({ src: { kind: 'attempt', replayId: item.replay.id, attemptId: a.id }, label: `Repeater · ${item.replay.name} · Attempt ${a.number}${a.identity ? ` as ${a.identity.name}` : ''} (${a.response.status})` })
+    for (const r of intruderResults.slice(0, 200))
+      if (r.response) out.push({ src: { kind: 'intruder', resultId: r.id }, label: `Intruder #${r.index + 1} · ${r.payload || '∅'} (${r.response.status})` })
     const { map, order } = useTraffic.getState()
     for (const id of order.slice(-300).reverse()) {
       const r = map.get(id)
@@ -224,7 +229,7 @@ export function useAllSources(): Array<{ src: CompareSource; label: string }> {
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, version])
+  }, [items, intruderResults, version])
 }
 
 export { describeSource }

@@ -13,10 +13,12 @@ import {
   generateHexRange,
   generateNumbers,
   jobCount,
+  MAX_CONCURRENCY,
   MAX_PAYLOADS,
   parsePayloads,
   PAYLOAD_PRESETS,
   PROCESSOR_KINDS,
+  responseBodyFingerprint,
   summarizeResults,
   type AttackMode,
   type GrepExtractRule,
@@ -24,6 +26,7 @@ import {
   type PayloadProcessor,
   type ProcessorKind
 } from '@shared/intruder'
+import { openComparePicker, usePicker } from '../compare/pickerStore'
 import { useUi } from '@/store'
 import { useReplay, createReplayFrom, ipcMessage } from '@/replayStore'
 import { useIntruder } from '@/intruderStore'
@@ -54,7 +57,7 @@ function statusClass(r: IntruderResult): string {
   return s >= 500 ? 's-5xx' : s >= 400 ? 's-4xx' : s >= 300 ? 's-3xx' : 's-2xx'
 }
 
-type SortKey = 'index' | 'payload' | 'status' | 'length' | 'time'
+type SortKey = 'index' | 'payload' | 'status' | 'length' | 'hash' | 'time'
 
 function PayloadListTools({
   index,
@@ -248,7 +251,7 @@ export function IntruderView() {
   } = useIntruder()
   const item = useReplay((s) => s.items.find((i) => i.replay.id === replayId))
 
-  const { template, baseUrl: draftBaseUrl, mode, payloadTexts, processors, grepMatch, grepExtract, showGrep, encode, delayMs } = draft
+  const { template, baseUrl: draftBaseUrl, mode, payloadTexts, processors, grepMatch, grepExtract, showGrep, encode, delayMs, concurrency, parallelBurst } = draft
   const setTemplate = (v: string) => setDraft({ template: v })
   const setMode = (v: AttackMode) => setDraft({ mode: v })
   const setPayloadTexts = (fn: string[] | ((prev: string[]) => string[])) =>
@@ -261,7 +264,11 @@ export function IntruderView() {
     setDraft((prev) => ({ ...prev, showGrep: typeof fn === 'function' ? fn(prev.showGrep) : fn }))
   const setEncode = (v: boolean) => setDraft({ encode: v })
   const setDelayMs = (v: number) => setDraft({ delayMs: v })
+  const setConcurrency = (v: number) => setDraft({ concurrency: Math.max(1, Math.min(MAX_CONCURRENCY, Math.round(v) || 1)) })
+  const setParallelBurst = (v: boolean) => setDraft({ parallelBurst: v })
 
+  const setComparePair = usePicker((s) => s.setPair)
+  const [checkedCompare, setCheckedCompare] = useState<string[]>([])
   const [pretty, setPretty] = useState(true)
   const [showHistory, setShowHistory] = useState(false)
   const [resultFilter, setResultFilter] = useState('')
@@ -322,6 +329,7 @@ export function IntruderView() {
       else if (sortBy === 'payload') cmp = a.payload.localeCompare(b.payload)
       else if (sortBy === 'status') cmp = (a.response?.status ?? -1) - (b.response?.status ?? -1)
       else if (sortBy === 'length') cmp = (a.response?.size ?? -1) - (b.response?.size ?? -1)
+      else if (sortBy === 'hash') cmp = responseBodyFingerprint(a.response).localeCompare(responseBodyFingerprint(b.response))
       else if (sortBy === 'time') cmp = a.durationMs - b.durationMs
       return cmp * sortDir
     })
@@ -366,10 +374,20 @@ export function IntruderView() {
       lists,
       encode,
       delayMs,
+      concurrency,
+      parallelBurst,
       processors: processors.some((p) => p.length > 0) ? processors : undefined,
       grepMatch: grepMatch.filter((g) => g.pattern.trim()),
       grepExtract: grepExtract.filter((g) => g.pattern.trim())
     })
+  const validChecked = checkedCompare.filter((cid) => results.some((r) => r.id === cid && r.response))
+  const toggleCheckCompare = (cid: string) =>
+    setCheckedCompare((prev) => (prev.includes(cid) ? prev.filter((x) => x !== cid) : [...prev.filter((x) => results.some((r) => r.id === x)), cid].slice(-2)))
+  const compareChecked = () => {
+    if (validChecked.length !== 2) return
+    setComparePair({ kind: 'intruder', resultId: validChecked[0] }, { kind: 'intruder', resultId: validChecked[1] })
+    showWorkspace('compare')
+  }
   const newAttack = () => {
     clearRun(true)
     if (item && replayId) {
@@ -601,7 +619,22 @@ export function IntruderView() {
               <label className="check-sm" title="URL-encode each value before inserting it">
                 <input type="checkbox" checked={encode} onChange={(e) => setEncode(e.target.checked)} /> URL-encode
               </label>
-              <label className="check-sm" title="Pause between sequential requests (politeness / rate limiting)">
+              <label className="check-sm" title="Concurrent worker threads (1–20)">
+                Workers
+                <input
+                  className="input sm in-delay"
+                  style={{ width: 52 }}
+                  type="number"
+                  min={1}
+                  max={MAX_CONCURRENCY}
+                  value={concurrency}
+                  onChange={(e) => setConcurrency(Number(e.target.value))}
+                />
+              </label>
+              <label className="check-sm" title="Fire synchronized waves of concurrent requests (for concurrency / race-condition testing)">
+                <input type="checkbox" checked={parallelBurst} onChange={(e) => setParallelBurst(e.target.checked)} /> Parallel burst
+              </label>
+              <label className="check-sm" title="Pause between requests / waves (politeness / rate limiting)">
                 Delay
                 <input className="input sm in-delay" type="number" min={0} max={5000} step={50} value={delayMs} onChange={(e) => setDelayMs(Number(e.target.value))} /> ms
               </label>
@@ -722,6 +755,14 @@ export function IntruderView() {
                   <input type="checkbox" checked={onlyAnomalies} onChange={(e) => setOnlyAnomalies(e.target.checked)} />
                   Differences only ({summary.anomalies.size})
                 </label>
+                {summary.uniqueHashes > 0 && (
+                  <span className="muted small" title="Distinct response body hashes observed">
+                    {summary.uniqueHashes} hash{summary.uniqueHashes === 1 ? '' : 'es'}
+                  </span>
+                )}
+                <button className="btn xs" disabled={validChecked.length !== 2} onClick={compareChecked} title="Tick two result rows to diff them in Comparer">
+                  Compare ({validChecked.length}/2)
+                </button>
                 <span className="muted small">
                   {visibleResults.length} / {results.length}
                 </span>
@@ -730,10 +771,12 @@ export function IntruderView() {
                 <table className="in-table">
                   <thead>
                     <tr>
+                      <th style={{ width: 22 }} />
                       <th className="sortable" onClick={() => toggleSort('index')}>#{sortArrow('index')}</th>
                       <th className="sortable" onClick={() => toggleSort('payload')}>Input{sortArrow('payload')}</th>
                       <th className="sortable" onClick={() => toggleSort('status')}>Status{sortArrow('status')}</th>
                       <th className="sortable" onClick={() => toggleSort('length')}>Length{sortArrow('length')}</th>
+                      <th className="sortable" onClick={() => toggleSort('hash')}>Hash{sortArrow('hash')}</th>
                       <th className="sortable" onClick={() => toggleSort('time')}>Time{sortArrow('time')}</th>
                       {activeMatchRules.map((g) => (
                         <th key={g.id}>{g.label || 'Match'}</th>
@@ -745,26 +788,39 @@ export function IntruderView() {
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleResults.map((r) => (
-                      <tr key={r.id} className={`${statusClass(r)}${r.id === selectedId ? ' selected' : ''}${summary.anomalies.has(r.id) ? ' anomaly' : ''}`} onClick={() => select(r.id)}>
-                        <td className="in-idx">{r.index + 1}</td>
-                        <td className="in-payload mono" title={r.payload}>
-                          {r.payload || '∅'}
-                        </td>
-                        <td className="in-status">{r.error ? 'ERR' : r.response?.status}</td>
-                        <td className="in-len">{r.response ? formatBytes(r.response.size) : ''}</td>
-                        <td className="in-time">{formatDuration(r.durationMs)}</td>
-                        {activeMatchRules.map((g) => (
-                          <td key={g.id}>{r.grepMatches?.[g.id] ? <span className="badge in">✓</span> : <span className="muted">—</span>}</td>
-                        ))}
-                        {activeExtractRules.map((g) => (
-                          <td key={g.id} className="mono small" title={r.grepExtracts?.[g.id] ?? ''}>
-                            {(r.grepExtracts?.[g.id] ?? '—').slice(0, 40)}
+                    {visibleResults.map((r) => {
+                      const fp = responseBodyFingerprint(r.response)
+                      return (
+                        <tr key={r.id} className={`${statusClass(r)}${r.id === selectedId ? ' selected' : ''}${summary.anomalies.has(r.id) ? ' anomaly' : ''}`} onClick={() => select(r.id)}>
+                          <td onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              disabled={!r.response}
+                              checked={checkedCompare.includes(r.id)}
+                              onChange={() => toggleCheckCompare(r.id)}
+                              aria-label={`Select row ${r.index + 1} for compare`}
+                            />
                           </td>
-                        ))}
-                        <td className="in-diff">{summary.anomalies.has(r.id) && <span className="diff-dot">{(summary.reasons.get(r.id) ?? []).join(', ')}</span>}</td>
-                      </tr>
-                    ))}
+                          <td className="in-idx">{r.index + 1}</td>
+                          <td className="in-payload mono" title={r.payload}>
+                            {r.payload || '∅'}
+                          </td>
+                          <td className="in-status">{r.error ? 'ERR' : r.response?.status}</td>
+                          <td className="in-len">{r.response ? formatBytes(r.response.size) : ''}</td>
+                          <td className="mono small muted" title={r.response?.bodyHash ?? fp}>{fp || '—'}</td>
+                          <td className="in-time">{formatDuration(r.durationMs)}</td>
+                          {activeMatchRules.map((g) => (
+                            <td key={g.id}>{r.grepMatches?.[g.id] ? <span className="badge in">✓</span> : <span className="muted">—</span>}</td>
+                          ))}
+                          {activeExtractRules.map((g) => (
+                            <td key={g.id} className="mono small" title={r.grepExtracts?.[g.id] ?? ''}>
+                              {(r.grepExtracts?.[g.id] ?? '—').slice(0, 40)}
+                            </td>
+                          ))}
+                          <td className="in-diff">{summary.anomalies.has(r.id) && <span className="diff-dot">{(summary.reasons.get(r.id) ?? []).join(', ')}</span>}</td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -778,6 +834,15 @@ export function IntruderView() {
                       <button className="btn sm ghost" onClick={() => copyText(selected.payload, 'Input copied')}>
                         <Icon name="copy" size={11} /> Input
                       </button>
+                      {selected.response && (
+                        <button
+                          className="btn sm ghost"
+                          onClick={() => openComparePicker({ kind: 'intruder', resultId: selected.id })}
+                          title="Compare this response against another request, attempt, or Intruder result"
+                        >
+                          <Icon name="diff" size={11} /> Compare…
+                        </button>
+                      )}
                       <button className="btn sm" onClick={() => void createReplayFrom(selected.request, `Intruder: ${selected.payload || 'empty'}`)} title="Open this exact request as a Repeater tab">
                         <Icon name="send" size={11} /> Send to Repeater
                       </button>

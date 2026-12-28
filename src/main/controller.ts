@@ -85,7 +85,9 @@ import {
   parsePayloads,
   planJobs,
   MARKER,
+  MAX_CONCURRENCY,
   MAX_DELAY_MS,
+  MAX_PARALLEL_BURST,
   MAX_PAYLOADS
 } from '@shared/intruder'
 import { applyCookieJar, applyExtractions, collectSetCookies, type SequenceCookieJar } from '@shared/sequence'
@@ -1672,6 +1674,47 @@ export class Controller {
     }
   }
 
+  /**
+   * Send `count` (2..30) concurrent copies of a request in a synchronized parallel wave
+   * for testing business-logic concurrency / race conditions (in-scope targets only).
+   */
+  async sendReplayParallel(id: string, request: ReplayRequestSnapshot, count: number): Promise<ReplayAttempt[]> {
+    const projectId = this.workspace.project.id
+    if (!this.db.listReplays(projectId).some((r) => r.id === id)) throw new Error('Replay does not belong to this project')
+    const n = Math.max(2, Math.min(MAX_PARALLEL_BURST, Math.round(Number(count) || 5)))
+    const scope = this.workspace.scope
+    if (!hasScope(scope)) throw new Error('Set a project scope before sending a parallel burst.')
+    this.db.updateReplay(id, { request })
+    const env = this.envWithOast(request, `Repeater burst ×${n}`)
+    const { request: resolved, applied } = applyRules(resolveRequest(request, env), this.rules(), { env, strictVars: true })
+    const targetUrl = effectiveTargetUrl(resolved)
+    if (!isInScope(scope, resolved.url) || !isInScope(scope, targetUrl)) {
+      throw new Error('Target host is outside the project scope.')
+    }
+    const abort = new AbortController()
+    this.trackReplaySend(id, abort)
+    try {
+      const sentAt = Date.now()
+      const transport = this.scopedTransportOptions(scope, { signal: abort.signal, maxBodyBytes: 5 * 1024 * 1024 })
+      const results = await Promise.all(Array.from({ length: n }, () => this.engine.send(resolved, transport)))
+      if (this.workspace.project.id !== projectId) throw new Error('Parallel send cancelled by project change')
+      if (abort.signal.aborted && results.every((r) => r.error === 'Stopped')) throw new Error('Request cancelled')
+      const appliedRules = [...applied, `Parallel burst ×${n}`]
+      return results.map((res) =>
+        this.db.addAttempt(id, {
+          request: resolved,
+          response: res.response,
+          error: res.error,
+          sentAt,
+          durationMs: res.durationMs,
+          appliedRules
+        })
+      )
+    } finally {
+      this.untrackReplaySend(id, abort)
+    }
+  }
+
   // ---- replay as ---------------------------------------------------------------
 
   /** An identity's credentials for `url`: its cookie jar plus the auth headers its pages last sent to that host (or mapped origin). */
@@ -2079,6 +2122,8 @@ export class Controller {
     if (this.intruderRun) throw new Error('An Intruder run is already in progress.')
 
     const delayMs = Math.max(0, Math.min(MAX_DELAY_MS, Math.round(Number(config.delayMs) || 0)))
+    const concurrency = Math.max(1, Math.min(MAX_CONCURRENCY, Math.round(Number(config.concurrency) || 1)))
+    const parallelBurst = config.parallelBurst === true
     const runId = randomUUID()
     this.intruderRun = { id: runId, cancel: false, abort: new AbortController() }
     const runConfig: IntruderConfig = {
@@ -2088,6 +2133,8 @@ export class Controller {
       lists,
       encode: !!config.encode,
       delayMs,
+      concurrency,
+      ...(parallelBurst ? { parallelBurst: true } : {}),
       processors: Array.isArray(config.processors) ? config.processors : undefined,
       grepMatch: Array.isArray(config.grepMatch) ? config.grepMatch : undefined,
       grepExtract: Array.isArray(config.grepExtract) ? config.grepExtract : undefined
@@ -2170,77 +2217,152 @@ export class Controller {
         templateError = `Undefined variable${missing.size > 1 ? 's' : ''}: ${[...missing].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`
       }
     }
-    try {
-      for (let i = 0; i < total; i++) {
-        if (this.intruderRun?.id !== runId || this.intruderRun.cancel) {
-          stopped = true
-          break
-        }
-        const job = jobs[i]
-        const processedValues = job.values.map((v, pIdx) => {
-          const activePos = job.position === undefined || job.position === pIdx
-          if (!activePos) {
-            // Untouched Sniper position keeps its original template text (resolving any env vars inside it, never URL-encoding it).
-            const missingSpan = new Set<string>()
-            const sub = substitute(v, envMap, missingSpan)
-            if (missingSpan.size && !templateError) {
-              templateError = `Undefined variable${missingSpan.size > 1 ? 's' : ''}: ${[...missingSpan].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`
-            }
-            return sub
+    const concurrency = Math.max(1, Math.min(MAX_CONCURRENCY, Math.round(Number(config.concurrency) || 1)))
+    const parallelBurst = config.parallelBurst === true
+    const isCancelled = () => this.intruderRun?.id !== runId || this.intruderRun.cancel
+
+    const executeOne = async (i: number): Promise<IntruderResult | null> => {
+      if (isCancelled()) return null
+      const job = jobs[i]
+      const processedValues = job.values.map((v, pIdx) => {
+        const activePos = job.position === undefined || job.position === pIdx
+        if (!activePos) {
+          const missingSpan = new Set<string>()
+          const sub = substitute(v, envMap, missingSpan)
+          if (missingSpan.size && !templateError) {
+            templateError = `Undefined variable${missingSpan.size > 1 ? 's' : ''}: ${[...missingSpan].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`
           }
-          const chain = config.mode === 'sniper' ? config.processors?.[0] : config.processors?.[pIdx]
-          return chain?.length ? applyPayloadProcessors(v, chain) : v
-        })
-        const wireValues = processedValues.map((v, pIdx) => {
-          const activePos = job.position === undefined || job.position === pIdx
-          return activePos && config.encode ? encodeURIComponent(v) : v
-        })
-        const payload = jobLabel(processedValues, job.position)
-        const sentAt = Date.now()
-        let result: IntruderResult
-        try {
-          if (templateError) throw new Error(templateError)
-          const parsedReq = parseRawRequest(applyPayloads(resolvedTemplate, wireValues, false), config.baseUrl)
-          const request = applyRules(parsedReq, rules, { env, strictVars: true }).request
-          const effUrl = effectiveTargetUrl(request)
-          if (!isInScope(scope, request.url) || !isInScope(scope, effUrl)) {
-            result = { id: randomUUID(), index: i, payload, payloads: processedValues, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
-          } else {
-            const sent = await this.engine.send(request, this.scopedTransportOptions(scope, { signal: this.intruderRun?.abort.signal }))
-            const grepMatches = sent.response && config.grepMatch?.length ? evaluateGrepMatches(sent.response, config.grepMatch) : undefined
-            const grepExtracts = sent.response && config.grepExtract?.length ? evaluateGrepExtracts(sent.response, config.grepExtract) : undefined
-            result = {
-              id: randomUUID(),
-              index: i,
-              payload,
-              payloads: processedValues,
-              request,
-              response: sent.response,
-              error: sent.error,
-              sentAt,
-              durationMs: sent.durationMs,
-              ...(grepMatches ? { grepMatches } : {}),
-              ...(grepExtracts ? { grepExtracts } : {})
-            }
+          return sub
+        }
+        const chain = config.mode === 'sniper' ? config.processors?.[0] : config.processors?.[pIdx]
+        return chain?.length ? applyPayloadProcessors(v, chain) : v
+      })
+      const wireValues = processedValues.map((v, pIdx) => {
+        const activePos = job.position === undefined || job.position === pIdx
+        return activePos && config.encode ? encodeURIComponent(v) : v
+      })
+      const payload = jobLabel(processedValues, job.position)
+      const sentAt = Date.now()
+      let result: IntruderResult
+      try {
+        if (templateError) throw new Error(templateError)
+        const parsedReq = parseRawRequest(applyPayloads(resolvedTemplate, wireValues, false), config.baseUrl)
+        const request = applyRules(parsedReq, rules, { env, strictVars: true }).request
+        const effUrl = effectiveTargetUrl(request)
+        if (!isInScope(scope, request.url) || !isInScope(scope, effUrl)) {
+          result = { id: randomUUID(), index: i, payload, payloads: processedValues, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
+        } else {
+          const sent = await this.engine.send(request, this.scopedTransportOptions(scope, { signal: this.intruderRun?.abort.signal }))
+          const grepMatches = sent.response && config.grepMatch?.length ? evaluateGrepMatches(sent.response, config.grepMatch) : undefined
+          const grepExtracts = sent.response && config.grepExtract?.length ? evaluateGrepExtracts(sent.response, config.grepExtract) : undefined
+          result = {
+            id: randomUUID(),
+            index: i,
+            payload,
+            payloads: processedValues,
+            request,
+            response: sent.response,
+            error: sent.error,
+            sentAt,
+            durationMs: sent.durationMs,
+            ...(grepMatches ? { grepMatches } : {}),
+            ...(grepExtracts ? { grepExtracts } : {})
           }
-        } catch (e) {
-          result = { id: randomUUID(), index: i, payload, payloads: processedValues, request: { method: '', url: config.baseUrl, headers: [], body: '' }, error: e instanceof Error ? e.message : 'Could not build request', sentAt, durationMs: 0 }
         }
-        // Stopped mid-flight: drop the aborted request rather than record it as an error.
-        if (this.intruderRun?.id !== runId || this.intruderRun.cancel) {
-          stopped = true
-          break
-        }
-        collected.push(result)
-        emit({ results: [result] })
-        if (config.delayMs > 0 && i < total - 1) await this.interruptibleDelay(config.delayMs, this.intruderRun.abort.signal)
+      } catch (e) {
+        result = { id: randomUUID(), index: i, payload, payloads: processedValues, request: { method: '', url: config.baseUrl, headers: [], body: '' }, error: e instanceof Error ? e.message : 'Could not build request', sentAt, durationMs: 0 }
       }
+      if (isCancelled()) return null
+      return result
+    }
+
+    let pendingBatch: IntruderResult[] = []
+    let batchTimer: NodeJS.Timeout | null = null
+    const flushBatch = () => {
+      if (batchTimer) {
+        clearTimeout(batchTimer)
+        batchTimer = null
+      }
+      if (!pendingBatch.length) return
+      const out = pendingBatch
+      pendingBatch = []
+      emit({ results: out })
+    }
+    const recordResult = (res: IntruderResult) => {
+      collected.push(res)
+      if (concurrency <= 1) {
+        emit({ results: [res] })
+      } else {
+        pendingBatch.push(res)
+        if (pendingBatch.length >= 25) flushBatch()
+        else if (!batchTimer) batchTimer = setTimeout(flushBatch, 50)
+      }
+    }
+
+    try {
+      if (parallelBurst) {
+        // Synchronized wave execution: release up to `concurrency` requests simultaneously per wave.
+        const waveSize = Math.max(2, concurrency)
+        for (let start = 0; start < total; start += waveSize) {
+          if (isCancelled()) {
+            stopped = true
+            break
+          }
+          const indices = Array.from({ length: Math.min(waveSize, total - start) }, (_, k) => start + k)
+          const waveResults = await Promise.all(indices.map((idx) => executeOne(idx)))
+          for (const res of waveResults) if (res) recordResult(res)
+          flushBatch()
+          if (isCancelled()) {
+            stopped = true
+            break
+          }
+          if (config.delayMs > 0 && start + waveSize < total) await this.interruptibleDelay(config.delayMs, this.intruderRun!.abort.signal)
+        }
+      } else if (concurrency <= 1) {
+        for (let i = 0; i < total; i++) {
+          if (isCancelled()) {
+            stopped = true
+            break
+          }
+          const res = await executeOne(i)
+          if (!res) {
+            stopped = true
+            break
+          }
+          recordResult(res)
+          if (config.delayMs > 0 && i < total - 1) await this.interruptibleDelay(config.delayMs, this.intruderRun!.abort.signal)
+        }
+      } else {
+        let nextIndex = 0
+        const worker = async () => {
+          while (!isCancelled()) {
+            const idx = nextIndex++
+            if (idx >= total) break
+            const res = await executeOne(idx)
+            if (!res) {
+              stopped = true
+              break
+            }
+            recordResult(res)
+            if (config.delayMs > 0 && nextIndex < total && !isCancelled()) {
+              await this.interruptibleDelay(config.delayMs, this.intruderRun!.abort.signal)
+            }
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()))
+        if (isCancelled()) stopped = true
+      }
+      flushBatch()
+      collected.sort((a, b) => a.index - b.index)
       this.persistIntruderRun(projectId, runId, replayId, config, collected, stopped)
       emit({ done: true, stopped })
     } catch (e) {
+      flushBatch()
+      collected.sort((a, b) => a.index - b.index)
       this.persistIntruderRun(projectId, runId, replayId, config, collected, true)
       emit({ done: true, stopped: true, error: e instanceof Error ? e.message : String(e) })
     } finally {
+      if (batchTimer) clearTimeout(batchTimer)
       if (this.intruderRun?.id === runId) this.intruderRun = null
     }
   }
@@ -2637,6 +2759,7 @@ export class Controller {
       'intercept.drop': (id, mockResponse) => this.dropIntercepted(str(id, 'id'), mockResponse ?? undefined),
       'intercept.forwardAll': () => this.forwardAll(),
       'replay.send': (id, request) => this.sendReplay(str(id, 'id'), request),
+      'replay.sendParallel': (id, request, count) => this.sendReplayParallel(str(id, 'id'), request, Number(count)),
       'replay.cancel': (id) => this.cancelReplay(str(id, 'id')),
       'replay.attempts': (id) => this.db.listAttempts(str(id, 'id')),
       'replay.sendAs': (id, request, targets) =>
