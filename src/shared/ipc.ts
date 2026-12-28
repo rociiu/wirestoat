@@ -5,7 +5,7 @@ import type { OastConfig, OastPayloadRecord, OastState } from './oast'
 import type { TransformOp } from './decode'
 import type { InterceptResponseSnapshot, InterceptStage, InterceptState } from './intercept'
 import type { AuthzConfig, AuthzState } from './authz'
-import type { IdentityConfig } from './identity'
+import type { IdentityConfig, SeenAuth } from './identity'
 import type { EnvVar } from './env'
 import type { Rule } from './rules'
 import type { SiteStatus, SiteStatusMap } from './sites'
@@ -74,6 +74,8 @@ export interface TracebitApi {
   }
   session: {
     create(name: string, ephemeral: boolean): Promise<BrowserSession>
+    rename(id: string, name: string): Promise<BrowserSession[]>
+    clear(id: string): Promise<void>
     remove(id: string): Promise<BrowserSession[]>
   }
   scope: {
@@ -225,6 +227,12 @@ export interface TracebitApi {
     preview(url: string): Promise<IdentityAuthPreview[]>
     getConfig(): Promise<IdentityConfig>
     setConfig(config: IdentityConfig): Promise<IdentityConfig>
+    listAuth(): Promise<Record<string, SeenAuth[]>>
+    setAuth(sessionId: string, origin: string, name: string, value: string): Promise<SeenAuth[]>
+    removeAuth(sessionId: string, origin: string, name?: string): Promise<SeenAuth[]>
+    listCookies(sessionId: string): Promise<CookieInfo[]>
+    setCookie(sessionId: string, cookie: CookieInfo): Promise<void>
+    removeCookie(sessionId: string, cookie: CookieInfo): Promise<void>
   }
   authz: {
     state(): Promise<AuthzState>
@@ -320,7 +328,7 @@ export const CH = {
 export const INVOKE_METHODS = [
   'app.snapshot',
   'project.create', 'project.open', 'project.rename', 'project.remove', 'project.stats', 'project.export', 'project.import',
-  'session.create', 'session.remove',
+  'session.create', 'session.rename', 'session.clear', 'session.remove',
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
   'tab.reload', 'tab.stop', 'tab.setSession',
@@ -341,7 +349,7 @@ export const INVOKE_METHODS = [
   'sequence.list', 'sequence.create', 'sequence.update', 'sequence.remove', 'sequence.run', 'sequence.stop',
   'sequence.runs', 'sequence.deleteRun', 'sequence.exportVarsToEnv',
   'intercept.state', 'intercept.set', 'intercept.forward', 'intercept.drop', 'intercept.forwardAll',
-  'identity.preview', 'identity.getConfig', 'identity.setConfig',
+  'identity.preview', 'identity.getConfig', 'identity.setConfig', 'identity.listAuth', 'identity.setAuth', 'identity.removeAuth', 'identity.listCookies', 'identity.setCookie', 'identity.removeCookie',
   'authz.state', 'authz.setConfig', 'authz.clear', 'authz.retest', 'authz.testRequest',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
   'notebook.remove', 'notebook.screenshot', 'notebook.exportBundle',

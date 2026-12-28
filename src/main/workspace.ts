@@ -55,6 +55,13 @@ export class Workspace {
     return s
   }
 
+  renameSession(id: string, name: string): BrowserSession | undefined {
+    const updated = this.db.renameSession(id, name)
+    if (!updated) return undefined
+    this.sessions = this.sessions.map((s) => (s.id === id ? updated : s))
+    return updated
+  }
+
   removeSession(id: string): void {
     if (this.sessions.length <= 1) return
     this.db.removeSession(id)

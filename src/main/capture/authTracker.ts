@@ -51,6 +51,41 @@ export class AuthTracker {
     return [...(this.seen.get(sessionId)?.values() ?? [])]
   }
 
+  /** Manually set or override an auth header for an identity + origin (for headless/API engagements). */
+  setManual(sessionId: string, origin: string, name: string, value: string, at = Date.now()): SeenAuth[] {
+    const cleanOrigin = origin.trim().replace(/\/+$/, '').toLowerCase()
+    const cleanName = name.trim().toLowerCase()
+    if (!cleanOrigin || !cleanName) return this.records(sessionId)
+    let bySession = this.seen.get(sessionId)
+    if (!bySession) this.seen.set(sessionId, (bySession = new Map()))
+    let rec = bySession.get(cleanOrigin)
+    if (!rec) bySession.set(cleanOrigin, (rec = { host: cleanOrigin, headers: [], updatedAt: at }))
+    const cur = rec.headers.find(([n]) => n === cleanName)
+    if (cur) cur[1] = value
+    else rec.headers.push([cleanName, value])
+    rec.updatedAt = Math.max(rec.updatedAt, at)
+    this.persist(sessionId, cleanOrigin, [[cleanName, value]], rec.updatedAt)
+    return this.records(sessionId)
+  }
+
+  /** Remove one auth header (or all headers for an origin) from an identity. */
+  removeManual(sessionId: string, origin: string, name?: string): SeenAuth[] {
+    const cleanOrigin = origin.trim().replace(/\/+$/, '').toLowerCase()
+    const bySession = this.seen.get(sessionId)
+    if (!bySession) return []
+    if (!name) {
+      bySession.delete(cleanOrigin)
+    } else {
+      const rec = bySession.get(cleanOrigin)
+      if (rec) {
+        const lower = name.trim().toLowerCase()
+        rec.headers = rec.headers.filter(([n]) => n !== lower)
+        if (!rec.headers.length) bySession.delete(cleanOrigin)
+      }
+    }
+    return this.records(sessionId)
+  }
+
   forget(sessionId: string): void {
     this.seen.delete(sessionId)
   }

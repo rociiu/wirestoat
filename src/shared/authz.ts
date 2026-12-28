@@ -1,5 +1,6 @@
 import type { NetworkRequest, ReplayRequestSnapshot, ReplayResponseSnapshot, ResourceType } from './types'
 import { compareResponses, snapshotToCompareInput } from './diff'
+import { graphqlOperation } from './endpoints'
 
 /** Verdict for one test identity against the baseline browsing response. */
 export type AuthzVerdict = 'bypassed' | 'enforced' | 'inconclusive' | 'error'
@@ -143,14 +144,62 @@ export function sanitizeAuthzConfig(raw: unknown): AuthzConfig {
   }
 }
 
-/** Canonical deduplication key: `METHOD origin+pathname`. */
-export function authzDedupKey(method: string, url: string): string {
-  try {
-    const u = new URL(url)
-    return `${method.toUpperCase()} ${u.origin}${u.pathname}`
-  } catch {
-    return `${method.toUpperCase()} ${url}`
+const RPC_QUERY_KEYS = new Set(['action', 'op', 'operation', 'operationname', 'cmd', 'method', 'func', 'route', 'handler', 'task'])
+
+function shortHash(text: string): string {
+  let h = 2166136261
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 1677619)
   }
+  return (h >>> 0).toString(16)
+}
+
+/**
+ * Canonical deduplication key: `METHOD origin+pathname`, augmented with GraphQL operation
+ * name/hash or RPC action query parameters so GraphQL & action-routed APIs are not collapsed.
+ */
+export function authzDedupKey(method: string, url: string, postData?: string): string {
+  const m = method.toUpperCase()
+  let base: string
+  let parsed: URL | null = null
+  try {
+    parsed = new URL(url)
+    base = `${m} ${parsed.origin}${parsed.pathname}`
+  } catch {
+    base = `${m} ${url}`
+  }
+
+  // Distinguish GraphQL operations sharing a single /graphql endpoint.
+  const gql =
+    graphqlOperation(postData) ??
+    (parsed && /graphql/i.test(parsed.pathname) && parsed.searchParams.get('query')
+      ? graphqlOperation(
+          JSON.stringify({
+            query: parsed.searchParams.get('query'),
+            operationName: parsed.searchParams.get('operationName') ?? undefined
+          })
+        )
+      : null)
+  if (gql) {
+    if (gql.name !== '(anonymous)') return `${base} [gql:${gql.type}:${gql.name}]`
+    const normalized = (postData ?? parsed?.searchParams.get('query') ?? '').replace(/\s+/g, ' ').trim()
+    return `${base} [gql:${gql.type}:anon:${shortHash(normalized)}]`
+  }
+
+  // Distinguish RPC/action-routed endpoints (?action=deleteUser vs ?action=listUsers).
+  if (parsed && parsed.search) {
+    const rpcParts: string[] = []
+    for (const [k, v] of parsed.searchParams.entries()) {
+      if (RPC_QUERY_KEYS.has(k.toLowerCase()) && v) rpcParts.push(`${k.toLowerCase()}=${v}`)
+    }
+    if (rpcParts.length) {
+      rpcParts.sort()
+      return `${base}?${rpcParts.join('&')}`
+    }
+  }
+
+  return base
 }
 
 /** Decide whether a finished browser request should be automatically tested by Auto-Authz. */

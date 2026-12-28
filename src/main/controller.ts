@@ -193,7 +193,7 @@ export class Controller {
     )
     this.auth.reset(db.listSeenAuth(this.workspace.project.id))
     this.authzEntries = db.listAuthzEntries(this.workspace.project.id)
-    for (const e of this.authzEntries) this.authzSeenKeys.add(authzDedupKey(e.method, e.url))
+    for (const e of this.authzEntries) this.authzSeenKeys.add(authzDedupKey(e.method, e.url, e.baselineRequest?.body))
     const oastData = db.getOastData(this.workspace.project.id)
     this.oastPayloads = oastData.payloads
     this.oastCallbacks = oastData.callbacks
@@ -780,6 +780,96 @@ export class Controller {
     return s
   }
 
+  renameSession(id: string, name: string): BrowserSession[] {
+    if (!name.trim()) throw new Error('Identity name cannot be empty')
+    if (!this.workspace.session(id)) throw new Error('Identity not found')
+    this.workspace.renameSession(id, name)
+    return this.workspace.sessions
+  }
+
+  /** Clear cookies, storage, cache, and captured auth headers for an identity without deleting it. */
+  async clearSession(id: string): Promise<void> {
+    const session = this.workspace.session(id)
+    if (!session) throw new Error('Identity not found')
+    this.auth.forget(id)
+    this.db.clearSeenAuth(id)
+    if (typeof electronSession?.fromPartition === 'function') {
+      const ses = electronSession.fromPartition(partitionFor(session))
+      await Promise.allSettled([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()])
+    }
+  }
+
+  listIdentityAuth(): Record<string, import('@shared/identity').SeenAuth[]> {
+    const out: Record<string, import('@shared/identity').SeenAuth[]> = {}
+    for (const s of this.workspace.sessions) out[s.id] = this.auth.records(s.id)
+    return out
+  }
+
+  setIdentityAuth(sessionId: string, origin: string, name: string, value: string): import('@shared/identity').SeenAuth[] {
+    if (!this.workspace.session(sessionId)) throw new Error('Identity not found')
+    const cleanName = name.trim()
+    if (!cleanName) throw new Error('Header name is required')
+    let normalizedOrigin: string
+    try {
+      const raw = /^https?:\/\//i.test(origin.trim()) ? origin.trim() : `https://${origin.trim()}`
+      normalizedOrigin = new URL(raw).origin
+    } catch {
+      throw new Error('Enter a valid origin (e.g. https://api.example.com)')
+    }
+    return this.auth.setManual(sessionId, normalizedOrigin, cleanName, value)
+  }
+
+  removeIdentityAuth(sessionId: string, origin: string, name?: string): import('@shared/identity').SeenAuth[] {
+    if (!this.workspace.session(sessionId)) throw new Error('Identity not found')
+    const cleanOrigin = origin.trim().replace(/\/+$/, '').toLowerCase()
+    this.db.removeSeenAuth(sessionId, cleanOrigin, name)
+    return this.auth.removeManual(sessionId, cleanOrigin, name)
+  }
+
+  async listIdentityCookies(sessionId: string): Promise<CookieInfo[]> {
+    const session = this.workspace.session(sessionId)
+    if (!session || typeof electronSession?.fromPartition !== 'function') return []
+    const cookies = await electronSession.fromPartition(partitionFor(session)).cookies.get({})
+    return cookies.map((c) => ({
+      name: c.name,
+      value: c.value,
+      domain: c.domain ?? '',
+      path: c.path ?? '/',
+      secure: !!c.secure,
+      httpOnly: !!c.httpOnly,
+      sameSite: c.sameSite === 'no_restriction' ? 'None' : c.sameSite === 'lax' ? 'Lax' : c.sameSite === 'strict' ? 'Strict' : '',
+      expires: c.session || c.expirationDate === undefined ? undefined : Math.round(c.expirationDate * 1000)
+    }))
+  }
+
+  async setIdentityCookie(sessionId: string, c: CookieInfo): Promise<void> {
+    const session = this.workspace.session(sessionId)
+    if (!session) throw new Error('Identity not found')
+    if (!c || typeof c.name !== 'string' || !c.name.trim()) throw new Error('Cookie name is required')
+    const domain = typeof c.domain === 'string' ? c.domain.trim() : ''
+    if (!domain) throw new Error('Cookie domain is required')
+    const rawPath = typeof c.path === 'string' ? c.path.trim() : ''
+    const path = !rawPath ? '/' : rawPath.startsWith('/') ? rawPath : `/${rawPath}`
+    const ses = electronSession.fromPartition(partitionFor(session))
+    await ses.cookies.set({
+      url: this.cookieUrl({ ...c, domain, path }),
+      name: c.name.trim(),
+      value: typeof c.value === 'string' ? c.value : '',
+      domain: domain.startsWith('.') ? domain : undefined,
+      path,
+      secure: !!c.secure,
+      httpOnly: !!c.httpOnly,
+      sameSite: c.sameSite === 'None' ? 'no_restriction' : c.sameSite === 'Lax' ? 'lax' : c.sameSite === 'Strict' ? 'strict' : 'unspecified',
+      expirationDate: c.expires ? c.expires / 1000 : undefined
+    })
+  }
+
+  async removeIdentityCookie(sessionId: string, c: CookieInfo): Promise<void> {
+    const session = this.workspace.session(sessionId)
+    if (!session) throw new Error('Identity not found')
+    await electronSession.fromPartition(partitionFor(session)).cookies.remove(this.cookieUrl(c), c.name)
+  }
+
   /** Close a session's tabs, drop it, and erase its cookies / storage / cache. */
   async removeSession(id: string): Promise<BrowserSession[]> {
     const session = this.workspace.session(id)
@@ -907,7 +997,7 @@ export class Controller {
       this.authzEntries = this.db?.listAuthzEntries?.(this.workspace.project.id) ?? []
       this.authzSeenKeys?.clear()
       this.authzTriggeredIds?.clear()
-      for (const e of this.authzEntries) this.authzSeenKeys?.add(authzDedupKey(e.method, e.url))
+      for (const e of this.authzEntries) this.authzSeenKeys?.add(authzDedupKey(e.method, e.url, e.baselineRequest?.body))
       this.broadcastAuthz?.()
     }
     if (this.oastPayloads) {
@@ -1726,12 +1816,16 @@ export class Controller {
     if (!cfg.enabled) return
     if (this.authzTriggeredIds.has(req.id)) return
     if (!shouldAutoTestRequest(req, cfg, { scoped: hasScope(this.workspace.scope) })) return
-    const dedup = authzDedupKey(req.method, req.url)
-    if (cfg.deduplicate && this.authzSeenKeys.has(dedup)) return
+    // When a request has a POST body not yet loaded inline (e.g. large GraphQL body), defer dedup until body is fetched.
+    const needsPostBodyForDedup = req.hasPostData && req.postData === undefined
+    if (!needsPostBodyForDedup) {
+      const dedup = authzDedupKey(req.method, req.url, req.postData)
+      if (cfg.deduplicate && this.authzSeenKeys.has(dedup)) return
+      if (cfg.deduplicate) this.authzSeenKeys.add(dedup)
+    }
     this.authzTriggeredIds.add(req.id)
-    if (cfg.deduplicate) this.authzSeenKeys.add(dedup)
     const projectId = this.workspace.project.id
-    this.enqueueAuthz(() => this.runAuthzForRequest(projectId, req, cfg))
+    this.enqueueAuthz(() => this.runAuthzForRequest(projectId, req, cfg, needsPostBodyForDedup))
   }
 
   async testRequestInAuthz(requestId: string): Promise<boolean> {
@@ -1799,9 +1893,14 @@ export class Controller {
     }
   }
 
-  private async runAuthzForRequest(projectId: string, req: NetworkRequest, cfg: AuthzConfig): Promise<void> {
+  private async runAuthzForRequest(projectId: string, req: NetworkRequest, cfg: AuthzConfig, checkDedupAfterBody = false): Promise<void> {
     if (this.workspace.project.id !== projectId || !req.response) return
     const postData = req.hasPostData ? ((await this.getPostData(req.id)) ?? '') : ''
+    if (checkDedupAfterBody && cfg.deduplicate) {
+      const dedup = authzDedupKey(req.method, req.url, postData)
+      if (this.authzSeenKeys.has(dedup)) return
+      this.authzSeenKeys.add(dedup)
+    }
     const baselineRequest = replayFromCaptured(req, postData)
     let baselineResponse: import('@shared/types').ReplayResponseSnapshot | undefined
     const bodyRes = await this.getBody(req.id)
@@ -2541,6 +2640,12 @@ export class Controller {
       'identity.preview': (url) => this.identityPreview(str(url, 'url')),
       'identity.getConfig': () => this.identityConfig(),
       'identity.setConfig': (config) => this.setIdentityConfig(config as IdentityConfig),
+      'identity.listAuth': () => this.listIdentityAuth(),
+      'identity.setAuth': (sid, origin, name, value) => this.setIdentityAuth(str(sid, 'sessionId'), str(origin, 'origin'), str(name, 'name'), str(value, 'value')),
+      'identity.removeAuth': (sid, origin, name) => this.removeIdentityAuth(str(sid, 'sessionId'), str(origin, 'origin'), typeof name === 'string' ? name : undefined),
+      'identity.listCookies': (sid) => this.listIdentityCookies(str(sid, 'sessionId')),
+      'identity.setCookie': (sid, c) => this.setIdentityCookie(str(sid, 'sessionId'), c),
+      'identity.removeCookie': (sid, c) => this.removeIdentityCookie(str(sid, 'sessionId'), c),
       'authz.state': () => this.authzState(),
       'authz.setConfig': (patch) => this.setAuthzConfig((patch ?? {}) as Partial<AuthzConfig>),
       'authz.clear': () => this.clearAuthz(),

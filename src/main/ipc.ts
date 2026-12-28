@@ -35,6 +35,8 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
     'project.import': () => c.importProject(),
 
     'session.create': (name, ephemeral) => c.createSession(assertString(name, 'name'), !!ephemeral),
+    'session.rename': (id, name) => c.renameSession(assertString(id, 'id'), assertString(name, 'name')),
+    'session.clear': (id) => c.clearSession(assertString(id, 'id')),
     'session.remove': (id) => c.removeSession(assertString(id, 'id')),
 
     'scope.add': (pattern, kind) => c.addScope(assertString(pattern, 'pattern'), kind === 'exclude' ? 'exclude' : 'include'),

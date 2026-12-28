@@ -2,12 +2,12 @@ import { modalFocus } from '@/lib/modalFocus'
 import { useEnv } from '@/envStore'
 import { VAR_NAME_RE, type EnvVar } from '@shared/env'
 import { randomId } from '@/lib/id'
-import { DEFAULT_IDENTITY_CONFIG, type BodyQueryAuthRule, type CrossOriginAuthMap, type IdentityConfig } from '@shared/identity'
+import { DEFAULT_IDENTITY_CONFIG, type BodyQueryAuthRule, type CrossOriginAuthMap, type IdentityConfig, type SeenAuth } from '@shared/identity'
+import type { CookieInfo, NetworkSettings as NetworkSettingsModel } from '@shared/types'
 import { RulesEditor } from './RulesEditor'
 import { DEFAULT_OAST_CONFIG, type OastConfig } from '@shared/oast'
 import { useProxy } from '@/proxyStore'
 import { applyDensity, applyTheme, loadDensity, loadTheme, type Density, type ThemeMode } from '@/lib/theme'
-import type { NetworkSettings as NetworkSettingsModel } from '@shared/types'
 import { DEFAULT_NETWORK_SETTINGS } from '@shared/importExport'
 import { formatBytes } from '@shared/format'
 import { useEffect, useState } from 'react'
@@ -98,10 +98,167 @@ function ScopeSettings() {
   )
 }
 
+function IdentityCredentialsEditor({
+  sessionId,
+  sessionName,
+  authRecords,
+  onAuthChange
+}: {
+  sessionId: string
+  sessionName: string
+  authRecords: SeenAuth[]
+  onAuthChange: (next: SeenAuth[]) => void
+}) {
+  const notify = useUi((s) => s.notify)
+  const api = window.tracebit
+  const [origin, setOrigin] = useState('')
+  const [hdrName, setHdrName] = useState('Authorization')
+  const [hdrVal, setHdrVal] = useState('')
+  const [cookies, setCookies] = useState<CookieInfo[]>([])
+  const [ckDomain, setCkDomain] = useState('')
+  const [ckName, setCkName] = useState('')
+  const [ckVal, setCkVal] = useState('')
+  const [ckSecure, setCkSecure] = useState(true)
+  const [ckHttpOnly, setCkHttpOnly] = useState(true)
+
+  const loadCookies = () => {
+    void api.identity.listCookies(sessionId).then(setCookies).catch(() => {})
+  }
+
+  useEffect(() => {
+    loadCookies()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId])
+
+  const addHeader = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!origin.trim() || !hdrName.trim() || !hdrVal.trim()) return
+    try {
+      const next = await api.identity.setAuth(sessionId, origin.trim(), hdrName.trim(), hdrVal)
+      onAuthChange(next)
+      setHdrVal('')
+      notify(`Saved ${hdrName.trim()} for ${sessionName}`, 'success')
+    } catch (err) {
+      notify(ipcMessage(err), 'error')
+    }
+  }
+
+  const removeHeader = async (host: string, name: string) => {
+    try {
+      const next = await api.identity.removeAuth(sessionId, host, name)
+      onAuthChange(next)
+    } catch (err) {
+      notify(ipcMessage(err), 'error')
+    }
+  }
+
+  const addCookie = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!ckDomain.trim() || !ckName.trim()) return
+    try {
+      await api.identity.setCookie(sessionId, {
+        domain: ckDomain.trim(),
+        name: ckName.trim(),
+        value: ckVal,
+        path: '/',
+        secure: ckSecure,
+        httpOnly: ckHttpOnly,
+        sameSite: 'Lax'
+      })
+      setCkName('')
+      setCkVal('')
+      loadCookies()
+      notify(`Cookie saved to ${sessionName}`, 'success')
+    } catch (err) {
+      notify(ipcMessage(err), 'error')
+    }
+  }
+
+  const deleteCookie = async (c: CookieInfo) => {
+    try {
+      await api.identity.removeCookie(sessionId, c)
+      loadCookies()
+    } catch (err) {
+      notify(ipcMessage(err), 'error')
+    }
+  }
+
+  return (
+    <div className="id-adv" style={{ marginTop: 6, marginBottom: 8 }}>
+      <div className="id-subhead" style={{ marginTop: 0 }}>
+        <span className="strong">Auth Headers ({authRecords.reduce((n, r) => n + r.headers.length, 0)})</span>
+        <span className="muted small">Captured from browsing or seeded manually for headless API testing</span>
+      </div>
+      {authRecords.length === 0 ? (
+        <div className="muted small">No auth headers recorded for {sessionName} yet.</div>
+      ) : (
+        authRecords.map((rec) =>
+          rec.headers.map(([k, v]) => (
+            <div className="set-row" key={`${rec.host}|${k}`} style={{ padding: '4px 6px' }}>
+              <span className="mono small muted">{rec.host}</span>
+              <span className="mono small strong">{k}</span>
+              <span className="mono small grow ellipsis" title={v}>
+                {v.length > 48 ? `${v.slice(0, 24)}…${v.slice(-12)}` : v}
+              </span>
+              <button className="icon-btn sm" title="Remove header" onClick={() => void removeHeader(rec.host, k)}>
+                <Icon name="close" size={11} />
+              </button>
+            </div>
+          ))
+        )
+      )}
+      <form className="rule-action" onSubmit={(e) => void addHeader(e)} style={{ marginTop: 6 }}>
+        <input className="input sm mono" style={{ width: 170 }} value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="https://api.example.com" spellCheck={false} />
+        <input className="input sm mono" style={{ width: 130 }} value={hdrName} onChange={(e) => setHdrName(e.target.value)} placeholder="Authorization" spellCheck={false} />
+        <input className="input sm mono grow" value={hdrVal} onChange={(e) => setHdrVal(e.target.value)} placeholder="Bearer eyJ… or API key" spellCheck={false} />
+        <button className="btn xs primary" type="submit" disabled={!origin.trim() || !hdrName.trim() || !hdrVal.trim()}>
+          Set
+        </button>
+      </form>
+
+      <div className="id-subhead">
+        <span className="strong">Cookie Jar ({cookies.length})</span>
+        <span className="muted small">Seed cookies without logging in via browser</span>
+      </div>
+      {cookies.slice(0, 12).map((c) => (
+        <div className="set-row" key={`${c.domain}|${c.path}|${c.name}`} style={{ padding: '4px 6px' }}>
+          <span className="mono small muted">{c.domain}</span>
+          <span className="mono small strong">{c.name}</span>
+          <span className="mono small grow ellipsis" title={c.value}>
+            {c.value.length > 40 ? `${c.value.slice(0, 20)}…${c.value.slice(-10)}` : c.value}
+          </span>
+          <button className="icon-btn sm" title="Delete cookie" onClick={() => void deleteCookie(c)}>
+            <Icon name="close" size={11} />
+          </button>
+        </div>
+      ))}
+      {cookies.length > 12 && <div className="muted small">Showing first 12 of {cookies.length} cookies (inspect all in Page → Storage).</div>}
+      <form className="rule-action" onSubmit={(e) => void addCookie(e)} style={{ marginTop: 6 }}>
+        <input className="input sm mono" style={{ width: 150 }} value={ckDomain} onChange={(e) => setCkDomain(e.target.value)} placeholder="api.example.com" spellCheck={false} />
+        <input className="input sm mono" style={{ width: 110 }} value={ckName} onChange={(e) => setCkName(e.target.value)} placeholder="session_id" spellCheck={false} />
+        <input className="input sm mono grow" value={ckVal} onChange={(e) => setCkVal(e.target.value)} placeholder="cookie value" spellCheck={false} />
+        <label className="check-sm" title="Secure">
+          <input type="checkbox" checked={ckSecure} onChange={(e) => setCkSecure(e.target.checked)} /> Sec
+        </label>
+        <label className="check-sm" title="HttpOnly">
+          <input type="checkbox" checked={ckHttpOnly} onChange={(e) => setCkHttpOnly(e.target.checked)} /> HO
+        </label>
+        <button className="btn xs primary" type="submit" disabled={!ckDomain.trim() || !ckName.trim()}>
+          Add
+        </button>
+      </form>
+    </div>
+  )
+}
+
 function IdentitySettings() {
   const { sessions, tabs, setSessions, notify } = useUi()
   const [name, setName] = useState('')
   const [ephemeral, setEphemeral] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [expandedCredsId, setExpandedCredsId] = useState<string | null>(null)
+  const [authBySession, setAuthBySession] = useState<Record<string, SeenAuth[]>>({})
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [savedCfg, setSavedCfg] = useState<IdentityConfig>(DEFAULT_IDENTITY_CONFIG)
   const [cfg, setCfg] = useState<IdentityConfig>(DEFAULT_IDENTITY_CONFIG)
@@ -110,17 +267,41 @@ function IdentitySettings() {
 
   useEffect(() => {
     let live = true
-    void api.identity.getConfig().then((c) => {
+    void Promise.all([api.identity.getConfig(), api.identity.listAuth()]).then(([c, authMap]) => {
       if (!live) return
       setSavedCfg(c)
       setCfg(c)
       setCustomHeadersText(c.customAuthHeaders.join(', '))
+      setAuthBySession(authMap)
       if (c.customAuthHeaders.length || c.crossOriginMaps.length || c.bodyQueryRules.length) setShowAdvanced(true)
     })
     return () => {
       live = false
     }
   }, [api])
+
+  const commitRename = async (id: string) => {
+    const clean = renameDraft.trim()
+    setEditingId(null)
+    if (!clean) return
+    try {
+      const updated = await api.session.rename(id, clean)
+      setSessions(updated)
+      notify(`Identity renamed to “${clean}”`, 'success')
+    } catch (err) {
+      notify(ipcMessage(err), 'error')
+    }
+  }
+
+  const clearIdentityData = async (id: string, label: string) => {
+    try {
+      await api.session.clear(id)
+      setAuthBySession((prev) => ({ ...prev, [id]: [] }))
+      notify(`Cleared cookies, storage, and captured auth for “${label}”`, 'success')
+    } catch (err) {
+      notify(ipcMessage(err), 'error')
+    }
+  }
 
   const nextCfg: IdentityConfig = {
     ...cfg,
@@ -157,21 +338,80 @@ function IdentitySettings() {
       <div className="set-list">
         {sessions.map((s) => {
           const open = tabs.filter((t) => t.sessionId === s.id).length
+          const headerCount = (authBySession[s.id] ?? []).reduce((n, r) => n + r.headers.length, 0)
+          const credsOpen = expandedCredsId === s.id
           return (
-            <div key={s.id} className="set-row">
-              <span className="dot" style={{ background: s.color }} />
-              <span className="grow">{s.name}</span>
-              {s.ephemeral && <span className="tag">ephemeral</span>}
-              <span className="muted small">{open ? `${open} tab${open === 1 ? '' : 's'}` : ''}</span>
-              <button className="btn sm ghost" onClick={() => saveSession(s)} title="Record this identity as evidence on a finding">
-                Add to Finding…
-              </button>
-              <button className="btn sm ghost" onClick={() => addSessionToNote(s)} title="Link this identity from a note">
-                Add to Note…
-              </button>
-              <button className="btn sm danger" disabled={sessions.length <= 1} onClick={() => void api.session.remove(s.id).then(setSessions)}>
-                Delete
-              </button>
+            <div key={s.id}>
+              <div className="set-row">
+                <span className="dot" style={{ background: s.color }} />
+                {editingId === s.id ? (
+                  <input
+                    className="input sm grow"
+                    value={renameDraft}
+                    autoFocus
+                    spellCheck={false}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onBlur={() => void commitRename(s.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void commitRename(s.id)
+                      if (e.key === 'Escape') setEditingId(null)
+                    }}
+                  />
+                ) : (
+                  <span
+                    className="grow"
+                    onDoubleClick={() => {
+                      setEditingId(s.id)
+                      setRenameDraft(s.name)
+                    }}
+                    title="Double-click to rename"
+                  >
+                    {s.name}
+                  </span>
+                )}
+                {s.ephemeral && <span className="tag">ephemeral</span>}
+                <span className="muted small">{open ? `${open} tab${open === 1 ? '' : 's'}` : ''}</span>
+                <button
+                  className={`btn sm${credsOpen ? ' on' : ' ghost'}`}
+                  onClick={() => setExpandedCredsId(credsOpen ? null : s.id)}
+                  title="Inspect or manually seed auth headers & cookies for this identity"
+                >
+                  Creds{headerCount ? ` (${headerCount})` : ''}
+                </button>
+                <button
+                  className="btn sm ghost"
+                  onClick={() => {
+                    setEditingId(s.id)
+                    setRenameDraft(s.name)
+                  }}
+                >
+                  Rename
+                </button>
+                <button
+                  className="btn sm ghost"
+                  onClick={() => void clearIdentityData(s.id, s.name)}
+                  title="Clear cookies, storage, cache, and captured auth headers for this identity"
+                >
+                  Clear
+                </button>
+                <button className="btn sm ghost" onClick={() => saveSession(s)} title="Record this identity as evidence on a finding">
+                  Finding…
+                </button>
+                <button className="btn sm ghost" onClick={() => addSessionToNote(s)} title="Link this identity from a note">
+                  Note…
+                </button>
+                <button className="btn sm danger" disabled={sessions.length <= 1} onClick={() => void api.session.remove(s.id).then(setSessions)}>
+                  Delete
+                </button>
+              </div>
+              {credsOpen && (
+                <IdentityCredentialsEditor
+                  sessionId={s.id}
+                  sessionName={s.name}
+                  authRecords={authBySession[s.id] ?? []}
+                  onAuthChange={(next) => setAuthBySession((prev) => ({ ...prev, [s.id]: next }))}
+                />
+              )}
             </div>
           )
         })}

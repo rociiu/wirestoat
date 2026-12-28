@@ -740,6 +740,14 @@ export class TracebitDb {
     return session
   }
 
+  renameSession(id: string, name: string): BrowserSession | undefined {
+    const clean = name.trim()
+    if (!clean) return undefined
+    this.run('UPDATE sessions SET name = ? WHERE id = ?', clean.slice(0, 80), id)
+    const row = this.all('SELECT * FROM sessions WHERE id = ?', id)[0]
+    return row ? toSession(row) : undefined
+  }
+
   removeSession(id: string): void {
     this.run('DELETE FROM sessions WHERE id = ?', id)
   }
@@ -1028,6 +1036,11 @@ export class TracebitDb {
       bySession.set(host, rec)
     }
     return new Map([...out].map(([k, v]) => [k, [...v.values()]]))
+  }
+
+  removeSeenAuth(sessionId: string, host: string, name?: string): void {
+    if (name) this.run('DELETE FROM identity_auth WHERE session_id = ? AND host = ? AND name = ?', sessionId, host, name.toLowerCase())
+    else this.run('DELETE FROM identity_auth WHERE session_id = ? AND host = ?', sessionId, host)
   }
 
   clearSeenAuth(sessionId: string): void {
