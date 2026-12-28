@@ -72,10 +72,13 @@ function ResponseTab({ req }: { req: NetworkRequest }) {
             <div className="muted">{mime} · {formatBytes(b.size)}</div>
           </div>
         ) : (
-          <div className="notice">
-            Binary response ({mime || 'unknown type'}, {formatBytes(b.size)}).{' '}
-            <button className="link" onClick={() => copyText(b.body, 'Base64 copied')}>Copy as base64</button>
-          </div>
+          <>
+            <div className="notice">
+              Binary response ({mime || 'unknown type'}, {formatBytes(b.size)}).{' '}
+              <button className="link" onClick={() => copyText(b.body, 'Base64 copied')}>Copy as base64</button>
+            </div>
+            <BodyView text={`[binary content, ${b.size} bytes]`} bodyBase64={b.body} mime={mime} pretty={false} onPretty={() => {}} label="Binary hex view" />
+          </>
         )
       } else {
         body = (

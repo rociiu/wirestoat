@@ -4,14 +4,18 @@ import { buildCookieHeader, buildQueryString, formatRawRequest, getHeader, getHe
 import { utf8Base64 } from '@shared/intercept'
 import { decodeJwt, looksLikeJwt } from '@shared/jwt'
 import { formatGraphqlBody, isGraphqlRequest, parseGraphqlBody } from '@shared/graphql'
+import { buildMultipart, extractBoundary, formatHexDump, parseMultipart, type MultipartPart } from '@shared/multipart'
+import { formatBytes } from '@shared/format'
 import { varsInRequest } from '@shared/env'
 import { useEnv } from '@/envStore'
 import { useUi } from '@/store'
+import { ipcMessage } from '@/lib/ipcError'
+import { randomId } from '@/lib/id'
 import { findTextMatches } from '@/lib/highlight'
 import { Icon } from '@/components/Icon'
 import { PairTable } from '../../views/replay/PairTable'
 
-export type RequestTab = 'params' | 'headers' | 'cookies' | 'body' | 'graphql' | 'auth' | 'raw'
+export type RequestTab = 'params' | 'headers' | 'cookies' | 'body' | 'multipart' | 'graphql' | 'auth' | 'raw'
 
 function decodeBasicBase64(b64: string): string {
   const bin = atob(b64)
@@ -156,10 +160,65 @@ export function RequestFields({
   }, [cookies])
 
   const contentType = getHeader(value.headers, 'content-type')
+  const notify = useUi((s) => s.notify)
+  const isMultipart = /multipart\/form-data/i.test(contentType ?? '')
+  const [mpParts, setMpParts] = useState<MultipartPart[]>(() => (isMultipart ? parseMultipart(value.body, contentType) : []))
+  const mpLocalEditRef = useRef(false)
   const used = useMemo(() => varsInRequest(value), [value])
   const undefinedVars = used.filter((n) => !env.some((v) => v.enabled && v.name === n))
   const showGql = useMemo(() => isGraphqlRequest(value), [value])
   const gqlParsed = useMemo(() => (tab === 'graphql' ? parseGraphqlBody(value.body) : null), [tab, value.body])
+
+  useEffect(() => {
+    if (mpLocalEditRef.current) {
+      mpLocalEditRef.current = false
+      return
+    }
+    if (isMultipart) setMpParts(parseMultipart(value.body, contentType))
+  }, [resetKey, isMultipart, value.body, contentType])
+
+  const commitMultipart = (nextParts: MultipartPart[]) => {
+    mpLocalEditRef.current = true
+    setMpParts(nextParts)
+    const boundary = extractBoundary(contentType) ?? '----TracebitFormBoundary7MA4YWxkTrZu0gW'
+    const built = buildMultipart(nextParts, boundary)
+    update({
+      body: built.body,
+      bodyBase64: built.bodyBase64,
+      headers: setHeader(value.headers, 'Content-Type', built.contentType)
+    })
+  }
+
+  const attachBinaryBody = async () => {
+    try {
+      const picked = await window.tracebit.replay.pickFile()
+      if (!picked) return
+      update({
+        body: `[binary file: ${picked.name}, ${formatBytes(picked.size)}]`,
+        bodyBase64: picked.base64,
+        headers: getHeader(value.headers, 'content-type') ? value.headers : setHeader(value.headers, 'Content-Type', picked.mimeType)
+      })
+      notify(`Attached ${picked.name} (${formatBytes(picked.size)})`)
+    } catch (e) {
+      notify(ipcMessage(e), 'error')
+    }
+  }
+
+  const attachMultipartFile = async (partIdx: number) => {
+    try {
+      const picked = await window.tracebit.replay.pickFile()
+      if (!picked) return
+      const next = mpParts.map((p, idx) =>
+        idx === partIdx
+          ? { ...p, filename: picked.name, contentType: picked.mimeType, base64: picked.base64, value: `[binary: ${picked.name}, ${formatBytes(picked.size)}]` }
+          : p
+      )
+      commitMultipart(next)
+      notify(`Attached ${picked.name} to part “${mpParts[partIdx]?.name || 'file'}”`)
+    } catch (e) {
+      notify(ipcMessage(e), 'error')
+    }
+  }
   const [gqlVarsDraft, setGqlVarsDraft] = useState('{}')
   const [gqlVarsErr, setGqlVarsErr] = useState<string | null>(null)
   const [findOpen, setFindOpen] = useState(false)
@@ -212,7 +271,8 @@ export function RequestFields({
     ['params', 'Params', params.length || undefined],
     ['headers', 'Headers', value.headers.length || undefined],
     ['cookies', 'Cookies', cookies.length || undefined],
-    ['body', 'Body', value.body ? 1 : undefined],
+    ['body', 'Body', value.body || value.bodyBase64 ? 1 : undefined],
+    ...(isMultipart || tab === 'multipart' ? ([['multipart', 'Multipart', mpParts.length || undefined]] as Array<[RequestTab, string, number | undefined]>) : []),
     ...(showGql || tab === 'graphql' ? ([['graphql', 'GraphQL', undefined]] as Array<[RequestTab, string, number | undefined]>) : []),
     ['auth', 'Auth', getHeader(value.headers, 'authorization') ? 1 : undefined],
     ['raw', 'Raw', undefined]
@@ -318,23 +378,137 @@ export function RequestFields({
         )}
         {tab === 'body' && (
           <>
-            <textarea
-              ref={bodyTaRef}
-              className="textarea full-area"
-              value={value.body}
-              spellCheck={false}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  openEditorFind()
-                }
-              }}
-              onChange={(e) => update({ body: e.target.value, bodyBase64: undefined })}
-              placeholder="Request body"
-            />
-            <div className="muted small pad-x">{contentType ?? 'No Content-Type header'} · {value.body.length} chars · Content-Length is recalculated on send</div>
+            {value.bodyBase64 ? (
+              <div className="mp-binary-box">
+                <div className="find-bar">
+                  <span className="badge in">Binary payload</span>
+                  <span className="muted small mono grow">
+                    {formatBytes(Math.floor((value.bodyBase64.length * 3) / 4))} · exact raw bytes preserved on send
+                  </span>
+                  <button className="btn xs" onClick={() => void attachBinaryBody()}>
+                    Replace file…
+                  </button>
+                  <button className="btn xs ghost" onClick={() => update({ body: '', bodyBase64: undefined })}>
+                    Clear binary
+                  </button>
+                </div>
+                <pre className="code selectable" style={{ flex: 1, margin: 0, overflow: 'auto' }}>
+                  {formatHexDump(value.bodyBase64, { base64: true, maxBytes: 4096 }).dump}
+                </pre>
+              </div>
+            ) : (
+              <textarea
+                ref={bodyTaRef}
+                className="textarea full-area"
+                value={value.body}
+                spellCheck={false}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    openEditorFind()
+                  }
+                }}
+                onChange={(e) => update({ body: e.target.value, bodyBase64: undefined })}
+                placeholder="Request body"
+              />
+            )}
+            <div className="muted small pad-x" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="grow">
+                {contentType ?? 'No Content-Type header'} · {value.bodyBase64 ? 'binary' : `${value.body.length} chars`}
+              </span>
+              <button className="btn xs ghost" onClick={() => void attachBinaryBody()} title="Attach a binary/raw file as request body">
+                Attach file…
+              </button>
+              <button
+                className="btn xs ghost"
+                onClick={() => {
+                  if (!mpParts.length) commitMultipart([{ id: randomId(), name: 'file', value: '', filename: 'upload.txt', contentType: 'text/plain' }])
+                  setTab('multipart')
+                }}
+                title="Open multipart/form-data builder"
+              >
+                Multipart…
+              </button>
+            </div>
           </>
+        )}
+        {tab === 'multipart' && (
+          <div className="mp-editor">
+            <div className="mp-list">
+              {mpParts.length === 0 && <div className="muted small pad">No multipart parts yet. Add a text field or file part below.</div>}
+              {mpParts.map((p, idx) => (
+                <div className="mp-part" key={p.id}>
+                  <div className="rule-action">
+                    <input
+                      className="input sm mono"
+                      style={{ width: 120 }}
+                      value={p.name}
+                      placeholder="field name"
+                      spellCheck={false}
+                      onChange={(e) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, name: e.target.value } : x)))}
+                    />
+                    <input
+                      className="input sm mono"
+                      style={{ width: 130 }}
+                      value={p.filename ?? ''}
+                      placeholder="filename (opt)"
+                      spellCheck={false}
+                      onChange={(e) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, filename: e.target.value || undefined } : x)))}
+                    />
+                    <input
+                      className="input sm mono"
+                      style={{ width: 145 }}
+                      value={p.contentType ?? ''}
+                      placeholder="Content-Type (opt)"
+                      spellCheck={false}
+                      onChange={(e) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, contentType: e.target.value || undefined } : x)))}
+                    />
+                    <button className="btn xs" onClick={() => void attachMultipartFile(idx)} title="Attach local file bytes to this part">
+                      File…
+                    </button>
+                    <button className="icon-btn sm" aria-label="Remove part" onClick={() => commitMultipart(mpParts.filter((_, j) => j !== idx))}>
+                      <Icon name="close" size={11} />
+                    </button>
+                  </div>
+                  {p.base64 ? (
+                    <div className="muted small mono" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span>Binary file attached ({formatBytes(Math.floor((p.base64.length * 3) / 4))})</span>
+                      <button
+                        className="btn xs ghost"
+                        onClick={() => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, base64: undefined, value: '' } : x)))}
+                      >
+                        Switch to text
+                      </button>
+                    </div>
+                  ) : (
+                    <textarea
+                      className="textarea mono"
+                      rows={2}
+                      value={p.value}
+                      placeholder="Part content…"
+                      spellCheck={false}
+                      onChange={(e) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, value: e.target.value, base64: undefined } : x)))}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="mp-actions">
+              <button
+                className="btn xs"
+                onClick={() => commitMultipart([...mpParts, { id: randomId(), name: 'field', value: '' }])}
+              >
+                <Icon name="plus" size={10} /> Add text field
+              </button>
+              <button
+                className="btn xs"
+                onClick={() => commitMultipart([...mpParts, { id: randomId(), name: 'file', value: '', filename: 'test.txt', contentType: 'text/plain' }])}
+              >
+                <Icon name="plus" size={10} /> Add file part
+              </button>
+            </div>
+          </div>
         )}
         {tab === 'graphql' && gqlParsed && (
           <div className="gql-editor">

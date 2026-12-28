@@ -31,6 +31,7 @@ import { useUi } from '@/store'
 import { useReplay, createReplayFrom, ipcMessage } from '@/replayStore'
 import { useIntruder } from '@/intruderStore'
 import { useEnv } from '@/envStore'
+import { useSequences } from '@/sequenceStore'
 import { addToScope } from '@/lib/actions'
 import { copyText } from '@/lib/clipboard'
 import { randomId } from '@/lib/id'
@@ -228,6 +229,7 @@ export function IntruderView() {
   const scope = useUi((s) => s.scope)
   const showWorkspace = useUi((s) => s.showWorkspace)
   const env = useEnv((s) => s.vars)
+  const sequences = useSequences((s) => s.sequences)
   const {
     replayId,
     draft,
@@ -251,7 +253,7 @@ export function IntruderView() {
   } = useIntruder()
   const item = useReplay((s) => s.items.find((i) => i.replay.id === replayId))
 
-  const { template, baseUrl: draftBaseUrl, mode, payloadTexts, processors, grepMatch, grepExtract, showGrep, encode, delayMs, concurrency, parallelBurst } = draft
+  const { template, baseUrl: draftBaseUrl, mode, payloadTexts, processors, grepMatch, grepExtract, showGrep, encode, delayMs, concurrency, parallelBurst, preRequestSequenceId } = draft
   const setTemplate = (v: string) => setDraft({ template: v })
   const setMode = (v: AttackMode) => setDraft({ mode: v })
   const setPayloadTexts = (fn: string[] | ((prev: string[]) => string[])) =>
@@ -376,6 +378,7 @@ export function IntruderView() {
       delayMs,
       concurrency,
       parallelBurst,
+      ...(preRequestSequenceId ? { preRequestSequenceId } : {}),
       processors: processors.some((p) => p.length > 0) ? processors : undefined,
       grepMatch: grepMatch.filter((g) => g.pattern.trim()),
       grepExtract: grepExtract.filter((g) => g.pattern.trim())
@@ -638,6 +641,19 @@ export function IntruderView() {
                 Delay
                 <input className="input sm in-delay" type="number" min={0} max={5000} step={50} value={delayMs} onChange={(e) => setDelayMs(Number(e.target.value))} /> ms
               </label>
+              {sequences.length > 0 && (
+                <label className="check-sm" title="Run an Automate sequence before each request to refresh CSRF/nonce variables">
+                  Before each
+                  <select className="select sm" value={preRequestSequenceId} onChange={(e) => setDraft({ preRequestSequenceId: e.target.value })}>
+                    <option value="">No macro</option>
+                    {sequences.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
 
             {showGrep && (

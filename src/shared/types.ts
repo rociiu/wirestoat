@@ -212,6 +212,10 @@ export interface TransportOptions {
   ignoreTlsErrors?: boolean
   http2?: boolean
   timeoutMs?: number
+  /** Send over a raw TCP/TLS HTTP/1.1 socket preserving exact path, header casing/order, and hop-by-hop headers. */
+  rawWire?: boolean
+  /** Optional Automate sequence id to run before every send (e.g. to refresh CSRF tokens/nonces). */
+  preRequestSequenceId?: string
   /** Optional Automate sequence id to run automatically if the response is HTTP 401, then retry once. */
   refreshSequenceId?: string
 }
@@ -237,6 +241,8 @@ export interface NetworkSettings {
 export interface ReplayRequestSnapshot {
   method: string
   url: string
+  /** Optional un-normalized request-target path+query (e.g. `/api/../admin`) preserved in Raw wire mode. */
+  rawPath?: string
   headers: Header[]
   /** Text body (UTF-8). */
   body: string
@@ -244,7 +250,7 @@ export interface ReplayRequestSnapshot {
   bodyBase64?: string
   /** Optional explicit TCP/TLS destination decoupled from the Host header (for Host-header / vhost testing). */
   target?: RequestTarget
-  /** Optional per-request transport overrides (redirects, TLS, HTTP/2, timeout). */
+  /** Optional per-request transport overrides (redirects, TLS, HTTP/2, raw wire, macros, timeout). */
   options?: TransportOptions
 }
 
@@ -331,6 +337,8 @@ export interface IntruderConfig {
   grepMatch?: import('./intruder').GrepMatchRule[]
   /** Optional response grep-extract regex rules evaluated on every result. */
   grepExtract?: import('./intruder').GrepExtractRule[]
+  /** Optional Automate sequence id run before each request to refresh CSRF/nonce variables. */
+  preRequestSequenceId?: string
 }
 
 /** One sent request in a run. Results are streamed to the UI, then persisted with the run. */

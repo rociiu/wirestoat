@@ -129,12 +129,21 @@ export function parseSetCookie(raw: string): ParsedSetCookie {
 
 // ---- Raw request text -----------------------------------------------------
 
+/** Extract the raw path+query slice from a URL string without `new URL()` collapsing `/../` segments. */
+export function rawPathFromUrl(urlStr: string): string {
+  const m = urlStr.match(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*(.*)$/i)
+  if (!m) return urlStr.startsWith('/') ? urlStr : '/'
+  const rest = m[1].split('#')[0]
+  if (!rest) return '/'
+  return rest.startsWith('/') ? rest : `/${rest}`
+}
+
 export function formatRawRequest(req: ReplayRequestSnapshot, protocol = 'HTTP/1.1'): string {
-  let path = req.url
+  let path = req.rawPath || req.url
   let host = ''
   try {
     const u = new URL(req.url)
-    path = `${u.pathname}${u.search}` || '/'
+    if (!req.rawPath) path = `${u.pathname}${u.search}` || '/'
     host = u.host
   } catch {
     /* leave as-is */
@@ -190,7 +199,25 @@ export function parseRawRequest(
     const host = getHeader(headers, 'host') ?? base.host
     url = `${base.protocol}//${host}${target.startsWith('/') ? target : `/${target}`}`
   }
-  return { method, url, headers, body, ...(opts?.preserveTarget ? { target: opts.preserveTarget } : {}) }
+  // Preserve rawPath when the raw request target contains non-normalized sequences (e.g. /../ or raw escapes).
+  let rawPath: string | undefined
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
+    const cleanTarget = target.startsWith('/') ? target : `/${target}`
+    try {
+      const normalized = new URL(url)
+      if (`${normalized.pathname}${normalized.search}` !== cleanTarget) rawPath = cleanTarget
+    } catch {
+      rawPath = cleanTarget
+    }
+  }
+  return {
+    method,
+    url,
+    ...(rawPath ? { rawPath } : {}),
+    headers,
+    body,
+    ...(opts?.preserveTarget ? { target: opts.preserveTarget } : {})
+  }
 }
 
 /** Build the effective TCP/TLS destination URL for a request (honoring decoupled `target`). */

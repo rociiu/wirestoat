@@ -19,7 +19,7 @@ export function varsIn(text: string): string[] {
 
 /** Variable names referenced anywhere in a request. */
 export function varsInRequest(r: ReplayRequestSnapshot): string[] {
-  const all = [r.method, r.url, r.body, ...(r.target ? [r.target.host] : []), ...r.headers.flat()].flatMap(varsIn)
+  const all = [r.method, r.url, ...(r.rawPath ? [r.rawPath] : []), r.body, ...(r.target ? [r.target.host] : []), ...r.headers.flat()].flatMap(varsIn)
   return [...new Set(all)]
 }
 
@@ -46,6 +46,7 @@ export function resolveRequest(r: ReplayRequestSnapshot, env: EnvVar[]): ReplayR
   const out: ReplayRequestSnapshot = {
     method: substitute(r.method, vars, missing),
     url: substitute(r.url, vars, missing),
+    ...(r.rawPath ? { rawPath: substitute(r.rawPath, vars, missing) } : {}),
     body: substitute(r.body, vars, missing),
     headers: r.headers.map(([k, v]) => [substitute(k, vars, missing), substitute(v, vars, missing)]),
     ...(r.bodyBase64 ? { bodyBase64: r.bodyBase64 } : {}),

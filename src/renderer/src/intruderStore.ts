@@ -26,6 +26,7 @@ export interface IntruderDraft {
   delayMs: number
   concurrency: number
   parallelBurst: boolean
+  preRequestSequenceId: string
 }
 
 export const defaultIntruderDraft = (): IntruderDraft => ({
@@ -40,7 +41,8 @@ export const defaultIntruderDraft = (): IntruderDraft => ({
   encode: true,
   delayMs: 0,
   concurrency: 5,
-  parallelBurst: false
+  parallelBurst: false,
+  preRequestSequenceId: ''
 })
 
 let bufferedIntruderEvents: IntruderProgress[] = []
@@ -194,7 +196,8 @@ export const useIntruder = create<IntruderState>((set, get) => ({
         encode: cfg.encode,
         delayMs: cfg.delayMs,
         concurrency: cfg.concurrency ?? 1,
-        parallelBurst: !!cfg.parallelBurst
+        parallelBurst: !!cfg.parallelBurst,
+        preRequestSequenceId: cfg.preRequestSequenceId ?? ''
       }
       set({
         running: false,

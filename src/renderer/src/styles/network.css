@@ -736,3 +736,45 @@ mark.find-hit.active {
 .deep-where.w-request { color: var(--m-post); }
 .deep-where.w-response { color: var(--ok); }
 .deep-where.w-header { color: var(--accent-strong); }
+
+.html-preview-frame {
+  width: 100%;
+  min-height: 280px;
+  height: 46vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+}
+.mp-binary-box {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mp-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 8px;
+  gap: 8px;
+}
+.mp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mp-part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+}
+.mp-actions {
+  display: flex;
+  gap: 8px;
+}

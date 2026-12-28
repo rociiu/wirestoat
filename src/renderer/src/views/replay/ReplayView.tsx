@@ -35,7 +35,14 @@ function RequestEditor({ item }: { item: ReplayItem }) {
   const opts: TransportOptions = d.options ?? {}
   const setOpt = (patch: Partial<TransportOptions>) => {
     const next = { ...opts, ...patch }
-    const hasAny = next.followRedirects || next.ignoreTlsErrors || next.http2 || next.timeoutMs !== undefined || !!next.refreshSequenceId
+    const hasAny =
+      next.followRedirects ||
+      next.ignoreTlsErrors ||
+      next.http2 ||
+      next.rawWire ||
+      next.timeoutMs !== undefined ||
+      !!next.preRequestSequenceId ||
+      !!next.refreshSequenceId
     update({ options: hasAny ? next : undefined })
   }
 
@@ -58,12 +65,15 @@ function RequestEditor({ item }: { item: ReplayItem }) {
     update({ target: { ...cur, ...patch } })
   }
 
+  const preSeq = sequences.find((s) => s.id === opts.preRequestSequenceId)
   const refreshSeq = sequences.find((s) => s.id === opts.refreshSequenceId)
   const activeBadges = [
     d.target?.host ? `Target: ${d.target.host}${d.target.port ? `:${d.target.port}` : ''}` : null,
+    opts.rawWire ? 'Raw wire' : null,
     opts.http2 ? 'HTTP/2' : null,
     opts.followRedirects ? 'Redirects' : null,
     opts.ignoreTlsErrors ? 'Ignore TLS' : null,
+    preSeq ? `Pre→${preSeq.name}` : null,
     refreshSeq ? `401→${refreshSeq.name}` : null
   ].filter(Boolean)
 
@@ -167,8 +177,11 @@ function RequestEditor({ item }: { item: ReplayItem }) {
               </button>
             )}
             <span className="grow" />
+            <label className="check-sm" title="Raw TCP/TLS HTTP/1.1 socket: preserves exact un-normalized path (/../), header casing/order, and hop-by-hop headers">
+              <input type="checkbox" checked={!!opts.rawWire} onChange={(e) => setOpt({ rawWire: e.target.checked, ...(e.target.checked ? { http2: false } : {}) })} /> Raw wire
+            </label>
             <label className="check-sm" title="Send over HTTP/2 (TLS ALPN h2)">
-              <input type="checkbox" checked={!!opts.http2} onChange={(e) => setOpt({ http2: e.target.checked })} /> HTTP/2
+              <input type="checkbox" checked={!!opts.http2} onChange={(e) => setOpt({ http2: e.target.checked, ...(e.target.checked ? { rawWire: false } : {}) })} /> HTTP/2
             </label>
             <label className="check-sm" title="Follow 3xx redirects (strips credentials on cross-origin hops)">
               <input type="checkbox" checked={!!opts.followRedirects} onChange={(e) => setOpt({ followRedirects: e.target.checked })} /> Redirects
@@ -177,21 +190,38 @@ function RequestEditor({ item }: { item: ReplayItem }) {
               <input type="checkbox" checked={!!opts.ignoreTlsErrors} onChange={(e) => setOpt({ ignoreTlsErrors: e.target.checked })} /> Ignore TLS
             </label>
             {sequences.length > 0 && (
-              <label className="check-sm" title="If this request returns HTTP 401, automatically run a sequence to refresh env variables and retry once">
-                On 401
-                <select
-                  className="select sm"
-                  value={opts.refreshSequenceId ?? ''}
-                  onChange={(e) => setOpt({ refreshSequenceId: e.target.value || undefined })}
-                >
-                  <option value="">No macro</option>
-                  {sequences.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      Run “{s.name}”
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <>
+                <label className="check-sm" title="Run a sequence before every send to fetch fresh CSRF tokens or nonces into Environment variables">
+                  Before send
+                  <select
+                    className="select sm"
+                    value={opts.preRequestSequenceId ?? ''}
+                    onChange={(e) => setOpt({ preRequestSequenceId: e.target.value || undefined })}
+                  >
+                    <option value="">No macro</option>
+                    {sequences.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        Run “{s.name}”
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="check-sm" title="If this request returns HTTP 401, automatically run a sequence to refresh env variables and retry once">
+                  On 401
+                  <select
+                    className="select sm"
+                    value={opts.refreshSequenceId ?? ''}
+                    onChange={(e) => setOpt({ refreshSequenceId: e.target.value || undefined })}
+                  >
+                    <option value="">No macro</option>
+                    {sequences.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        Run “{s.name}”
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
             )}
           </div>
         </div>
@@ -334,7 +364,7 @@ function ResponseViewer({ item, attempt }: { item: ReplayItem; attempt: ReplayAt
         {activeTab === 'body' && (
           <>
             {r.truncated && <div className="notice">Body truncated for storage ({formatBytes(r.size)} total).</div>}
-            <BodyView text={r.body} mime={r.mimeType} pretty={pretty} onPretty={setPretty} label="Response body" />
+            <BodyView text={r.body} bodyBase64={r.bodyBase64} mime={r.mimeType} pretty={pretty} onPretty={setPretty} label="Response body" />
           </>
         )}
         {activeTab === 'headers' && <KeyValueTable rows={r.headers} />}

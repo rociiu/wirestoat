@@ -1583,6 +1583,42 @@ export class Controller {
     return publishBundle(parentDir, f, opts?.redact)
   }
 
+  /** Pick a local binary or text file (max 10 MB) for Repeater raw binary or multipart uploads. */
+  async pickReplayFile(): Promise<{ name: string; mimeType: string; base64: string; size: number } | null> {
+    const res = await dialog.showOpenDialog(this.ui, {
+      title: 'Choose file to attach',
+      properties: ['openFile']
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    const filePath = res.filePaths[0]
+    const buf = await readFile(filePath)
+    if (buf.length > 10 * 1024 * 1024) throw new Error('File exceeds the 10 MB upload attachment limit.')
+    const name = filePath.split(/[/\\]/).pop() ?? 'file.bin'
+    const ext = name.split('.').pop()?.toLowerCase() ?? ''
+    const mimeByExt: Record<string, string> = {
+      txt: 'text/plain',
+      json: 'application/json',
+      xml: 'application/xml',
+      html: 'text/html',
+      htm: 'text/html',
+      csv: 'text/csv',
+      svg: 'image/svg+xml',
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      pdf: 'application/pdf',
+      zip: 'application/zip'
+    }
+    return {
+      name,
+      mimeType: mimeByExt[ext] ?? 'application/octet-stream',
+      base64: buf.toString('base64'),
+      size: buf.length
+    }
+  }
+
   /** Import an OpenAPI 3.x or Swagger 2.0 JSON file into Repeater requests. */
   async importOpenApi(): Promise<{ replays: ReplayRequest[] } | null> {
     const res = await dialog.showOpenDialog(this.ui, {
@@ -1628,13 +1664,24 @@ export class Controller {
     const projectId = this.workspace.project.id
     if (!this.db.listReplays(projectId).some((r) => r.id === id)) throw new Error('Replay does not belong to this project')
     this.db.updateReplay(id, { request })
-    // The tab keeps `{{vars}}`; the attempt records what actually went out (after vars and rules).
-    let env = this.envWithOast(request, `Repeater ${request.method}`)
-    let { request: resolved, applied } = applyRules(resolveRequest(request, env), this.rules(), { env, strictVars: true })
-    const sentAt = Date.now()
     const abort = new AbortController()
     this.trackReplaySend(id, abort)
     try {
+      const extraApplied: string[] = []
+      // Optional pre-request macro: run before resolving variables (e.g. fetch fresh CSRF token or nonce).
+      const preId = request.options?.preRequestSequenceId
+      if (preId && !abort.signal.aborted) {
+        const preName = await this.runRefreshSequence(projectId, preId, abort.signal)
+        if (this.workspace.project.id !== projectId) throw new Error('Replay cancelled by project change')
+        if (abort.signal.aborted) throw new Error('Request cancelled')
+        if (preName) extraApplied.push(`Pre-request macro: ${preName}`)
+      }
+
+      // The tab keeps `{{vars}}`; the attempt records what actually went out (after vars and rules).
+      let env = this.envWithOast(request, `Repeater ${request.method}`)
+      let { request: resolved, applied } = applyRules(resolveRequest(request, env), this.rules(), { env, strictVars: true })
+      applied = [...extraApplied, ...applied]
+      const sentAt = Date.now()
       let result = await this.engine.send(resolved, this.transportOptions({ signal: abort.signal, maxBodyBytes: 20 * 1024 * 1024 }))
       if (this.workspace.project.id !== projectId) throw new Error('Replay cancelled by project change')
       if (abort.signal.aborted && result.error === 'Stopped') throw new Error('Request cancelled')
@@ -1654,7 +1701,7 @@ export class Controller {
           env = prevOast && !freshEnv.some((v) => v.name === 'oast' && v.enabled) ? [...freshEnv, prevOast] : freshEnv
           const next = applyRules(resolveRequest(request, env), this.rules(), { env, strictVars: true })
           resolved = next.request
-          applied = [...next.applied, `Refresh macro: ${refreshed}`]
+          applied = [...extraApplied, ...next.applied, `Refresh macro: ${refreshed}`]
           result = await this.engine.send(resolved, this.transportOptions({ signal: abort.signal, maxBodyBytes: 20 * 1024 * 1024 }))
           if (this.workspace.project.id !== projectId) throw new Error('Replay cancelled by project change')
           if (abort.signal.aborted && result.error === 'Stopped') throw new Error('Request cancelled')
@@ -2137,7 +2184,10 @@ export class Controller {
       ...(parallelBurst ? { parallelBurst: true } : {}),
       processors: Array.isArray(config.processors) ? config.processors : undefined,
       grepMatch: Array.isArray(config.grepMatch) ? config.grepMatch : undefined,
-      grepExtract: Array.isArray(config.grepExtract) ? config.grepExtract : undefined
+      grepExtract: Array.isArray(config.grepExtract) ? config.grepExtract : undefined,
+      ...(typeof config.preRequestSequenceId === 'string' && config.preRequestSequenceId
+        ? { preRequestSequenceId: config.preRequestSequenceId }
+        : {})
     }
     // Defer execution by one microtask so the IPC caller receives `runId` before synchronous skips/errors emit `done`.
     queueMicrotask(() => {
@@ -2245,9 +2295,26 @@ export class Controller {
       const sentAt = Date.now()
       let result: IntruderResult
       try {
-        if (templateError) throw new Error(templateError)
-        const parsedReq = parseRawRequest(applyPayloads(resolvedTemplate, wireValues, false), config.baseUrl)
-        const request = applyRules(parsedReq, rules, { env, strictVars: true }).request
+        let activeEnv = env
+        let activeTemplate = resolvedTemplate
+        if (config.preRequestSequenceId && this.intruderRun) {
+          await this.runRefreshSequence(projectId, config.preRequestSequenceId, this.intruderRun.abort.signal)
+          if (isCancelled()) return null
+          activeEnv = structuredClone(this.env())
+          const freshMap = new Map(activeEnv.filter((v) => v.enabled && v.name).map((v) => [v.name, v.value]))
+          const missingFresh = new Set<string>()
+          activeTemplate = config.rawTemplate
+            .split(/(§[^§]*§)/g)
+            .map((part) => (part.startsWith(MARKER) && part.endsWith(MARKER) && part.length >= 2 ? part : substitute(part, freshMap, missingFresh)))
+            .join('')
+          if (missingFresh.size) {
+            throw new Error(`Undefined variable${missingFresh.size > 1 ? 's' : ''}: ${[...missingFresh].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
+          }
+        } else if (templateError) {
+          throw new Error(templateError)
+        }
+        const parsedReq = parseRawRequest(applyPayloads(activeTemplate, wireValues, false), config.baseUrl)
+        const request = applyRules(parsedReq, rules, { env: activeEnv, strictVars: true }).request
         const effUrl = effectiveTargetUrl(request)
         if (!isInScope(scope, request.url) || !isInScope(scope, effUrl)) {
           result = { id: randomUUID(), index: i, payload, payloads: processedValues, request, error: 'Skipped: out of scope', sentAt, durationMs: 0 }
@@ -2735,6 +2802,7 @@ export class Controller {
       'replay.update': (id, patch) => this.db.updateReplay(str(id, 'id'), patch ?? {}),
       'replay.remove': (id) => this.db.removeReplay(str(id, 'id')),
       'replay.importOpenApi': () => this.importOpenApi(),
+      'replay.pickFile': () => this.pickReplayFile(),
       'env.get': () => this.env(),
       'env.set': (vars) => this.db.setEnv(this.workspace.project.id, vars as EnvVar[]),
       'rules.get': () => this.rules(),

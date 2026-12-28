@@ -7,7 +7,7 @@ import zlib from 'node:zlib'
 import { createHash } from 'node:crypto'
 import type { Header, RedirectHop, ReplayRequestSnapshot, ReplayResponseSnapshot } from '@shared/types'
 import { MAX_STORED_BODY_BYTES } from '@shared/types'
-import { getHeader, HOP_BY_HOP } from '@shared/http'
+import { getHeader, HOP_BY_HOP, rawPathFromUrl } from '@shared/http'
 import { isAuthHeader } from '@shared/identity'
 
 export interface SendOptions {
@@ -27,6 +27,8 @@ export interface SendOptions {
   maxRedirects?: number
   /** Prefer HTTP/2 over TLS (ALPN h2). */
   http2?: boolean
+  /** Send over a raw TCP/TLS HTTP/1.1 socket preserving exact request-target, header casing/order, and hop-by-hop headers. */
+  rawWire?: boolean
   /** Upstream proxy URL: http://host:port, https://host:port, or socks5://host:port. */
   upstreamProxy?: string
   /** Comma-separated hostnames that bypass `upstreamProxy`. */
@@ -577,6 +579,210 @@ async function sendHttp1Once(
 }
 
 /**
+ * Assemble an exact HTTP/1.1 wire buffer preserving raw request-target (e.g. `/../`),
+ * original header casing/order, duplicate headers, hop-by-hop headers, and explicit Content-Length.
+ */
+export function buildRawWireRequest(req: ReplayRequestSnapshot, url: URL): Buffer {
+  const path = req.rawPath || rawPathFromUrl(req.url) || `${url.pathname}${url.search}` || '/'
+  const body = buildBodyBuffer(req)
+  const lines: string[] = [`${req.method.toUpperCase()} ${path} HTTP/1.1`]
+  let hasHost = false
+  let hasContentLength = false
+  let hasTransferEncoding = false
+  let hasConnection = false
+  for (const [k, v] of req.headers) {
+    if (!k || k.startsWith(':')) continue
+    const lower = k.toLowerCase()
+    if (lower === 'host') hasHost = true
+    else if (lower === 'content-length') hasContentLength = true
+    else if (lower === 'transfer-encoding') hasTransferEncoding = true
+    else if (lower === 'connection') hasConnection = true
+    lines.push(`${k}: ${v}`)
+  }
+  if (!hasHost) lines.push(`Host: ${url.host}`)
+  if (!hasContentLength && !hasTransferEncoding) {
+    if (body) lines.push(`Content-Length: ${body.length}`)
+    else if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) lines.push('Content-Length: 0')
+  }
+  if (!hasConnection) lines.push('Connection: close')
+  const headBuf = Buffer.from(`${lines.join('\r\n')}\r\n\r\n`, 'utf8')
+  return body ? Buffer.concat([headBuf, body]) : headBuf
+}
+
+/** Decode an HTTP/1.1 `Transfer-Encoding: chunked` body buffer. */
+export function decodeChunkedBody(buf: Buffer): Buffer {
+  const out: Buffer[] = []
+  let off = 0
+  while (off < buf.length) {
+    const crlf = buf.indexOf('\r\n', off)
+    if (crlf === -1) break
+    const sizeHex = buf.subarray(off, crlf).toString('ascii').split(';')[0].trim()
+    const size = parseInt(sizeHex, 16)
+    if (!Number.isFinite(size) || size < 0) break
+    off = crlf + 2
+    if (size === 0) break
+    const end = Math.min(buf.length, off + size)
+    out.push(buf.subarray(off, end))
+    off = end + 2 // skip trailing \r\n
+  }
+  return Buffer.concat(out)
+}
+
+/** Parse a raw HTTP/1.1 response buffer into a {@link ReplayResponseSnapshot}. */
+export async function parseRawWireResponse(
+  rawWire: Buffer,
+  cutOff: boolean,
+  maxDecodedBytes: number,
+  maxBodyBytes: number
+): Promise<{ response?: ReplayResponseSnapshot; error?: string }> {
+  let sepIdx = rawWire.indexOf('\r\n\r\n')
+  let sepLen = 4
+  if (sepIdx === -1) {
+    sepIdx = rawWire.indexOf('\n\n')
+    sepLen = 2
+  }
+  if (sepIdx === -1) return { error: 'Incomplete HTTP/1.1 response (no header terminator)' }
+  const headText = rawWire.subarray(0, sepIdx).toString('latin1')
+  const bodySlice = rawWire.subarray(sepIdx + sepLen)
+  const lines = headText.split(/\r?\n/)
+  const statusLine = lines[0] ?? ''
+  const sm = statusLine.match(/^(HTTP\/\d+(?:\.\d+)?)\s+(\d{3})(?:\s+(.*))?$/i)
+  if (!sm) return { error: `Malformed HTTP response status line: ${statusLine.slice(0, 80)}` }
+  const httpVersion = sm[1].toUpperCase()
+  const status = Number(sm[2])
+  const statusText = (sm[3] ?? '').trim()
+  const respHeaders: Header[] = []
+  for (let i = 1; i < lines.length; i++) {
+    const colon = lines[i].indexOf(':')
+    if (colon <= 0) continue
+    respHeaders.push([lines[i].slice(0, colon).trim(), lines[i].slice(colon + 1).trim()])
+  }
+  const te = (getHeader(respHeaders, 'transfer-encoding') ?? '').toLowerCase()
+  let rawBody = te.includes('chunked') ? decodeChunkedBody(bodySlice) : bodySlice
+  const cl = Number(getHeader(respHeaders, 'content-length'))
+  if (!te.includes('chunked') && Number.isFinite(cl) && cl >= 0 && rawBody.length > cl) {
+    rawBody = rawBody.subarray(0, cl)
+  }
+  return buildResponseSnapshot(status, statusText, httpVersion, respHeaders, rawBody, cutOff, maxDecodedBytes, maxBodyBytes)
+}
+
+async function sendRawHttp1Once(
+  req: ReplayRequestSnapshot,
+  url: URL,
+  dest: { protocol: 'http:' | 'https:'; host: string; port: number },
+  opts: {
+    timeoutMs: number
+    maxReadBytes: number
+    maxDecodedBytes: number
+    maxBodyBytes: number
+    ignoreTlsErrors: boolean
+    proxyUrl?: URL
+    signal?: AbortSignal
+  }
+): Promise<SendResult> {
+  const started = performance.now()
+  const elapsed = () => performance.now() - started
+  if (opts.signal?.aborted) return { error: 'Stopped', durationMs: 0 }
+
+  let tunneled: net.Socket | undefined
+  if (opts.proxyUrl) {
+    try {
+      tunneled = await openProxyTunnel(opts.proxyUrl, dest.host, dest.port, opts.timeoutMs, opts.signal, opts.ignoreTlsErrors)
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e), durationMs: elapsed() }
+    }
+  }
+
+  return new Promise<SendResult>((resolve) => {
+    const wire = buildRawWireRequest(req, url)
+    let socket: net.Socket | tls.TLSSocket
+    try {
+      if (dest.protocol === 'https:') {
+        socket = tls.connect({
+          ...(tunneled ? { socket: tunneled } : { host: dest.host, port: dest.port }),
+          servername: net.isIP(dest.host) ? undefined : dest.host,
+          rejectUnauthorized: !opts.ignoreTlsErrors
+        })
+      } else {
+        socket = tunneled ?? net.connect({ host: dest.host, port: dest.port })
+      }
+    } catch (e) {
+      tunneled?.destroy()
+      resolve({ error: e instanceof Error ? e.message : String(e), durationMs: elapsed() })
+      return
+    }
+
+    let settled = false
+    let finishing = false
+    const chunks: Buffer[] = []
+    let read = 0
+    let cutOff = false
+    let headerEnd = -1
+    let expectedLen: number | null = null
+    let isChunked = false
+
+    const done = (r: Omit<SendResult, 'durationMs'>) => {
+      if (settled) return
+      settled = true
+      clearTimeout(deadline)
+      opts.signal?.removeEventListener('abort', onAbort)
+      socket.destroy()
+      resolve({ ...r, durationMs: elapsed() })
+    }
+    const finish = async () => {
+      if (finishing || settled) return
+      finishing = true
+      const built = await parseRawWireResponse(Buffer.concat(chunks), cutOff, opts.maxDecodedBytes, opts.maxBodyBytes)
+      done(built)
+    }
+    const onAbort = () => done({ error: 'Stopped' })
+    const deadline = setTimeout(() => done({ error: `Timed out after ${opts.timeoutMs / 1000}s` }), opts.timeoutMs)
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
+
+    socket.on('error', (e: NodeJS.ErrnoException) => (chunks.length && headerEnd >= 0 ? void finish() : done({ error: e.code ? `${e.code}: ${e.message}` : e.message })))
+    socket.on('end', () => void finish())
+    socket.on('close', () => {
+      if (!settled && chunks.length) void finish()
+      else if (!settled) done({ error: 'Connection closed before response' })
+    })
+    socket.on('data', (c: Buffer) => {
+      const remaining = Math.max(0, opts.maxReadBytes - read)
+      chunks.push(c.subarray(0, remaining))
+      read += c.length
+      if (read > opts.maxReadBytes) {
+        cutOff = true
+        void finish()
+        return
+      }
+      const combined = Buffer.concat(chunks)
+      if (headerEnd === -1) {
+        const idx = combined.indexOf('\r\n\r\n')
+        if (idx !== -1) {
+          headerEnd = idx + 4
+          const head = combined.subarray(0, idx).toString('latin1')
+          const teMatch = head.match(/^transfer-encoding\s*:\s*(.+)$/im)
+          isChunked = !!teMatch && /chunked/i.test(teMatch[1])
+          const clMatch = head.match(/^content-length\s*:\s*(\d+)/im)
+          if (!isChunked && clMatch) expectedLen = Number(clMatch[1])
+          const firstLine = head.split(/\r?\n/)[0] ?? ''
+          if (/^HTTP\/\S+\s+(204|304)\b/i.test(firstLine) || req.method.toUpperCase() === 'HEAD') expectedLen = 0
+        }
+      }
+      if (headerEnd !== -1) {
+        const bodyBytes = combined.length - headerEnd
+        if (expectedLen !== null && bodyBytes >= expectedLen) void finish()
+        else if (isChunked && combined.subarray(headerEnd).includes('\r\n0\r\n\r\n')) void finish()
+      }
+    })
+
+    const sendWire = () => socket.write(wire)
+    if (dest.protocol === 'https:') socket.once('secureConnect', sendWire)
+    else if (tunneled) sendWire()
+    else socket.once('connect', sendWire)
+  })
+}
+
+/**
  * Tracebit's own HTTP client for Replay, Replay As, Intruder, and Automate.
  * Low-level and explicit: sends the exact headers given, supports decoupled
  * target host/port (for Host-header / vhost testing), optional TLS bypass,
@@ -592,6 +798,7 @@ export async function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions 
   const followRedirects = req.options?.followRedirects ?? opts.followRedirects ?? false
   const maxRedirects = Math.max(0, Math.min(20, req.options?.maxRedirects ?? opts.maxRedirects ?? 10))
   const useHttp2 = req.options?.http2 ?? opts.http2 ?? false
+  const useRawWire = req.options?.rawWire ?? opts.rawWire ?? false
 
   let proxyUrl: URL | undefined
   if (opts.upstreamProxy?.trim()) {
@@ -622,9 +829,11 @@ export async function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions 
     const singleOpts = { timeoutMs, maxReadBytes, maxDecodedBytes, maxBodyBytes, ignoreTlsErrors, proxyUrl: activeProxy, signal: opts.signal }
 
     const res =
-      useHttp2 && dest.protocol === 'https:'
-        ? await sendHttp2Once(current, url, dest, singleOpts)
-        : await sendHttp1Once(current, url, dest, singleOpts)
+      useRawWire
+        ? await sendRawHttp1Once(current, url, dest, singleOpts)
+        : useHttp2 && dest.protocol === 'https:'
+          ? await sendHttp2Once(current, url, dest, singleOpts)
+          : await sendHttp1Once(current, url, dest, singleOpts)
 
     if (!res.response || !followRedirects || !REDIRECT_STATUSES.has(res.response.status)) {
       if (res.response && hops.length) res.response.redirects = hops
