@@ -22,7 +22,7 @@ const run = async <T,>(gen: number, p: Promise<T>): Promise<T | undefined> => {
     const res = await p
     return isCurrentProject(gen) ? res : undefined
   } catch (e) {
-    if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+    if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     return undefined
   }
 }

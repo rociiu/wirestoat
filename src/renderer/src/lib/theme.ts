@@ -1,17 +1,30 @@
-export type ThemeMode = 'dark' | 'light'
+export type ThemeMode = 'dark' | 'light' | 'system'
 
 const THEME_KEY = 'tracebit.theme'
 
 export function loadTheme(): ThemeMode {
   try {
-    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'
+    const saved = localStorage.getItem(THEME_KEY)
+    return saved === 'system' || saved === 'light' ? saved : 'dark'
   } catch {
     return 'dark'
   }
 }
 
+let stopFollowing: (() => void) | undefined
+
 export function applyTheme(mode: ThemeMode): void {
-  document.documentElement.dataset.theme = mode
+  stopFollowing?.()
+  stopFollowing = undefined
+  if (mode === 'system') {
+    const light = window.matchMedia('(prefers-color-scheme: light)')
+    const sync = () => { document.documentElement.dataset.theme = light.matches ? 'light' : 'dark' }
+    sync()
+    light.addEventListener('change', sync)
+    stopFollowing = () => light.removeEventListener('change', sync)
+  } else {
+    document.documentElement.dataset.theme = mode
+  }
   try {
     localStorage.setItem(THEME_KEY, mode)
   } catch {

@@ -248,7 +248,7 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
   }
 
   const applyToRepeater = () => {
-    if (!activeReplay) return notify('Open a Repeater tab first')
+    if (!activeReplay) return notify('Open a Repeater tab first', 'warning')
     const draft = activeReplay.draft
     const existingJwt = findJwt(draft.headers.map(([, v]) => v).join('\n'))
     let nextDraft = draft

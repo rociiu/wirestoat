@@ -30,12 +30,12 @@ export const useRules = create<RulesState>((set, get) => ({
       const saved = await window.tracebit.rules.set(rules)
       if (isCurrentProject(generation)) {
         set({ rules: saved })
-        useUi.getState().notify('Rules saved')
+        useUi.getState().notify('Rules saved', 'success')
       }
     } catch (e) {
       if (isCurrentProject(generation)) {
         set({ rules: prev })
-        useUi.getState().notify(`Could not save rules: ${ipcMessage(e)}`)
+        useUi.getState().notify(`Could not save rules: ${ipcMessage(e)}`, 'error')
       }
     }
   }

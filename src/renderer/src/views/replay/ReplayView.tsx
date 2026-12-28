@@ -441,9 +441,9 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
       .then((res) => {
         if (!res) return
         for (const r of res.replays) add(r)
-        notify(`Imported ${res.replays.length} OpenAPI operation(s)`)
+        notify(`Imported ${res.replays.length} OpenAPI operation(s)`, 'success')
       })
-      .catch((e) => notify(ipcMessage(e)))
+      .catch((e) => notify(ipcMessage(e), 'error'))
 
   useEffect(() => {
     if (workspaceTab !== 'replay') return

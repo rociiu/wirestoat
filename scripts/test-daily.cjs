@@ -311,7 +311,7 @@ async function checkTransfer({ evaluate, waitFor, edit }) {
   await evaluate("document.querySelector('.statusbar [title^=Project]').click()")
   await waitFor("document.querySelector('.set-danger')")
   await click('Export…')
-  await waitFor("document.querySelector('.toast')?.textContent.startsWith('Exported to ')")
+  await waitFor("document.querySelector('.toast.success > span')?.textContent.startsWith('Exported to ')")
   const exported = JSON.parse(require('node:fs').readFileSync(file, 'utf8'))
   assert.equal(exported.notes[0].body, 'save before exporting')
   await click('Import…')
@@ -366,7 +366,7 @@ async function checkDesktop({ wc, evaluate, waitFor, page, id, committed }) {
   await waitFor("document.querySelector('.pal-item.on')?.textContent.includes('Appearance')")
   await click('.pal-item.on')
   await waitFor("document.querySelector('[aria-label=Theme]')")
-  await click('[aria-label=Theme] button:last-child')
+  await click('[aria-label=Theme] button:has(.theme-preview.light)')
   await click('[aria-label="Interface density"] button:last-child')
   await label('Close settings')
   for (const dock of ['left', 'right', 'top']) {

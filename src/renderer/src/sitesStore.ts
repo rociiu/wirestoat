@@ -35,7 +35,7 @@ export const useSites = create<SitesState>((set) => ({
       const verb = status === 'known' ? (inScope ? 'added + in scope' : 'added') : status === 'ignored' ? 'ignored' : 'reset'
       useUi.getState().notify(`${host} ${verb}`)
     } catch (e) {
-      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     }
   }
 }))

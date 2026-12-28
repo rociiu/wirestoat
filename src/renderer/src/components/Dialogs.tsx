@@ -1,3 +1,4 @@
+import { modalFocus } from '@/lib/modalFocus'
 import { useEffect, useRef, useState } from 'react'
 import { useUi } from '@/store'
 import { useOverlay } from './Menu'
@@ -19,7 +20,7 @@ function Modal({ title, children, onClose }: { title: string; children: React.Re
   }, [onClose])
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-label={title}>
+      <div className="dialog" ref={modalFocus} role="dialog" aria-modal="true" aria-label={title}>
         <h2>{title}</h2>
         {children}
       </div>
@@ -62,8 +63,8 @@ function TextPrompt({
           }
         }}
       >
-        <label style={{ color: 'var(--text-muted)' }}>{label}</label>
-        <input ref={ref} className="input full" style={{ marginTop: 6 }} value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
+        <label htmlFor="prompt-value" style={{ color: 'var(--text-muted)' }}>{label}</label>
+        <input id="prompt-value" ref={ref} className="input full" style={{ marginTop: 6 }} value={value} onChange={(e) => setValue(e.target.value)} data-initial-focus />
         {extra && (
           <label className="check">
             <input type="checkbox" checked={flag} onChange={(e) => setFlag(e.target.checked)} />
@@ -88,7 +89,7 @@ function ImportCurlDialog({ onClose }: { onClose: () => void }) {
     try {
       const req = parseCurl(text)
       await createReplayFrom(req, replayName({ request: req }))
-      notify('Imported cURL into Repeater')
+      notify('Imported cURL into Repeater', 'success')
       onClose()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -105,7 +106,7 @@ function ImportCurlDialog({ onClose }: { onClose: () => void }) {
         rows={7}
         value={text}
         spellCheck={false}
-        autoFocus
+        data-initial-focus
         placeholder={"curl -X POST 'https://api.example.com/v1/orders' \\\n  -H 'Authorization: Bearer ...' \\\n  --json '{\"id\": 1001}'"}
         onChange={(e) => {
           setText(e.target.value)
@@ -159,7 +160,7 @@ export function Dialogs() {
           onSubmit={(name, ephemeral) =>
             void api.session.create(name, ephemeral).then((s) => {
               setSessions([...useUi.getState().sessions, s])
-              notify(`Identity “${s.name}” created`)
+              notify(`Identity “${s.name}” created`, 'success')
             })
           }
         />
@@ -167,19 +168,19 @@ export function Dialogs() {
     case 'deleteProject':
       return (
         <Modal title="Delete project?" onClose={close}>
-          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            “{project?.name}” and its captured traffic, scope and Repeater history will be removed from this computer. Identity browser data is not erased.
+          <p className="delete-description">
+            <strong>“{project?.name}”</strong> and its captured traffic, scope and Repeater history will be removed from this computer. Identity browser data is not erased.
           </p>
           <div className="actions">
-            <button className="btn" onClick={close}>Cancel</button>
+            <button className="btn" data-initial-focus onClick={close}>Cancel</button>
             <button
-              className="btn primary"
+              className="btn danger"
               onClick={() => {
                 if (project) void changeProject(`Deleting ${project.name}…`, () => api.project.remove(project.id), () => `Deleted ${project.name}`)
                 close()
               }}
             >
-              Delete
+              Delete project
             </button>
           </div>
         </Modal>

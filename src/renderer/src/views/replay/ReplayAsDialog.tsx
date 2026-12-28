@@ -1,3 +1,4 @@
+import { modalFocus } from '@/lib/modalFocus'
 import { useEffect, useMemo, useState } from 'react'
 import type { IdentityAuthPreview } from '@shared/types'
 import { describeAuth } from '@shared/identity'
@@ -79,7 +80,7 @@ export function ReplayAsDialog({ replayId }: { replayId: string }) {
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="dialog replay-as" role="dialog" aria-label="Replay As">
+      <div className="dialog replay-as" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Replay As">
         <h2>Replay As</h2>
         <p className="muted ra-intro">
           Sends <span className="mono">{item.draft.method} {host ?? url}</span> once per identity, replacing its cookies and auth headers with that

@@ -108,9 +108,9 @@ export function DashboardView() {
         if (!res) return
         for (const r of res.replays) addReplay(r)
         showWorkspace('replay', 'requests')
-        notify(`Imported ${res.replays.length} OpenAPI operation(s) into Repeater`)
+        notify(`Imported ${res.replays.length} OpenAPI operation(s) into Repeater`, 'success')
       })
-      .catch((e) => notify(ipcMessage(e)))
+      .catch((e) => notify(ipcMessage(e), 'error'))
 
   const importItems: MenuItem[] = [
     { label: 'Import HAR Archive…', hint: 'Traffic', onClick: () => void actions.importHar() },
@@ -153,11 +153,11 @@ export function DashboardView() {
               {activeIdentity && (
                 <button className="dash-inline-pill" onClick={() => openSettings('identities')}>
                   <span className="dot" style={{ background: activeIdentity.color }} />
-                  {activeIdentity.name}
+                  <span title={activeIdentity.name}>{activeIdentity.name}</span>
                 </button>
               )}
             </div>
-            <h1>{project?.name || 'Tracebit Workbench'}</h1>
+            <h1 title={project?.name}>{project?.name || 'Tracebit Workbench'}</h1>
           </div>
 
           <div className="dash-hero-actions">

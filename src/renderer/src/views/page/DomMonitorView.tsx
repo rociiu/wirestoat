@@ -61,7 +61,7 @@ export function DomMonitorView({ lead }: { lead?: ReactNode }) {
       const next = await window.tracebit.domMonitor.setEnabled(targetTabId, !enabled)
       if (activeTabIdRef.current === targetTabId) setState(next)
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
     }
   }
 
@@ -71,7 +71,7 @@ export function DomMonitorView({ lead }: { lead?: ReactNode }) {
       const next = await window.tracebit.domMonitor.clear(targetTabId)
       if (activeTabIdRef.current === targetTabId) setState(next)
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
     }
   }
 

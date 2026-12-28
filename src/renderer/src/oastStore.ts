@@ -41,7 +41,7 @@ export const useOast = create<OastStore>((set, get) => ({
       const state = await window.tracebit.oast.setConfig(patch)
       if (isCurrentProject(gen)) set({ ...state })
     } catch (e) {
-      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     }
   },
 
@@ -51,7 +51,7 @@ export const useOast = create<OastStore>((set, get) => ({
       const rec = await window.tracebit.oast.generate(label, sourceUrl)
       return isCurrentProject(gen) ? rec : null
     } catch (e) {
-      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
       return null
     }
   },
@@ -66,7 +66,7 @@ export const useOast = create<OastStore>((set, get) => ({
     } catch (e) {
       if (isCurrentProject(gen)) {
         set({ polling: false })
-        useUi.getState().notify(ipcMessage(e))
+        useUi.getState().notify(ipcMessage(e), 'error')
       }
     }
   },
@@ -77,7 +77,7 @@ export const useOast = create<OastStore>((set, get) => ({
       const state = await window.tracebit.oast.clear()
       if (isCurrentProject(gen)) set({ ...state })
     } catch (e) {
-      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     }
   },
 

@@ -118,7 +118,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
       if (!isCurrentProject(gen)) return
       set((s) => ({ sequences: [...s.sequences, seq], activeId: seq.id, resultsSequenceId: seq.id, results: [], vars: {}, error: null }))
     } catch (e) {
-      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     }
   },
 
@@ -165,7 +165,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
         }
       })
     } catch (e) {
-      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     }
   },
 
@@ -192,7 +192,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
       bufferedEvents = []
       if (!isCurrentProject(generation)) return
       set({ running: false, runningSequenceId: null, error: ipcMessage(e) })
-      useUi.getState().notify(`Sequence: ${ipcMessage(e)}`)
+      useUi.getState().notify(`Sequence: ${ipcMessage(e)}`, 'error')
     }
   },
 
@@ -211,7 +211,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
       await window.tracebit.sequence.deleteRun(runId)
       if (isCurrentProject(gen)) set((s) => ({ runs: s.runs.filter((r) => r.id !== runId) }))
     } catch (e) {
-      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     }
   },
 
@@ -221,9 +221,9 @@ export const useSequences = create<SequenceState>((set, get) => ({
       const updated = await window.tracebit.sequence.exportVarsToEnv(vars)
       if (!isCurrentProject(gen)) return
       useEnv.setState({ vars: updated })
-      useUi.getState().notify(`Exported ${Object.keys(vars).length} variable(s) to Project Environment`)
+      useUi.getState().notify(`Exported ${Object.keys(vars).length} variable(s) to Project Environment`, 'success')
     } catch (e) {
-      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     }
   },
 
@@ -242,7 +242,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
     if (p.done) {
       set({ running: false, runningSequenceId: null })
       void get().loadRuns()
-      if (p.error) useUi.getState().notify(`Sequence stopped: ${p.error}`)
+      if (p.error) useUi.getState().notify(`Sequence stopped: ${p.error}`, 'error')
     }
   }
 }))

@@ -1,3 +1,4 @@
+import { modalFocus } from '@/lib/modalFocus'
 import { flushDrafts } from '@/lib/drafts'
 import { useEffect, useMemo, useState } from 'react'
 import { FINDING_SEVERITIES, FINDING_STATUSES, type Evidence, type Finding, type FindingSeverity, type FindingStatus } from '@shared/types'
@@ -142,11 +143,11 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
       await flushDrafts()
       const res = await window.tracebit.notebook.exportBundle(f.id, { redact })
       if (res) {
-        notify(`Exported ${res.files.length} file(s) to ${res.dir}`)
+        notify(`Exported ${res.files.length} file(s) to ${res.dir}`, 'success')
         onClose()
       }
     } catch (e) {
-      notify(`Export failed: ${ipcMessage(e)}`)
+      notify(`Export failed: ${ipcMessage(e)}`, 'error')
     } finally {
       setBusy(false)
     }
@@ -154,7 +155,7 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-label="Export Security Report" style={{ width: 'min(780px, 90vw)', maxHeight: '85vh', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="dialog" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Export Security Report" style={{ width: 'min(780px, 90vw)', maxHeight: '85vh', display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div className="set-head">
           <h2>Export Report &amp; Redaction Preview</h2>
           <button className="icon-btn sm" onClick={onClose} aria-label="Close">
@@ -251,14 +252,14 @@ function FindingDetail({ f }: { f: Finding }) {
   const [showExport, setShowExport] = useState(false)
 
   const screenshot = async () => {
-    if (!tab) return notify('Open a web page to take a screenshot')
+    if (!tab) return notify('Open a web page to take a screenshot', 'warning')
     try {
       const shot = await window.tracebit.notebook.screenshot(tab.id)
-      if (!shot) return notify('Open a web page to take a screenshot')
+      if (!shot) return notify('Open a web page to take a screenshot', 'warning')
       await addEvidence(f.id, { kind: 'screenshot', dataUrl: shot.dataUrl, url: shot.url, summary: tab.title || shot.url })
-      notify('Screenshot added')
+      notify('Screenshot added', 'success')
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
     }
   }
 
@@ -266,7 +267,7 @@ function FindingDetail({ f }: { f: Finding }) {
     try {
       await remove(f.id)
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
     }
   }
 
@@ -274,7 +275,7 @@ function FindingDetail({ f }: { f: Finding }) {
     try {
       await removeEvidence(f.id, evidenceId)
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
     }
   }
 
@@ -398,7 +399,7 @@ function FindingDetail({ f }: { f: Finding }) {
               <>
                 <button
                   className="ev-summary link-like"
-                  onClick={() => (e.snapshot ? setSavedEvidence(e) : openEvidence(e) || notify('That item is no longer available in this session'))}
+                  onClick={() => (e.snapshot ? setSavedEvidence(e) : openEvidence(e) || notify('That item is no longer available in this session', 'warning'))}
                   title={e.snapshot ? 'View saved snapshot' : 'Open in workspace'}
                 >
                   {e.summary}
@@ -406,7 +407,7 @@ function FindingDetail({ f }: { f: Finding }) {
                 {e.snapshot && (
                   <button
                     className="btn xs ghost"
-                    onClick={() => openEvidence(e) || notify('That item is no longer available in this session')}
+                    onClick={() => openEvidence(e) || notify('That item is no longer available in this session', 'warning')}
                     title="Jump to live item in workspace"
                   >
                     Open
@@ -462,7 +463,7 @@ function SavedEvidence({ evidence, onClose }: { evidence: Evidence; onClose: () 
   const text = evidenceSnapshotText(evidence.snapshot!)
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-label="Saved evidence" style={{ width: 'min(1000px, 90vw)', maxHeight: '85vh', overflow: 'auto' }}>
+      <div className="dialog" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Saved evidence" style={{ width: 'min(1000px, 90vw)', maxHeight: '85vh', overflow: 'auto' }}>
         <h2>{evidence.summary}</h2>
         <button className="btn" onClick={() => copyText(text, 'Saved evidence copied')}>
           Copy evidence
@@ -471,7 +472,7 @@ function SavedEvidence({ evidence, onClose }: { evidence: Evidence; onClose: () 
           className="btn"
           onClick={() => {
             if (openEvidence(evidence)) onClose()
-            else notify('That item is no longer available in this session')
+            else notify('That item is no longer available in this session', 'warning')
           }}
         >
           Open in workspace
@@ -497,7 +498,7 @@ function Lightbox({ shot, onClose }: { shot: { dataUrl: string; url: string }; o
   }, [onClose])
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <figure className="lightbox">
+      <figure className="lightbox" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Image preview">
         <img src={shot.dataUrl} alt="" />
         <figcaption className="muted small mono">{shot.url}</figcaption>
       </figure>

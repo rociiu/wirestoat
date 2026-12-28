@@ -1,3 +1,4 @@
+import { formatShortcut } from '@/lib/theme'
 import { useEffect, useMemo } from 'react'
 import { useUi, type SubViews, type WorkspaceTab } from '@/store'
 import { useTraffic } from '@/traffic'
@@ -70,7 +71,7 @@ function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
       }
     }),
     { separator: true },
-    { label: 'New Project…', onClick: () => openDialog({ kind: 'newProject' }), hint: '⇧⌘N' },
+    { label: 'New Project…', onClick: () => openDialog({ kind: 'newProject' }), hint: formatShortcut('⇧⌘N') },
     { label: 'Manage Projects…', onClick: () => openSettings('project') }
   ]
 
@@ -78,6 +79,7 @@ function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
     <>
       <button
         className="project-switcher no-drag"
+        aria-haspopup="menu" aria-expanded={menu.isOpen}
         onClick={(e) => menu.openBelow(e.currentTarget)}
         title={project ? `${project.name} — Switch project` : 'Switch project'}
       >
@@ -127,7 +129,7 @@ function goIntruder(): void {
   if (replayId) openIntruder(replayId)
   else {
     ui.showWorkspace('intruder')
-    ui.notify('Send a request to Repeater first, then open Intruder on it')
+    ui.notify('Send a request to Repeater first, then open Intruder on it', 'warning')
   }
 }
 
@@ -350,6 +352,7 @@ export function Sidebar() {
 }
 
 function collapsedTitle(collapsed: boolean, label: string, hint?: string): string | undefined {
+  if (hint) hint = formatShortcut(hint)
   if (!collapsed) return hint
   return hint ? `${label} — ${hint}` : label
 }

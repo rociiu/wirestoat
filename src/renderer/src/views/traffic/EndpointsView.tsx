@@ -86,7 +86,7 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
       setSchemas((prev) => ({ ...prev, [latest.url]: res }))
       notify(`Loaded GraphQL schema (${res.queries.length} queries, ${res.mutations.length} mutations)`)
     } catch (e) {
-      if (isCurrentProject(gen)) notify(`Introspection: ${ipcMessage(e)}`)
+      if (isCurrentProject(gen)) notify(`Introspection: ${ipcMessage(e)}`, 'error')
     } finally {
       if (rid === introspectReqRef.current) setIntrospecting(false)
     }

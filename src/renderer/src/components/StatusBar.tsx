@@ -5,7 +5,7 @@ import { useRules, activeRuleCount } from '@/rulesStore'
 import { useProxy } from '@/proxyStore'
 
 export function StatusBar() {
-  const { project, sessions, scope, tabs, toast, browserShown, browserDetached, workspaceTab, openSettings, showWorkspace, toggleBrowser } = useUi()
+  const { project, sessions, scope, tabs, browserShown, browserDetached, workspaceTab, openSettings, showWorkspace, toggleBrowser } = useUi()
   const status = useSaveStatus((s) => s.status)
   const tab = useUi(activeTab)
   const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
@@ -23,13 +23,13 @@ export function StatusBar() {
 
   return (
     <footer className="statusbar">
-      <button className="st-item" onClick={() => openSettings('project')} title="Project — everything is stored locally">
-        {project?.name}
+      <button className="st-item st-project" onClick={() => openSettings('project')} title={`Project — ${project?.name ?? ""}`}>
+        <span>{project?.name}</span>
       </button>
       {identity && (
         <button className="st-item" onClick={() => openSettings('identities')} title="Identity used by the active browser tab">
           <span className="dot" style={{ background: identity.color }} />
-          {identity.name}
+          <span className="st-name" title={identity.name}>{identity.name}</span>
         </button>
       )}
       <button
@@ -55,7 +55,7 @@ export function StatusBar() {
         </button>
       )}
       <span className="grow" />
-      {toast && <span className="toast" role="status">{toast}</span>}
+      <div className="notification-slot" />
       <button
         className="st-item"
         onClick={toggleBrowser}

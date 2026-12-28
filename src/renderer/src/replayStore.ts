@@ -126,7 +126,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     } catch (e) {
       if (!isCurrentProject(gen)) return
       set((s) => ({ items: patch(s.items, id, () => ({ sending: false })) }))
-      useUi.getState().notify(`Send failed: ${ipcMessage(e)}`)
+      useUi.getState().notify(`Send failed: ${ipcMessage(e)}`, 'error')
     }
   },
 
@@ -152,7 +152,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     } catch (e) {
       if (!isCurrentProject(gen)) return false
       set((s) => ({ items: patch(s.items, id, () => ({ sending: false })) }))
-      useUi.getState().notify(`Replay As failed: ${ipcMessage(e)}`)
+      useUi.getState().notify(`Replay As failed: ${ipcMessage(e)}`, 'error')
       return false
     }
   },
@@ -202,7 +202,7 @@ export async function sendToReplay(requestId: string): Promise<string | null> {
     useUi.getState().showWorkspace('replay', 'requests')
     return replay.id
   } catch (e) {
-    useUi.getState().notify(ipcMessage(e))
+    useUi.getState().notify(ipcMessage(e), 'error')
     return null
   }
 }
@@ -231,7 +231,7 @@ export async function createReplayFrom(request: ReplayRequestSnapshot, name?: st
     useUi.getState().showWorkspace('replay', 'requests')
     return replay
   } catch (e) {
-    useUi.getState().notify(ipcMessage(e))
+    useUi.getState().notify(ipcMessage(e), 'error')
     return null
   }
 }
@@ -243,7 +243,7 @@ export async function newBlankReplay(): Promise<ReplayRequest | null> {
     useUi.getState().showWorkspace('replay', 'requests')
     return replay
   } catch (e) {
-    useUi.getState().notify(ipcMessage(e))
+    useUi.getState().notify(ipcMessage(e), 'error')
     return null
   }
 }

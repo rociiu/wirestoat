@@ -74,7 +74,7 @@ function WsClientPanel({
       setActiveId(conn.id)
       notify(`Connected to ${conn.url}`)
     } catch (e) {
-      notify(`WebSocket: ${ipcMessage(e)}`)
+      notify(`WebSocket: ${ipcMessage(e)}`, 'error')
     } finally {
       setConnecting(false)
     }
@@ -85,7 +85,7 @@ function WsClientPanel({
     try {
       await window.tracebit.wsClient.send(active.id, draft, binary)
     } catch (e) {
-      notify(`Send failed: ${ipcMessage(e)}`)
+      notify(`Send failed: ${ipcMessage(e)}`, 'error')
     }
   }
 

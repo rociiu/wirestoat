@@ -1,3 +1,4 @@
+import { Notifications } from './components/Notifications'
 import { useEffect, useState } from 'react'
 import { startLoad } from './lib/startup'
 import { Logo } from './components/Icon'
@@ -22,7 +23,6 @@ import { useIntercept } from './interceptStore'
 import { useAuthz } from './authzStore'
 import { useOast } from './oastStore'
 import { useProxy } from './proxyStore'
-import { applyDensity, applyTheme, loadDensity, loadTheme } from './lib/theme'
 import { DecodePopover } from './components/DecodePopover'
 import { useOverlay } from './components/Menu'
 
@@ -51,8 +51,6 @@ export function App() {
   }, [attempt])
 
   useEffect(() => {
-    applyTheme(loadTheme())
-    applyDensity(loadDensity())
     const api = window.tracebit
     const { setTabs, openDialog } = useUi.getState()
     void api.intercept.state().then((s) => useIntercept.getState()._apply(s))
@@ -91,7 +89,7 @@ export function App() {
         if (name === 'sendToReplay') {
           const id = useNet.getState().selectedId
           if (id) void sendToReplay(id)
-          else useUi.getState().notify('Select a request in Traffic first')
+          else useUi.getState().notify('Select a request in Traffic first', 'warning')
         }
       })
     ]
@@ -130,6 +128,7 @@ export function App() {
         <ComparePicker />
         <DecodePopover />
         <Palette />
+        <Notifications />
       </div>
       {busy && <BusyOverlay label={busy} />}
     </>

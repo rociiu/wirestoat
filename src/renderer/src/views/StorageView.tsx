@@ -71,7 +71,7 @@ function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId:
               <EditableValue
                 value={c.value}
                 onCommit={(value) =>
-                  void api.storage.setCookie(tabId, { ...c, value }).then(reload, (e) => notify(ipcMessage(e)))
+                  void api.storage.setCookie(tabId, { ...c, value }).then(reload, (e) => notify(ipcMessage(e), 'error'))
                 }
               />
             </td>
@@ -84,7 +84,7 @@ function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId:
             <td>
               <ValueActions
                 value={c.value}
-                onDelete={() => void api.storage.removeCookie(tabId, c).then(reload, (e) => notify(ipcMessage(e)))}
+                onDelete={() => void api.storage.removeCookie(tabId, c).then(reload, (e) => notify(ipcMessage(e), 'error'))}
               />
             </td>
           </tr>
@@ -113,13 +113,13 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
                 <td className="mono val">
                   <EditableValue
                     value={it.value}
-                    onCommit={(v) => void api.storage.setItem(tabId, kind, it.key, v).then(reload, (e) => notify(ipcMessage(e)))}
+                    onCommit={(v) => void api.storage.setItem(tabId, kind, it.key, v).then(reload, (e) => notify(ipcMessage(e), 'error'))}
                   />
                 </td>
                 <td>
                   <ValueActions
                     value={it.value}
-                    onDelete={() => void api.storage.removeItem(tabId, kind, it.key).then(reload, (e) => notify(ipcMessage(e)))}
+                    onDelete={() => void api.storage.removeItem(tabId, kind, it.key).then(reload, (e) => notify(ipcMessage(e), 'error'))}
                   />
                 </td>
               </tr>
@@ -134,7 +134,7 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
           if (!key) return
           void api.storage
             .setItem(tabId, kind, key, value)
-            .then(() => (setKey(''), setValue(''), reload()), (err) => notify(ipcMessage(err)))
+            .then(() => (setKey(''), setValue(''), reload()), (err) => notify(ipcMessage(err), 'error'))
         }}
       >
         <input className="input mono" placeholder="key" value={key} onChange={(e) => setKey(e.target.value)} spellCheck={false} />

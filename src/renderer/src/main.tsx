@@ -1,3 +1,4 @@
+import { applyDensity, applyTheme, loadDensity, loadTheme } from './lib/theme'
 import { ViewBoundary } from './components/ViewBoundary'
 import { protectDrafts } from './lib/drafts'
 import { StrictMode } from 'react'
@@ -12,6 +13,9 @@ import './styles/compare.css'
 import './styles/storage.css'
 import './styles/traffic.css'
 import './styles/notebook.css'
+
+applyTheme(loadTheme())
+applyDensity(loadDensity())
 
 window.addEventListener('beforeunload', protectDrafts)
 

@@ -112,7 +112,8 @@ interface UiState extends WorkspaceLayout {
   paletteOpen: boolean
   overlays: number
   dialog: DialogState
-  toast: string | null
+  toast: { message: string; tone: ToastTone } | null
+  errors: string[]
   /** Shown with a spinner while a slow operation (e.g. opening a large project) runs. */
   busy: string | null
 
@@ -144,9 +145,11 @@ interface UiState extends WorkspaceLayout {
   pushOverlay(): void
   popOverlay(): void
   openDialog(d: DialogState): void
-  notify(message: string): void
+  notify(message: string, tone?: ToastTone): void
+  dismissError(): void
 }
 
+type ToastTone = 'info' | 'success' | 'warning' | 'error'
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 export const useUi = create<UiState>((set, get) => ({
@@ -187,6 +190,7 @@ export const useUi = create<UiState>((set, get) => ({
   overlays: 0,
   dialog: null,
   toast: null,
+  errors: [],
   busy: null,
 
   applySnapshot: (s) =>
@@ -280,10 +284,15 @@ export const useUi = create<UiState>((set, get) => ({
   pushOverlay: () => set((s) => ({ overlays: s.overlays + 1 })),
   popOverlay: () => set((s) => ({ overlays: Math.max(0, s.overlays - 1) })),
   openDialog: (dialog) => set({ dialog }),
-  notify: (message) => {
-    set({ toast: message })
+  dismissError: () => set(state => ({ errors: state.errors.slice(1) })),
+  notify: (message, tone = 'info') => {
+    if (tone === 'error') {
+      set(state => state.errors.includes(message) ? state : { errors: [...state.errors, message] })
+      return
+    }
+    set({ toast: { message, tone } })
     clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => set({ toast: null }), 1600)
+    toastTimer = setTimeout(() => set({ toast: null }), 4000)
   }
 }))
 

@@ -39,10 +39,10 @@ export async function copyFfuf(req: NetworkRequest): Promise<void> {
 export async function importHar(): Promise<void> {
   try {
     const res = await window.tracebit.traffic.importHar()
-    if (res) useUi.getState().notify(`Imported ${res.count} request${res.count === 1 ? '' : 's'} from HAR`)
+    if (res) useUi.getState().notify(`Imported ${res.count} request${res.count === 1 ? '' : 's'} from HAR`, 'success')
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
-    useUi.getState().notify(msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+    useUi.getState().notify(msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error')
   }
 }
 

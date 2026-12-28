@@ -115,7 +115,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
       bufferedIntruderEvents = []
       if (!isCurrentProject(generation)) return
       set({ running: false, error: ipcMessage(e) })
-      useUi.getState().notify(`Intruder: ${ipcMessage(e)}`)
+      useUi.getState().notify(`Intruder: ${ipcMessage(e)}`, 'error')
     }
   },
 
@@ -173,7 +173,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
       const run = await window.tracebit.intruder.run(id)
       if (!isCurrentProject(generation)) return
       if (!run) {
-        useUi.getState().notify('That run is no longer available.')
+        useUi.getState().notify('That run is no longer available.', 'warning')
         void get().loadRuns()
         return
       }
@@ -205,7 +205,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
       })
       useUi.getState().showWorkspace('intruder')
     } catch (e) {
-      if (isCurrentProject(generation)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(generation)) useUi.getState().notify(ipcMessage(e), 'error')
     }
   },
 
@@ -217,7 +217,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
       set((s) => (s.loadedRunId === id ? { loadedRunId: null, loadedRunName: null } : {}))
       void get().loadRuns()
     } catch (e) {
-      if (isCurrentProject(generation)) useUi.getState().notify(ipcMessage(e))
+      if (isCurrentProject(generation)) useUi.getState().notify(ipcMessage(e), 'error')
     }
   },
 
@@ -238,7 +238,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
     if (p.done) {
       set({ running: false })
       void get().loadRuns()
-      if (p.error) useUi.getState().notify(`Intruder: ${p.error}`)
+      if (p.error) useUi.getState().notify(`Intruder: ${p.error}`, 'error')
     }
   }
 }))

@@ -43,12 +43,45 @@ export function Menu({
     })
   }, [x, y, items.length])
 
+  useLayoutEffect(() => {
+    const opener = document.activeElement
+    const menu = ref.current!
+    const enabled = () => Array.from(menu.querySelectorAll<HTMLButtonElement>('button:enabled'))
+    ;(enabled()[0] ?? menu).focus({ preventScroll: true })
+    const navigate = (event: KeyboardEvent) => {
+      const items = enabled()
+      if (!items.length) return
+      const index = items.findIndex(item => item === document.activeElement)
+      let next: number
+      switch (event.key) {
+        case 'ArrowDown': next = (index + 1) % items.length; break
+        case 'ArrowUp': next = (index + items.length - 1) % items.length; break
+        case 'Home': next = 0; break
+        case 'End': next = items.length - 1; break
+        default: return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      items[next].focus()
+    }
+    menu.addEventListener('keydown', navigate)
+    return () => {
+      menu.removeEventListener('keydown', navigate)
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
+  }, [])
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Tab') return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+    }
+    window.addEventListener('keydown', onKey, true)
     window.addEventListener('blur', onClose)
     return () => {
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('blur', onClose)
     }
   }, [onClose])
@@ -59,7 +92,7 @@ export function Menu({
   return createPortal(
     <>
       <div className="overlay-backdrop" onMouseDown={onClose} onContextMenu={(e) => (e.preventDefault(), onClose())} />
-      <div className="menu" ref={ref} style={pos} role="menu">
+      <div className="menu" ref={ref} style={pos} role="menu" tabIndex={-1}>
         {items.map((it, i) => {
           if ('separator' in it && it.separator) return <div className="sep" key={i} />
           if ('heading' in it && it.heading) return <div className="heading" key={i}>{it.heading}</div>
@@ -69,13 +102,14 @@ export function Menu({
               key={i}
               className="item"
               role="menuitem"
+              tabIndex={-1}
               disabled={item.disabled}
               onClick={() => {
                 onClose()
                 item.onClick()
               }}
             >
-              {item.label}
+              <span className="menu-label" title={item.label.trim()}>{item.label}</span>
               {item.hint && <span className="hint">{item.hint}</span>}
             </button>
           )

@@ -12,7 +12,7 @@ interface InterceptUi extends InterceptState {
   toggle(): Promise<void>
 }
 
-const run = (p: Promise<unknown>) => p.catch((e) => useUi.getState().notify(ipcMessage(e)))
+const run = (p: Promise<unknown>) => p.catch((e) => useUi.getState().notify(ipcMessage(e), 'error'))
 
 export const useIntercept = create<InterceptUi>((set, get) => ({
   enabled: false,

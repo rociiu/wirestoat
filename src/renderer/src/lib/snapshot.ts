@@ -78,9 +78,9 @@ export async function changeProject(label: string, run: () => Promise<AppSnapsho
     const s = await run()
     if (!s) return
     applyAppSnapshot(s)
-    if (done) ui.notify(done(s))
+    if (done) ui.notify(done(s), 'success')
   } catch (e) {
-    ui.notify(`Could not switch project: ${e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)}`)
+    ui.notify(`Could not switch project: ${e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)}`, 'error')
   } finally {
     useUi.setState({ busy: null })
     changing = false

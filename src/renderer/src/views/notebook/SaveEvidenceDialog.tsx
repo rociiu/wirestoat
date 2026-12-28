@@ -1,3 +1,4 @@
+import { modalFocus } from '@/lib/modalFocus'
 import { useEffect, useState } from 'react'
 import type { EvidenceInput } from '@shared/types'
 import { evidenceLabel } from '@shared/notebook'
@@ -31,15 +32,15 @@ export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: Evi
     try {
       if (target === NEW) {
         const f = await create(title, [evidence])
-        notify(`Saved to “${f.title}”`)
+        notify(`Saved to “${f.title}”`, 'success')
       } else {
         await addEvidence(target, evidence)
         select(target)
-        notify(`Added to “${findings.find((f) => f.id === target)?.title}”`)
+        notify(`Added to “${findings.find((f) => f.id === target)?.title}”`, 'success')
       }
       close()
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
       setSaving(false)
     }
   }
@@ -48,7 +49,7 @@ export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: Evi
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <form
         className="dialog save-evidence"
-        role="dialog"
+        ref={modalFocus} role="dialog" aria-modal="true"
         aria-label="Add to Finding"
         onSubmit={(e) => {
           e.preventDefault()
@@ -70,7 +71,7 @@ export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: Evi
               onChange={(e) => setTitle(e.target.value)}
               onFocus={() => setTarget(NEW)}
               spellCheck={false}
-              autoFocus
+              data-initial-focus
               aria-label="Finding title"
             />
           </label>

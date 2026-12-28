@@ -1,3 +1,4 @@
+import { modalFocus } from '@/lib/modalFocus'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { hasScope, isInScope } from '@shared/scope'
 import type { NetworkRequest } from '@shared/types'
@@ -76,7 +77,7 @@ function commands(): Command[] {
       run: () => {
         const id = useNet.getState().selectedId
         if (id) void sendToReplay(id)
-        else ui.notify('Select a request in Traffic first')
+        else ui.notify('Select a request in Traffic first', 'warning')
       }
     },
     ...(useNet.getState().selectedId
@@ -115,9 +116,9 @@ function commands(): Command[] {
             if (!res) return
             for (const r of res.replays) useReplay.getState().add(r)
             ui.showWorkspace('replay', 'requests')
-            ui.notify(`Imported ${res.replays.length} OpenAPI operation(s) into Repeater`)
+            ui.notify(`Imported ${res.replays.length} OpenAPI operation(s) into Repeater`, 'success')
           })
-          .catch((e) => ui.notify(ipcMessage(e)))
+          .catch((e) => ui.notify(ipcMessage(e), 'error'))
     },
     ...(useReplay.getState().activeId
       ? [{ group: 'Repeater', label: 'Replay As…', detail: 'Current Repeater tab, once per identity', run: () => openReplayAs(useReplay.getState().activeId!) }]
@@ -131,7 +132,7 @@ function commands(): Command[] {
     { group: 'Project', label: 'Rules…', detail: 'Rewrite outgoing requests', run: () => ui.openSettings('rules') },
     { group: 'Project', label: 'Network & Proxy…', detail: 'Upstream proxy, TLS, HTTP/2', run: () => ui.openSettings('network') },
     { group: 'Project', label: 'OAST Settings…', detail: 'BYO callback / webhook monitor', run: () => ui.openSettings('oast') },
-    { group: 'Project', label: 'Appearance / Theme…', detail: 'Switch between Dark and Light mode', run: () => ui.openSettings('appearance') },
+    { group: 'Project', label: 'Appearance / Theme…', detail: 'Theme and interface density', run: () => ui.openSettings('appearance') },
 
     ...ui.sessions
       .filter((s) => s.id !== identity?.id)
@@ -351,13 +352,14 @@ function PaletteDialog() {
   let lastGroup = ''
   return (
     <div className="overlay-backdrop dim top" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="palette" role="dialog" aria-label="Command palette">
+      <div className="palette" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Command palette">
         <div className="pal-input">
           <Icon name="search" size={14} />
           <input
-            autoFocus
+            data-initial-focus
             value={query}
             spellCheck={false}
+            aria-label="Search commands and content"
             placeholder="Search captured URLs, views and commands…"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {

@@ -39,16 +39,16 @@ export const useProxy = create<ProxyStore>((set) => ({
       const state = await window.tracebit.proxy.state().catch(() => null)
       if (state) set({ ...state })
       else set({ error: ipcMessage(e), running: false })
-      useUi.getState().notify(`Local proxy: ${ipcMessage(e)}`)
+      useUi.getState().notify(`Local proxy: ${ipcMessage(e)}`, 'error')
     }
   },
 
   exportCa: async () => {
     try {
       const res = await window.tracebit.proxy.exportCa()
-      if (res) useUi.getState().notify(`Saved local CA certificate to ${res.path}`)
+      if (res) useUi.getState().notify(`Saved local CA certificate to ${res.path}`, 'success')
     } catch (e) {
-      useUi.getState().notify(`Export CA failed: ${ipcMessage(e)}`)
+      useUi.getState().notify(`Export CA failed: ${ipcMessage(e)}`, 'error')
     }
   }
 }))

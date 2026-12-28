@@ -1,3 +1,4 @@
+import { modalFocus } from '@/lib/modalFocus'
 import { useEffect, useState } from 'react'
 import type { NoteLinkInput } from '@shared/types'
 import { noteLinkLabel } from '@shared/notebook'
@@ -30,23 +31,23 @@ export function AddToNoteDialog({ link, suggestedTitle }: { link: NoteLinkInput;
     try {
       if (target === NEW) {
         const n = await create(title, [link])
-        notify(`Added to note “${n.title}”`)
+        notify(`Added to note “${n.title}”`, 'success')
       } else {
         await addLink(target, link)
         select(target)
-        notify(`Added to note “${notes.find((n) => n.id === target)?.title}”`)
+        notify(`Added to note “${notes.find((n) => n.id === target)?.title}”`, 'success')
       }
       showWorkspace('notes')
       close()
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
       setSaving(false)
     }
   }
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <form className="dialog save-evidence" role="dialog" aria-label="Add to Note" onSubmit={(e) => (e.preventDefault(), void save())}>
+      <form className="dialog save-evidence" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Add to Note" onSubmit={(e) => (e.preventDefault(), void save())}>
         <h2>Add to Note</h2>
         <div className="ev-preview">
           <span className="ev-kind">{noteLinkLabel(link)}</span>
@@ -56,7 +57,7 @@ export function AddToNoteDialog({ link, suggestedTitle }: { link: NoteLinkInput;
           <label className="set-row">
             <input type="radio" name="note-target" checked={target === NEW} onChange={() => setTarget(NEW)} />
             <span className="nowrap">New note</span>
-            <input className="input grow" value={title} onChange={(e) => setTitle(e.target.value)} onFocus={() => setTarget(NEW)} spellCheck={false} autoFocus aria-label="Note title" />
+            <input className="input grow" value={title} onChange={(e) => setTitle(e.target.value)} onFocus={() => setTarget(NEW)} spellCheck={false} data-initial-focus aria-label="Note title" />
           </label>
           {notes.map((n) => (
             <label key={n.id} className="set-row">

@@ -1,3 +1,4 @@
+import { modalFocus } from '@/lib/modalFocus'
 import { useEnv } from '@/envStore'
 import { VAR_NAME_RE, type EnvVar } from '@shared/env'
 import { randomId } from '@/lib/id'
@@ -9,7 +10,7 @@ import { applyDensity, applyTheme, loadDensity, loadTheme, type Density, type Th
 import type { NetworkSettings as NetworkSettingsModel } from '@shared/types'
 import { DEFAULT_NETWORK_SETTINGS } from '@shared/importExport'
 import { formatBytes } from '@shared/format'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { activeTab, useUi, type SettingsSection } from '@/store'
 import { isInScope } from '@shared/scope'
 import { currentHost } from '@/lib/actions'
@@ -136,9 +137,9 @@ function IdentitySettings() {
       setSavedCfg(saved)
       setCfg(saved)
       setCustomHeadersText(saved.customAuthHeaders.join(', '))
-      notify('Identity credential rules saved')
+      notify('Identity credential rules saved', 'success')
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
     }
   }
 
@@ -182,7 +183,7 @@ function IdentitySettings() {
           if (!name.trim()) return
           void api.session.create(name.trim(), ephemeral).then((s) => {
             setSessions([...useUi.getState().sessions, s])
-            notify(`Identity “${s.name}” created`)
+            notify(`Identity “${s.name}” created`, 'success')
           })
           setName('')
         }}
@@ -313,45 +314,48 @@ function ProjectSettings() {
   if (!project) return null
   return (
     <>
-      <p className="muted">
-        A project keeps its scope, identities, captured request metadata and Repeater history in a local database on this computer. Nothing is
-        uploaded.
-      </p>
-      <form
-        className="set-add"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (name.trim() && name.trim() !== project.name) void window.tracebit.project.rename(project.id, name.trim()).then((p) => (setProjects(p), notify('Project renamed')))
-        }}
-      >
-        <label className="set-label">Name</label>
-        <input className="input grow" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
-        <button className="btn sm" type="submit" disabled={!name.trim() || name.trim() === project.name}>Rename</button>
-      </form>
-      <div className="set-row">
-        <div className="grow">
-          <div>Export / import</div>
-          <div className="muted small">Save this project to a file, or import one as a new project. Captured auth headers are not exported.</div>
+      <p className="muted">Tracebit stores this project on this computer. Changes stay local.</p>
+      <form className="project-name" onSubmit={(e) => {
+        e.preventDefault()
+        const next = name.trim()
+        if (!next || next === project.name) return
+        void window.tracebit.project.rename(project.id, next).then((projects) => {
+          setProjects(projects)
+          notify('Project renamed', 'success')
+        }).catch((error) => notify(ipcMessage(error), 'error'))
+      }}>
+        <label htmlFor="project-name">Project name</label>
+        <div className="set-add">
+          <input id="project-name" className="input grow" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
+          <button className="btn" type="submit" disabled={!name.trim() || name.trim() === project.name}>Rename</button>
         </div>
-        <button
-          className="btn sm"
-          onClick={() => void flushDrafts().then(() => window.tracebit.project.export()).then((r) => r && notify(`Exported to ${r.path}`)).catch((e) => notify(ipcMessage(e)))}
-        >
-          Export…
-        </button>
-        <button
-          className="btn sm"
-          onClick={() =>
-            void changeProject('Importing project…', () => window.tracebit.project.import(), () => 'Project imported')
-          }
-        >
-          Import…
-        </button>
-      </div>
+      </form>
+      <section className="project-files">
+        <h3>Project files</h3>
+        <p className="muted small">Export a local copy or import a project from a file. Exports exclude captured authorization headers.</p>
+        <div className="set-add">
+          <button
+            className="btn"
+            onClick={() => void flushDrafts().then(() => window.tracebit.project.export()).then((r) => r && notify(`Exported to ${r.path}`, 'success')).catch((e) => notify(ipcMessage(e), 'error'))}
+          >
+            Export…
+          </button>
+          <button
+            className="btn"
+            onClick={() =>
+              void changeProject('Importing project…', () => window.tracebit.project.import(), () => 'Project imported')
+            }
+          >
+            Import…
+          </button>
+        </div>
+      </section>
       <div className="set-danger">
         <div className="grow">
-          <div>Delete this project</div>
-          <div className="muted small">Removes its captured traffic, scope and Repeater history.</div>
+          <strong>Delete this project</strong>
+          <p className="muted small">{projects.length <= 1
+            ? 'Create another project before deleting your only project.'
+            : 'This removes the project, its captured traffic, scope and Repeater history.'}</p>
         </div>
         <button className="btn sm danger" disabled={projects.length <= 1} onClick={() => openDialog({ kind: 'deleteProject' })} title={projects.length <= 1 ? 'The last project cannot be deleted' : ''}>
           Delete…
@@ -442,9 +446,9 @@ function NetworkSettingsPanel() {
       setSaved(next)
       setDraft(next)
       setCacheStats(await window.tracebit.network.bodyCacheStats())
-      notify('Network settings saved')
+      notify('Network settings saved', 'success')
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
     }
   }
   const clearCache = async () => {
@@ -605,22 +609,30 @@ function AppearanceSettingsPanel() {
       <p className="muted small" style={{ marginTop: 0 }}>
         Changes apply immediately and are saved on this device.
       </p>
-      <div role="group" aria-label="Theme" className="seg" style={{ alignSelf: 'flex-start' }}>
-        <button className={`btn sm${theme === 'dark' ? ' primary' : ''}`} aria-pressed={theme === 'dark'} onClick={() => choose('dark')}>
-          Dark
-        </button>
-        <button className={`btn sm${theme === 'light' ? ' primary' : ''}`} aria-pressed={theme === 'light'} onClick={() => choose('light')}>
-          Light
-        </button>
+      <h3>Theme</h3>
+      <div role="group" aria-label="Theme" className="theme-options">
+        {(['dark', 'light', 'system'] as const).map(mode => (
+          <button key={mode} className="theme-option" aria-pressed={theme === mode} onClick={() => choose(mode)}>
+            <span className={`theme-preview ${mode}`} aria-hidden="true">
+              <span className="preview-rail" />
+              <span className="preview-page"><i /><i /><i /></span>
+            </span>
+            <span className="theme-caption">
+              <span className="choice-dot" aria-hidden="true" />
+              {{ dark: 'Dark', light: 'Light', system: 'Follow System' }[mode]}
+            </span>
+          </button>
+        ))}
       </div>
       <h3>Interface density</h3>
-      <div role="group" aria-label="Interface density" className="seg" style={{ alignSelf: 'flex-start' }}>
+      <div role="group" aria-label="Interface density" className="density-options">
         {(['compact', 'comfortable'] as const).map((mode: Density) => (
-          <button key={mode} className={`btn sm${density === mode ? ' primary' : ''}`} aria-pressed={density === mode}
+          <button key={mode} className="density-option" aria-pressed={density === mode}
             onClick={() => {
               setDensity(mode)
               applyDensity(mode)
             }}>
+            <span aria-hidden="true" className={`density-lines ${mode}`} />
             {mode === 'compact' ? 'Compact' : 'Comfortable'}
           </button>
         ))}
@@ -654,9 +666,9 @@ function OastSettingsPanel() {
       const next = await window.tracebit.oast.setConfig(draft)
       setSaved(next.config)
       setDraft(next.config)
-      notify('OAST settings saved')
+      notify('OAST settings saved', 'success')
     } catch (e) {
-      notify(ipcMessage(e))
+      notify(ipcMessage(e), 'error')
     }
   }
 
@@ -739,21 +751,6 @@ export function Settings({ section }: { section: SettingsSection }) {
   const openDialog = useUi((s) => s.openDialog)
   const close = () => openDialog(null)
   useOverlay(true)
-  const sheet = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const dialog = sheet.current!
-    const opener = document.activeElement
-    const background = document.querySelectorAll<HTMLElement>('.app > :is(.sidebar, .main):not([inert])')
-    background.forEach((el) => { el.inert = true })
-    const active = dialog.querySelector<HTMLElement>('.set-nav-item.on')
-    active?.scrollIntoView({ block: 'nearest' })
-    const initial = dialog.querySelector<HTMLElement>('[data-initial-focus]') ?? active
-    initial?.focus()
-    return () => {
-      background.forEach((el) => { el.inert = false })
-      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true })
-    }
-  }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialog(null)
     window.addEventListener('keydown', onKey)
@@ -762,19 +759,7 @@ export function Settings({ section }: { section: SettingsSection }) {
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div ref={sheet} className="dialog settings" role="dialog" aria-modal="true" aria-label="Settings"
-        onKeyDown={(event) => {
-          if (event.key !== 'Tab' || event.defaultPrevented) return
-          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
-            'button, input, select, textarea, a[href], [tabindex]'
-          )).filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length)
-          const first = controls[0]
-          const last = controls[controls.length - 1]
-          if (event.target === (event.shiftKey ? first : last)) {
-            event.preventDefault()
-            ;(event.shiftKey ? last : first).focus()
-          }
-        }}>
+      <div className="dialog settings" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Settings">
         <nav className="set-nav">
           <div className="set-nav-title">Settings</div>
           {SECTIONS.map((s) => (

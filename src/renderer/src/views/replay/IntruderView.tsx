@@ -86,7 +86,7 @@ function PayloadListTools({
       onAppend(res.lines)
       notify(`Loaded ${res.lines.length} lines from ${res.name}`)
     } catch (e) {
-      notify(`Load file: ${ipcMessage(e)}`)
+      notify(`Load file: ${ipcMessage(e)}`, 'error')
     }
   }
 

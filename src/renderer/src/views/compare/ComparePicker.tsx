@@ -1,3 +1,4 @@
+import { modalFocus } from '@/lib/modalFocus'
 import { useEffect, useMemo, useState } from 'react'
 import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
@@ -30,10 +31,10 @@ export function ComparePicker() {
   if (!from) return null
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="dialog" style={{ width: 460 }} role="dialog" aria-label="Compare with">
+      <div className="dialog" style={{ width: 460 }} ref={modalFocus} role="dialog" aria-modal="true" aria-label="Compare with">
         <h2>Compare with…</h2>
         <p className="muted small" style={{ margin: '0 0 8px' }}>A: {describeSource(from)}</p>
-        <input className="input full" placeholder="Filter responses…" value={filter} onChange={(e) => setFilter(e.target.value)} autoFocus onKeyDown={(e) => e.key === 'Escape' && close()} />
+        <input className="input full" placeholder="Filter responses…" value={filter} onChange={(e) => setFilter(e.target.value)} data-initial-focus onKeyDown={(e) => e.key === 'Escape' && close()} />
         <div className="picker-list">
           {list.length === 0 && <div className="muted pad">Nothing to compare with yet. Send a Repeater request or browse more.</div>}
           {list.map((s, i) => (
