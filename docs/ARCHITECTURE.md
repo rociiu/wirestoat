@@ -1,233 +1,263 @@
 # Tracebit architecture
 
-Tracebit is an Electron app whose central idea is that the browser **is** the proxy: it knows both
-the browser context (tab, session, DOM interaction, storage) and the network context (request,
-response, initiator, timing) and joins them.
+Tracebit is a local-first Electron security workbench whose central idea is that the embedded browser
+**is** part of the testing engine: it joins browser context (tab, identity, DOM interaction, storage,
+OAuth popups) with network context (request, response, initiator, timing) — and unifies both CDP
+capture and an optional local HTTP/HTTPS/WebSocket proxy into one pipeline.
 
 ```
-┌─────────────────────────── main process (Node) ───────────────────────────┐
-│                                                                           │
-│  Controller ── Workspace ── TracebitDb (node:sqlite)                      │
-│      │             projects · sessions · scope                            │
-│      │                                                                    │
-│      ├── TabManager ── WebContentsView per tab  (sandboxed, no preload)   │
-│      │        │              ▲                                            │
-│      │        │ attach        │ CDP (webContents.debugger)                │
-│      │        ▼              │                                            │
-│      ├── TabCapture ── NetworkRecorder ── TrafficStore ──batched──┐       │
-│      │      body cache · DOM storage · InteractionTracker          │       │
-│      │                                                            ▼       │
-│      └── HttpEngine (Replay)                              webContents.send│
-│                                                                    │      │
-└────────────────────────────── IPC allow-list ──────────────────────┼──────┘
-                                       ▲                             │
-┌───────────── UI window (React, preload bridge only) ───────────────▼──────┐
-│ toolbar · tab strip · page-area placeholder · Network/Replay/Compare/…    │
-└───────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────── main process (Node) ──────────────────────────────┐
+│                                                                                 │
+│  Controller ── Workspace ── TracebitDb (node:sqlite, 16 tables + meta)          │
+│      │              projects · sessions · scope                                 │
+│      │                                                                          │
+│      ├── TabManager ── WebContentsView per tab + OAuth/SSO popups               │
+│      │        │              ▲         (sandboxed, no preload)                  │
+│      │        │ attach        │ CDP (webContents.debugger)                      │
+│      │        ▼              │                                                  │
+│      ├── TabCapture ── NetworkRecorder ── TrafficStore / WsFrameStore ──┐       │
+│      │      LRU + SQLite body cache · DomMonitor · InteractionTracker   │       │
+│      ├── LocalProxyServer (HTTP/HTTPS/WS MITM, local CA, Intercept) ────┤       │
+│      ├── AuthTracker (per-identity exact-origin auth headers)           │       │
+│      ├── HttpEngine (HTTP/1.1 · HTTP/2 · Raw wire · mTLS · proxies)     │       │
+│      ├── WsClientManager (standalone RFC 6455 client)                   │       │
+│      ├── InteractshClient (native Interactsh v2 RSA/AES + BYO OAST)     │       │
+│      └── Decoder crypto (hashes · HMAC · gzip/deflate · multi-alg JWT)  ▼       │
+│                                                                webContents.send │
+└───────────────────────────────── IPC allow-list ────────────────────────┼───────┘
+                                          ▲                               │
+┌──────────────── UI window (React, preload bridge only) ─────────────────▼───────┐
+│ Dashboard · Intercept · HTTP History · Sitemap · Repeater · Intruder · Authz ·  │
+│ Automate · Comparer · Decoder · OAST · Findings · Notes · Browser · Page · ⌘K   │
+└─────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Process and window model
 
 * **UI window** — a `BrowserWindow` loading the React app with `contextIsolation`, `sandbox` and a
   preload that exposes `window.tracebit`, generated from the allow-lists in `src/shared/ipc.ts`.
+  If the shell renderer crashes (`render-process-gone`), the main process prompts to reopen the UI
+  and recover saved SQLite work.
 * **Tab pages** — one `WebContentsView` per browser tab, added as a child view of the UI window and
   positioned over the `.page-area` element. The renderer only *reports that element's rectangle*
   (`layout.setPageBounds`); it never touches page content. Only the active tab's view is attached.
-  Overlays (menus, dialogs) hide the native view while open, because native views sit above HTML.
-* A blank tab hides its view so Tracebit's start screen shows through.
+  Overlays (menus, dialogs, auth prompts) hide the native view while open, because native views sit
+  above HTML.
+* A blank tab defers page boot until navigation and hides its view so Tracebit's start screen shows
+  through.
+* **OAuth/SSO popups** — `window.open` on `http(s):` URLs opens a hardened child `BrowserWindow`
+  sharing the opener tab's session partition (preserving `window.opener` and `postMessage` flows),
+  with CDP capture, TLS certificate trust, and HTTP authentication prompts attached. Popups close
+  automatically on project switch or app disposal.
 * **Detached browser** — `TabManager.setDetached` re-parents the active view into its own
   `BrowserWindow`; `layout()` is window-aware (it targets the detached window, sized to its content, or
   the main window). The view is detached from the old window before any teardown, so page state
   survives the move and the re-dock. Closing the detached window, switching project (`closeAll`) or
   closing the app re-docks automatically.
+* **Page DevTools & CDP recovery** — `TabManager.toggleDevTools` (`⌥⌘I` or toolbar button) opens
+  detached DevTools for the inspected page. Listening to `devtools-closed` automatically re-attaches
+  CDP `TabCapture` if DevTools detached the debugger; users can also trigger manual recovery via
+  `tab.reattachCapture` from the address bar or TopBar.
 
 ## Security boundaries
 
 | Boundary | Enforcement |
 |---|---|
-| Page → Tracebit APIs | Tab WebContents: `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, `webSecurity:true`, **no preload**. There is nothing to call. |
+| Page → Tracebit APIs | Tab `WebContentsView` and popup `BrowserWindow`: `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, `webSecurity:true`, `allowRunningInsecureContent:false`, `safeDialogs:true`, **no preload**. There is nothing to call. |
 | Page → privileged IPC | Pages have no `ipcRenderer`. Additionally `ipcMain` handlers verify `event.sender === uiWindow.webContents && senderFrame === mainFrame`, and dispatch only names in `INVOKE_METHODS` / `SEND_METHODS`. |
-| Page permissions | Per-session handlers deny everything except `fullscreen` and `clipboard-sanitized-write`. |
-| Page → UI navigation | UI `will-navigate` is prevented; UI `window.open` is denied. Pages' `window.open` becomes a new Tracebit tab. |
-| Untrusted content in the UI | Bodies/headers render as escaped text (highlight.js escapes; plain fallback escaped). Images use `data:` URLs. Favicons are fetched by the main process inside the tab's session and handed over as `data:` URLs. Production CSP: `default-src 'none'; script-src 'self'; img-src 'self' data:`; no `connect-src`. |
-| Instrumentation visibility | The interaction tracker runs in a CDP **isolated world**: page scripts cannot see, call or tamper with it. Its payloads are still treated as data (length-checked, sanitized). |
-| Session isolation | Each Tracebit session is an Electron partition (`persist:tracebit-<id>`, or an in-memory partition when ephemeral): separate cookies, storage, cache. Deleting a session wipes its data. |
+| Page permissions | Per-session handlers (`src/main/browser/security.ts`) deny everything except `fullscreen` and `clipboard-sanitized-write`. |
+| Page → UI navigation | UI `will-navigate` is prevented; UI `window.open` opens external `http(s):` links via OS shell and denies everything else. |
+| Untrusted content in the UI | Bodies/headers render as escaped text (highlight.js escapes; plain/find fallback escapes). Images use validated `data:` URLs. Favicons are fetched by the main process inside the tab's session and handed over as `data:` URLs. Optional HTML response previews render inside `<iframe sandbox="">` with an injected offline-only CSP (`default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:`). Standalone HTML engagement reports escape every analyst and captured string and validate screenshot data URLs. Production UI CSP (injected in `electron.vite.config.ts`): `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'`. |
+| Instrumentation visibility | The interaction tracker runs in a CDP **isolated world** (suppressing sensitive form values): page scripts cannot see, call or tamper with it. The optional **DOM & `postMessage` Monitor** (`domMonitor.ts`) is strictly opt-in per tab and disabled by default because observing main-world sinks requires main-world hooks. |
+| Session isolation & TLS | Each Tracebit identity is an Electron partition (`persist:tracebit-<id>`, or an in-memory `tracebit-eph-<id>` partition when ephemeral): separate cookies, storage, cache, and custom User-Agent override. Deleting or clearing a session wipes its data, and ephemeral credentials are never persisted to SQLite. Session-level `setCertificateVerifyProc` enforces standard Chromium TLS verification unless the user explicitly trusts a host (`allowCertHost`) or enables project-wide `ignoreTlsErrors`. |
+| Downloads & HTTP auth | Each partition attaches `will-download` (prompting via native Save dialog in the Downloads folder and emitting completion notices) and `login` (opening an in-app modal prompt via `CH.authPrompt` / `browser.respondAuth`, cancelling cleanly on dismiss or tab close). |
 
-The Replay HTTP client runs in the main process and uses only what the user types: it has no cookie
-jar, follows no redirects and adds no headers except `Content-Length`. The one exception is
-**Replay As**, which the user invokes explicitly and which only runs against in-scope hosts (see below).
+## Data flow: capture & proxy
 
-## Data flow: capture
-
-1. `TabManager` boots the WebContents on `about:blank` (CDP commands hang until a renderer exists),
-   then `TabCapture.start()` attaches the debugger, enables `Network` (64 MB buffer), auto-attaches
-   child targets (OOPIF iframes, workers) and installs the interaction tracker. Navigation waits for
-   this, so the first request of a page is never missed.
-2. `TabCapture` forwards `Network.*` events to a **`NetworkRecorder`** — pure logic, no Electron
-   imports, unit-tested with synthetic event streams. It creates one `NetworkRequest` per logical
-   request with a stable internal id (a redirect closes the old record and starts a linked new one),
-   merges `*ExtraInfo` events (real wire headers, `Cookie`, `Set-Cookie`) regardless of arrival order,
-   flattens initiator stacks (including async parents) and computes phase timings.
-3. Updates go to the **`TrafficStore`**, which coalesces them: one UI batch per 100 ms and one SQLite
-   transaction per second (metadata only). The renderer receives arrays of changed requests and keeps
-   them in a mutable `Map` (+ a version counter), renders through `@tanstack/react-virtual`, and
-   filters with a pure function. A 4,000-request burst produced ~0 ms event-loop lag in the UI.
-4. Bodies are **lazy**: nothing is sent to the UI until a request is selected. Text responses ≤ 768 KB
-   are additionally cached in main (64 MB LRU) when they finish, so they survive Chromium evicting
-   them; anything above 1 MB shows *Response too large — click to load*.
+1. **Embedded browser (CDP)** — `TabManager` boots the `WebContents` on `about:blank` on first
+   navigation, then `TabCapture.start()` attaches the debugger, enables `Network` (64 MB buffer),
+   auto-attaches child targets (OOPIF iframes, workers, service workers with
+   `waitForDebuggerOnStart: true` so early worker requests do not race instrumentation), and installs
+   the interaction tracker.
+2. **Event normalization (`NetworkRecorder`)** — pure logic, no Electron imports, unit-tested with
+   synthetic event streams. Creates one `NetworkRequest` per logical request with a stable internal id
+   (redirects close the previous hop and link the next), associates `*ExtraInfo` events to the proper
+   hop queue regardless of arrival order, flattens initiator stacks (including async parents), and
+   computes phase timings.
+3. **Unified Local Proxy (`LocalProxyServer`)** — optional local HTTP/HTTPS/WebSocket MITM proxy
+   (`src/main/proxy/localProxy.ts`, off by default). Generates a local OpenSSL root CA on demand (`.pem`
+   exportable), generates per-host leaf certs, supports identity tagging, upstream proxy chaining,
+   mTLS client certificates, bidirectional RFC 6455 WebSocket frame capture, and routes requests and
+   responses through the exact same **Intercept** queue and **Live Match & Replace** rules as browser
+   traffic.
+4. **Coalesced persistence (`TrafficStore`)** — batches UI updates (100 ms) and SQLite writes (1 s).
+   The renderer keeps requests in a mutable `Map` (+ version counter), renders via
+   `@tanstack/react-virtual`, and filters with a pure query engine (`shared/filter.ts`). On project
+   open, up to `RESTORE_LIMIT = 20_000` requests are restored into memory.
+5. **Bodies (memory LRU + disk SQLite cache)** — responses stay lazy until inspected. Text responses
+   ≤ 768 KB are eagerly cached in main's 64 MB `ByteLru` and persisted to the `response_bodies` SQLite
+   table up to the project's configurable cap (`bodyCacheMaxMb`, default 50 MB, 0–500 MB). Deep body
+   search (`Controller.searchBodies`) searches request bodies, headers, memory LRU bodies, and disk
+   SQLite bodies (up to 20,000 rows), supporting literal and `/regex/flags` queries.
 
 ## Initiator and DOM correlation
 
 `NetworkRequest.initiator` holds the CDP data (`type`, script URL, line/column, flattened stack with
-async boundaries). `initiator.dom` is optional and filled by the `InteractionTracker`: an isolated-world
-script records the target of the last `click`/`submit`/`change`/`keydown` (stable CSS selector, tag,
-short text) and any script-initiated request issued within 1.5 s is attributed to it.
-`buildInitiatorChain()` turns this into the chain shown in the UI; every step is optional, so the
-chain only shows what is actually known. Richer correlation (e.g. event listener attribution via
-`DOMDebugger`) only needs to populate `DomContext`.
+async boundaries). `initiator.dom` is filled by `InteractionTracker` in an isolated world: records
+the target of `click` / `submit` / `change` / `keydown` (CSS selector, tag, redacted label — never
+input values) and attributes script-initiated requests within 1.5 s. `buildInitiatorChain()` builds
+the UI chain. Separately, `DomMonitor` (`src/main/capture/domMonitor.ts`) provides opt-in per-tab
+passive observation of `postMessage` listener registrations (`.origin` check heuristic), incoming
+`message` events, and `innerHTML` / `outerHTML` / `document.write` sinks correlated against
+`location.search`, `location.hash`, `window.name`, and `document.referrer`.
 
-## Data model (`src/shared/types.ts`)
+## Data model & SQLite schema (`src/shared/types.ts`, `src/main/db/database.ts`)
 
-`Project` 1—* `BrowserSession`, `ScopeRule`, `ReplayRequest`, `Finding`, `Note`, `IntruderRun`,
-`Sequence`; `ReplayRequest` 1—* `ReplayAttempt`; `BrowserTab` belongs to a session; `NetworkRequest`
-(id, tabId, sessionId, request, `RequestInitiator`, optional `NetworkResponse`, `inScope`) is stored
-per project. A `Sequence` holds ordered `SequenceStep`s, each with a request and `Extraction`s.
-Everything is plain JSON.
+Everything crossing IPC is plain JSON. `TracebitDb` runs on Node's built-in `node:sqlite` (WAL mode,
+foreign keys with cascade, additive `CREATE TABLE IF NOT EXISTS` + `migrate()` column additions).
 
-SQLite tables: `projects`, `sessions`, `scope_rules`, `requests`, `replay_requests`,
-`replay_attempts`, `findings`, `notes`, `identity_auth`, `intruder_runs`, `sequences`, and `meta`
-(foreign keys with cascade). Schema-free per-project settings live in `meta` under keys `env:<id>`
-(environment variables), `rules:<id>` (match/modify rules) and `sites:<id>` (site triage). Schema is
-additive: `CREATE TABLE IF NOT EXISTS` runs every boot, plus `ALTER TABLE ADD COLUMN` in `migrate()`.
-Limits: 20,000 requests/project (oldest pruned), 50 Intruder runs/project. Available request bodies
-are preserved in full. Replay previews are capped at 256 KB; full responses are stored separately
-up to the 20 MB replay limit (Intruder retains a 1 MB limit). Saved finding evidence freezes the
-available source data and labels missing or truncated bodies. `node:sqlite` writes are synchronous;
-large saved responses and evidence can increase database size and write latency.
+* **16 tables**:
+  `meta`, `projects`, `sessions`, `scope_rules`, `requests`, `replay_requests`, `replay_attempts`,
+  `findings`, `notes`, `intruder_runs`, `sequences`, `identity_auth`, `authz_entries`, `ws_frames`,
+  `sequence_runs`, and `response_bodies`.
+* **Per-project `meta` keys**:
+  `env:<id>` (environment variables), `rules:<id>` (Match & Replace rules), `sites:<id>` (site triage),
+  `net:<id>` (network, upstream proxy, User-Agent, mTLS, body cache settings), `idcfg:<id>` (identity
+  custom auth headers, cross-origin maps, body/query token rules), `authzcfg:<id>` (Auto-Authz config),
+  `oastcfg:<id>` / `oastdata:<id>` (OAST config & payloads/callbacks), and `interceptfilter:<id>`
+  (Intercept breakpoint filter). Global keys: `lastProjectId`, `complete-request-bodies`.
+* **Retention caps**:
+  20,000 requests/project (`MAX_REQUESTS_PER_PROJECT` and `RESTORE_LIMIT`), 50 Intruder runs/project,
+  500 Auto-Authz entries/project, 5,000 WebSocket frames/project, 50 Sequence runs/project, and
+  configurable disk response body cache (default 50 MB). Available request bodies are preserved in full
+  (legacy truncated rows are explicitly marked). Replay attempt previews cap at 256 KB while
+  `full_response` retains complete responses up to 20 MB; async decompression enforces a hard 20 MB
+  decoded-byte cap. Saved finding evidence freezes immutable snapshots and explicitly labels any
+  unavailable/truncated data.
 
-## Scope
+## Scope (`src/shared/scope.ts`)
 
-Rules are host patterns (`example.com`, `*.example.com` — also matches the apex, `host:port`), include
-or exclude. In scope = matches an enabled include and no enabled exclude. Scope is applied at capture
-time to set `NetworkRequest.inScope`, re-applied to all requests when rules change, and drives the
-badge, the "only in-scope" filter and a warning in Replay. It does not block traffic.
+Include and exclude rules support exact hosts (`example.com`), ports (`example.com:8443`), wildcard
+subdomains (`*.example.com`, including apex), path prefixes/globs (`*.example.com/api/*`),
+scheme-qualified rules (`https://example.com/admin/*`), and full-URL regular expressions (`re:...`).
+In scope = matches at least one enabled include and no enabled exclude. Scope drives UI badges,
+filtering, Intercept scope gating, and gates active tools (Replay As, Auto-Authz, Intruder, Automate,
+Repeater parallel burst/macros, standalone WebSocket client, GraphQL introspection).
 
-## Replay
+## Replay & HTTP transport (`src/main/replay/httpClient.ts`, `engine.ts`)
 
-`Controller.sendReplay` persists the editor state, calls an **`HttpEngine`**, and stores the attempt
-(request snapshot + response + timing) with a per-replay number. Selecting an attempt restores its
-request into the editor and shows its response. `HttpEngine` is the seam for a future Go engine
-(HTTP/2, exact-bytes writers): implement `send(request, options)` and pass it to `Controller`.
+`Controller.sendReplay` persists the editor state, resolves `{{vars}}` (including dynamic `{{oast}}`)
+and Match & Replace rules, optionally executes a `Before send` Automate sequence macro, calls
+`HttpEngine.send(request, options)`, optionally runs an `On 401` refresh sequence and retries once,
+and stores the attempt. `Controller.sendReplayParallel` sends synchronized `Promise.all` bursts
+(up to 30 concurrent copies, in-scope only).
 
-## Replay As
+`httpClient.ts` supports:
+* **HTTP/1.1**, **HTTP/2 over TLS** (ALPN `h2`), and **Raw wire HTTP/1.1 mode** (raw TCP/TLS socket
+  preserving un-normalized `rawPath`, original header casing/order, duplicates, and hop-by-hop headers).
+* **Decoupled destination** (`target: { protocol, host, port }`) independent of the `Host` header.
+* **Binary & Multipart bodies** (`bodyBase64` + pure builder/parser in `shared/multipart.ts`).
+* **Redirect following** (opt-in, scope-checked per hop, stripping `Cookie` and auth headers on
+  cross-origin hops) and **TLS bypass** (per-request or project-wide).
+* **Upstream proxy chaining** (`http://`, `https://`, `socks5://` with bypass rules), **custom
+  default User-Agent**, and **mTLS client certificates** (mtime-cached PEM cert+key or PKCS#12
+  `.p12`/`.pfx` + passphrase, shared with `LocalProxyServer`).
 
-An identity's credentials come from two places, combined at send time in `Controller.replayAs`:
+## Identities, Replay As & Auto-Authz (`shared/identity.ts`, `shared/authz.ts`)
 
-* its **cookie jar** — `session.fromPartition(...).cookies.get({ url })`, so domain/path/secure rules apply;
-* the **auth headers its own pages sent** — `AuthTracker` watches captured traffic and keeps, per identity
-  and host, the last `Authorization`, API-key, CSRF… header seen (`isAuthHeader` in `shared/identity.ts`).
-  Tokens in JS memory or `localStorage` never reach the jar, so this is the only way to reuse them.
-  Records are persisted in `identity_auth` (deleted with the identity) and never cross sites.
+An identity's credentials combine:
+1. Its **Electron cookie jar** (`session.fromPartition(...).cookies.get({ url })`), inspectable and
+   manually seedable in Settings → Identities;
+2. Its **exact-origin auth headers** (`AuthTracker`, persisted in `identity_auth` for non-ephemeral
+   sessions, plus manual header seeding and optional `IdentityConfig` custom auth headers and explicit
+   cross-origin origin-to-origin maps);
+3. Optional **body/query token replacement rules** (`query`, `json` dot-path, `form` field).
 
-`applyCredentials` strips every cookie/auth header from the request and adds the identity's. Targets are
-sent **sequentially**, each stored as a normal attempt carrying `identity` (name, colour, run id, credential
-*names*). `identityMatrix` compares every attempt of a run with the first by status and body only (headers
-such as `Date` always differ). Replay As refuses to run without a scope or against an out-of-scope host.
+`applyCredentials` strips URL userinfo, cookies, and auth headers before applying the target identity
+(or none). `identityMatrix` compares complete SHA-256 hashes and sizes and returns `inconclusive` when
+bodies are truncated or unavailable.
 
-## Actions, Endpoints, WebSockets, Notebook
+**Auto-Authz** (`shared/authz.ts`) listens to captured browser and proxy traffic, deduplicates by
+`authzDedupKey(method, url, postData)` (preserving distinct GraphQL operation types/names/query hashes
+and RPC action query params while collapsing pagination/ID noise), queues bounded background replays
+under configured test identities + anonymous, evaluates configurable enforcement detectors, and
+persists entries to `authz_entries`.
 
-* **Actions** (`shared/browserActions.ts`) are derived, not stored: the interaction tracker stamps each
-  click / submit / key press with a process-wide `interactionId`, and requests carrying it in
-  `initiator.dom` belong to that action. Top-level document loads start a page-load action; other requests
-  join the tab's latest action if it began ≤ 3 s earlier, otherwise they are *background*.
-* **Endpoints** (`shared/endpoints.ts`) are derived too: API-like requests are folded by method + path
-  template (numeric, UUID, hex and token segments become `:id`) or by GraphQL operation, with per-identity
-  status sets.
-* **WebSocket frames** come from CDP `Network.webSocketFrameSent/Received` via the recorder into
-  `WsFrameStore` (memory only, capped) and reach the UI in batches on their own channel.
-* **Findings** live in the `findings` table; evidence is stored with a human summary so it stays readable
-  after the request or attempt it points to is gone. Evidence kinds: request, Replay attempt, Replay As
-  run, endpoint, WebSocket message, observation, screenshot and **session**. Screenshots are JPEGs from
-  `capturePage`.
-* **Notes** (`notes` table) are a separate free-form object with typed **links** reusing the evidence
-  object kinds plus `finding` and `site`; each link carries a stored summary. "Add to Note…" is on every
-  object menu. `shared/notebook.ts` holds the label maps and Markdown export.
+## Intercept & Match/Replace Rules (`shared/intercept.ts`, `shared/rules.ts`)
 
-## Observations
+* **Intercept** is global controller state applied uniformly to CDP `Fetch` (every tab, popup, iframe,
+  and worker) and `LocalProxyServer` at `request`, `response`, or `both` stages. `shouldPause` enforces
+  scope, queue cap (`MAX_QUEUE = 200`), and persisted per-project `InterceptFilter` breakpoints
+  (HTTP methods, URL substring/regex, resource types including `Script`, and response status filters
+  such as `4xx,500`). Held items support inline request/response editing, Send to Repeater, Mock
+  Response fulfillment, Drop, Forward, and Forward All.
+* **Match & Replace Rules** match by host glob, path substring, and method, and support setting/removing
+  request and response headers, rewriting request URLs, and substring/regex replacement in request and
+  response bodies (with `{{var}}` substitution). Rules marked **Live** run on both browser CDP traffic
+  and Local Proxy traffic; non-live rules apply to Repeater, Replay As, Intruder, and Automate.
 
-`shared/observations.ts` runs passive checks over captured requests (headers, Set-Cookie, Authorization,
-query strings) and, for stack traces, over response bodies still cached in the main process — which is
-why `traffic.observations` is computed there. Results fold by check + host and are sorted in-scope first,
-then *notice* before *info*. Nothing is ever sent to the target.
+## Intruder & Automate (`shared/intruder.ts`, `shared/sequence.ts`)
 
-## Compare
+* **Intruder**: multi-position `§…§` templates with **Sniper**, **Pitchfork**, and **Cluster bomb**
+  modes (`MAX_PAYLOADS = 50_000`), payload lists/presets/generators/`.txt` files, per-position
+  transform chains, **1–20 concurrent workers** or synchronized **Parallel Burst** waves
+  (`MAX_PARALLEL_BURST = 30`), optional per-request delay, optional **Before each** pre-request macro,
+  **Grep Match / Grep Extract**, response body-hash + status/length/timing anomaly detection,
+  direct **Comparer** integration, and persisted runs in `intruder_runs`.
+* **Automate (Sequences)**: ordered multi-step chains with per-run cookie jar, optional redirect
+  following, extraction from response headers, `Set-Cookie`, JSON dot-paths, regex capture groups, or
+  status codes, AbortController cancellation, env export, and persisted execution history in
+  `sequence_runs`. Any sequence can also run as a Repeater/Intruder `Before send` or `On 401` macro.
 
-`shared/diff.ts`: `compareResponses` returns status/size/duration deltas, a header diff
-(case-insensitive) and either a structural JSON diff (paths like `nested.x[1]`; added/removed/changed)
-or an LCS line diff; the UI renders line diffs side by side.
+## Analysis, WebSockets, Decoder, OAST & Reporting
 
-## Intercept, environment, rules
-
-* **Intercept** (`shared/intercept.ts`) is global state on the controller, applied to every tab via CDP
-  `Fetch` at the request stage. `shouldPause` decides what is held (Document/XHR/Fetch, in-scope by
-  default, queue capped at `MAX_QUEUE`); the rest continues at once. Held requests are forwarded with
-  `continueOverrides` (only changed fields). Fetch is enabled whenever Intercept is on **or** a Live
-  rule exists (`fetchOn`/`syncFetch`).
-* **Environment** (`shared/env.ts`): `{{name}}` resolution (`substitute`, `resolveRequest` which throws
-  on an undefined variable). **Rules** (`shared/rules.ts`): `ruleMatches` + `applyRules` (set/remove
-  header); `liveRules`/`hasLiveRules` select rules that also rewrite live browser traffic in `onPaused`.
-  Both are stored per project in `meta` (no schema change) and applied after `{{var}}` resolution to
-  Repeater, Replay As, Intruder and Automate requests.
-
-## Sites
-
-`shared/sites.ts` derives `Site[]` from captured hosts with a scope state (in/partial/out/none) and a
-**triage** state (`new`/`known`/`ignored`) read from a per-project `meta` map (`SiteStatusMap`,
-`sanitizeSiteStatus`). `shared/sitemap.ts` builds the per-site collapsing path tree.
-
-## Intruder
-
-`shared/intruder.ts` is pure: `markedSpans`/`addMark`/`applyPayloads` handle multiple `§…§` positions,
-and `planJobs` expands an attack into jobs — **sniper** (vary one position at a time), **pitchfork**
-(zip per-position lists) or **cluster bomb** (cartesian product), capped at `MAX_PAYLOADS`;
-`summarizeResults` flags status/length/timing outliers. The controller runs jobs sequentially through
-`HttpEngine`, applying env + rules per job, and persists each finished run to `intruder_runs`
-(config + results, pruned per project). `summarizeResults` and the plan helpers are unit-tested.
-
-## Automate (sequences)
-
-`shared/sequence.ts` is pure: `extractValue` pulls a value from a response (header / JSON dot-path /
-regex group / status), `applyExtractions` collects a step's captures, `unresolvedVars` warns about
-`{{vars}}` used before they are produced, `sanitizeSteps` validates stored steps. The controller's
-`execSequence` runs steps in order, carrying a variable map (seeded from the project environment and
-grown by each step's extractions), resolving env + rules and scope-checking per step, aborting on the
-first real failure, and streaming per-step results on `CH.sequence`. Sequences persist in `sequences`.
-
-## Import / export
-
-`shared/transfer.ts` is pure: `sanitizeExport` validates a file into a `ProjectExport`; `remapExport`
-regenerates every id and rewrites all cross-references (session↔request, replay↔attempt, evidence /
-note-link targets, Intruder-run↔replay, sequence/step ids) so a document can be imported repeatedly
-without colliding. `db.exportProject`/`importProject` do the faithful round-trip in one transaction;
-captured auth headers (`identity_auth`) are deliberately not exported. Native file dialogs live in the
-controller (`exportProject`/`importProject`).
+* **Actions, Endpoints, Sitemap, Sites, GraphQL, JS Recon, Observations**:
+  Derived/passive modules in `src/shared/` (`browserActions.ts`, `endpoints.ts`, `sitemap.ts`,
+  `sites.ts`, `graphql.ts`, `jsRecon.ts`, `observations.ts`). GraphQL supports on-demand standard
+  schema introspection (`graphql.introspect`) against in-scope endpoints; JS Recon scans captured
+  scripts, inline HTML scripts, and source maps; Observations splits high-signal Bounty Leads from
+  hygiene checks.
+* **WebSockets**: CDP and Local Proxy frames persist in `ws_frames` (`WsFrameStore`); `WsClientManager`
+  (`src/main/replay/wsClient.ts`) provides a standalone RFC 6455 client for connecting and sending
+  text/binary frames (using session cookies, upstream proxy, and TLS settings) to in-scope targets.
+* **Decoder & Multi-Alg JWT** (`shared/decode.ts`, `shared/jwt.ts`, `main/decoder/crypto.ts`):
+  Chained encode/decode/compression/hash/HMAC pipeline, contextual `DecodePopover`, and JWT workbench
+  supporting `HS256/384/512`, `RS256/384/512`, `ES256/384/512`, `PS256/384/512`, and `none` with
+  HMAC secrets, PEM public keys/certs, JWK, and `kid`-matched JWKS verification/signing.
+* **OAST (`shared/oast.ts`, `main/oast/interactsh.ts`)**:
+  Supports native **Interactsh v2** protocol (ephemeral RSA-2048 keypair, `/register`, `/poll` with
+  RSA-OAEP-SHA256 AES key decryption and AES-CFB payload decryption, `/deregister`) and custom BYO JSON
+  webhook polling, `{{oast}}` auto-substitution, and token correlation back to originating requests.
+* **Comparer (`shared/diff.ts`)**:
+  Side-by-side line diff and structural JSON diff across captured requests, Repeater attempts, and
+  Intruder results.
+* **Findings, Notes & Reporting (`shared/notebook.ts`, `shared/redaction.ts`, `main/reportBundle.ts`)**:
+  Findings hold structured metadata (Severity, CVSS v3.1 calculator, CWE, Asset, Steps, Impact,
+  Remediation, tags) and frozen evidence snapshots + JPEG/PNG screenshots. Export supports live
+  credential/cookie/JWT/API-key/PII redaction, single-finding bundles (`report.md` + images), and
+  full-project engagement reports (**Export All…** → severity-sorted Markdown bundle + standalone
+  escaped printable HTML report).
+* **Import / Export (`shared/transfer.ts`, `shared/importExport.ts`, `shared/openapi.ts`)**:
+  Portable `.tracebit.json` project round-trip (regenerating all IDs and stripping `identity_auth`,
+  OAST `authHeader`, and mTLS `clientCertPassphrase`), HAR 1.2 import & export, cURL import/export,
+  and OpenAPI 3.x / Swagger 2.0 import into Repeater.
 
 ## Testing
 
-Vitest, Node environment: filters, scope, JWT, diff, HTTP/curl/raw parsing, pretty-printing,
-initiator chains, the CDP `NetworkRecorder` (redirects, concurrency, extra-info ordering, pruning), the
-`TrafficStore` batching, the LRU cache, the SQLite repository (projects, scope, request upserts/pruning,
-Replay numbering/caps/cascades, findings, Intruder runs, sequences), `Workspace`, the HTTP client
-against a local server, and the newer pure modules: `sites`, `intercept`, `env`, `rules`, `sitemap`,
-`decode`, `intruder` (markers, multi-position planning, outliers), `sequence` (extraction, unresolved
-vars), and `transfer` (export sanitize / id remap / DB round-trip). The Electron shell itself — tab
-rendering, the detached window, live intercept/rules on browser traffic — is verified manually (see
-README's demo target); `TabCapture`/`ElectronCdp` are thin and sit behind the `CdpTransport` interface.
+* **Unit & loopback suite (`npm test`)**: 51 Vitest files (270 tests) covering all `src/shared/*` pure
+  modules, `NetworkRecorder`, `TrafficStore`, `TabCapture`, `TabManager`, `TracebitDb`, `Workspace`,
+  `httpClient` (HTTP/1.1, HTTP/2, raw wire, redirects, proxies, mTLS, body limits), `LocalProxyServer`
+  (MITM, Intercept, live rules, WebSocket framing, upstream proxy), `InteractshClient`, JWT crypto,
+  HAR import/export, reporting/redaction, and all audit regressions.
+* **Native Electron E2E & Desktop QA**:
+  `npm run test:integration` exercises actual Electron, Chromium, CDP, and SQLite against a loopback
+  server; `npm run test:daily`, `npm run test:stability`, and `npm run test:packaged:mac` verify UI
+  recovery, persistence, tab teardown, and ad-hoc signed macOS bundles (see [DESKTOP-QA.md](DESKTOP-QA.md)).
 
 ## Extension seams
 
-* `CdpTransport` — swap or fake the debugger.
-* `HttpEngine` — replace Replay's client.
-* `NetworkRecorder` — pure event→record logic; add events (SSE, WebSocket frames) here.
-* `DomContext` — richer browser↔network correlation.
-* `INVOKE_METHODS` — the only way to add UI→main capabilities.
+* `CdpTransport` — swap or fake the Electron debugger transport.
+* `HttpEngine` — swap or wrap the outbound HTTP engine.
+* `NetworkRecorder` — pure CDP event → record normalization.
+* `DomContext` — richer browser ↔ network correlation.
+* `INVOKE_METHODS` / `SEND_METHODS` — single allow-listed UI → main IPC surface.

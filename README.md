@@ -6,9 +6,9 @@ Dashboard → Intercept → HTTP History → Sitemap → Repeater → Intruder �
 
 ![Tracebit: the page on the left, Traffic + Initiator on the right](docs/screenshots/network-initiator.png)
 
-Tracebit is an MVP that validates the workflow. It is **not** a Burp Suite replacement, a scanner,
-or an exploit framework (see [Non-goals](#non-goals)). Use it only against systems you are
-authorized to test.
+Tracebit is a local-first desktop workbench for authorized web and API security testing. It is **not**
+a hosted service, an automated active vulnerability scanner, or an exploit framework (see
+[Notes & boundaries](#notes--boundaries)). Use it only against systems you are authorized to test.
 
 ## What it does
 
@@ -47,7 +47,10 @@ Electron 44 (Chromium) is installed by `npm install`. There are **no native modu
 npm install             # install dependencies (downloads Electron)
 npm run dev             # launch Tracebit with hot reload
 npm test                # unit & loopback tests (vitest)
+npm run test:watch      # vitest in watch mode
 npm run test:integration # native Electron end-to-end integration tests
+npm run test:daily      # desktop edit/recovery/quit verification
+npm run test:stability  # 30-minute desktop soak test (TRACEBIT_SOAK_SECONDS to override)
 npm run typecheck       # tsc for main/preload/shared and for the renderer
 npm run build           # production build into ./out
 npm run package         # build + ad hoc sign the local macOS .app in ./dist/
@@ -93,7 +96,8 @@ order.
 | `⌘I` | Toggle Intercept |
 | `⇧⌘R` | Send selected request to Repeater |
 | `⌘↵` | Send the Repeater request |
-| `⌘\` / `⇧⌘\` | Show / hide / maximize the security panel |
+| `⌘B` | Show / hide the embedded browser |
+| `⌘\` / `⇧⌘\` | Browser-only view / Focus mode (tool only) |
 | `⇧⌘N` | New project |
 
 Use the sidebar to switch workspaces. **Repeater** and **Comparer** have separate entries.
@@ -124,39 +128,52 @@ has:note    has:color        also has:body, has:error
 method:GET method:POST       same field = OR;  different fields = AND
 ```
 
-In the `⌘K` command palette, wrap a query in `/pattern/flags` (e.g. `/api[_-]?key/i`) for regex search across headers and cached/disk-backed response bodies.
+In the `⌘K` command palette or **Search Bodies** drawer, wrap a query in `/pattern/flags` (e.g. `/api[_-]?key/i`) for regex search across request bodies, headers, and memory/disk-backed response bodies.
 
 ## Project layout
 
 ```
 src/
   shared/     pure domain logic, used by every process (fully unit-tested)
-              types, filter, scope, jwt, diff, http/curl/raw parsing, initiator chains, pretty-printing
+              types, ipc, filter, scope, jwt, decode, diff, http/curl/raw, multipart,
+              importExport (HAR 1.2), openapi, graphql, jsRecon, observations, authz,
+              identity, intercept, intruder, sequence, rules, env, oast, redaction,
+              notebook, evidence, endpoints, browserActions, sites, sitemap, transfer
   main/       Electron main process
-    browser/    tab manager (WebContentsView per tab), session hardening
-    capture/    CDP transport, NetworkRecorder, TabCapture, TrafficStore, interaction tracker
-    replay/     HttpEngine interface + Node http/1.1 client
-    db/         SQLite schema + repository (node:sqlite)
-    controller.ts, ipc.ts, menu.ts, workspace.ts
-  preload/    the whole bridge exposed to the UI (generated from an allow-list)
-  renderer/   React UI (Vite): Traffic (Requests/Actions/Endpoints/WebSockets), Repeater + Comparer, Page,
-              Notebook, Decoder; Settings, ⌘K palette
-tests/        vitest suites
-docs/         ARCHITECTURE.md, FEATURES.md (roadmap), UI-PLAN.md, screenshots
-scripts/      demo-target.mjs
+    browser/    tab manager (WebContentsView + OAuth popups), session hardening & UA
+    capture/    CDP transport, NetworkRecorder, TabCapture, TrafficStore, WsFrameStore,
+                InteractionTracker, AuthTracker, DomMonitor
+    proxy/      optional Local HTTP/HTTPS/WebSocket MITM Proxy + local OpenSSL CA
+    replay/     HttpEngine interface, Node HTTP/1.1 + HTTP/2 + Raw-wire + mTLS client,
+                standalone RFC 6455 WebSocket client
+    decoder/    async hashes, HMAC, compression, multi-alg JWT signing & verification
+    oast/       native Interactsh v2 RSA/AES client
+    db/         SQLite schema (16 tables) + repository (node:sqlite)
+    controller.ts, ipc.ts, menu.ts, workspace.ts, reportBundle.ts
+  preload/    the whole bridge exposed to the UI (generated from allow-lists in shared/ipc.ts)
+  renderer/   React UI (Vite): Dashboard, Intercept, Traffic (Requests/Actions/Endpoints/
+              WebSockets/JS Recon), Match & Replace, Sitemap, Sites, Repeater, Intruder,
+              Authz, Automate, Comparer, Decoder, OAST, Findings, Notes, Browser, Page
+              Inspector, Settings, ⌘K palette
+tests/        vitest suites (51 files, 270 tests)
+docs/         IMPLEMENTED.md, ARCHITECTURE.md, FEATURES.md, UI-PLAN.md, DESKTOP-QA.md, screenshots
+scripts/      demo-target.mjs, test-integration.mjs, test-daily.cjs, test-packaged-mac.cjs
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, data model, security boundaries and
-the extension seams (CDP transport, HTTP engine).
+See [docs/IMPLEMENTED.md](docs/IMPLEMENTED.md) for the complete feature inventory,
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, data model, security boundaries and
+extension seams, and [docs/DESKTOP-QA.md](docs/DESKTOP-QA.md) for desktop and packaging QA notes.
 
 ## Security model in one paragraph
 
-Pages you inspect are hostile input. Each tab is a separate sandboxed `WebContentsView` with
-`nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, **no preload**, a per-session
-partition and denied-by-default permissions. Tracebit's own UI lives in a different WebContents whose
-preload exposes one allow-listed bridge; the main process only answers IPC from that top frame.
-Captured content is only ever rendered as escaped text (or an `<img>` data URL), never as HTML, and
-the production UI ships with a strict CSP.
+Pages you inspect are hostile input. Each tab (and any OAuth/SSO popup window) runs in a sandboxed
+`WebContentsView` / `BrowserWindow` with `nodeIntegration: false`, `contextIsolation: true`,
+`sandbox: true`, **no preload**, a per-session partition and denied-by-default permissions.
+Tracebit's own UI lives in a different `WebContents` whose preload exposes one allow-listed bridge;
+the main process only answers IPC from that top frame. Captured content is rendered as escaped text
+(or validated `data:` image URLs), optional HTML response previews render inside an `<iframe sandbox="">`
+with an offline-only CSP, exported HTML reports escape all analyst and captured strings, and the
+production UI ships with a strict CSP (`connect-src 'none'`).
 
 ## Notes & boundaries
 

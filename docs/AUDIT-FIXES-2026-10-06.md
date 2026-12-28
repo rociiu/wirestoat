@@ -30,6 +30,8 @@ matrix has been validated. Passing checks cover these scenarios, not every possi
 
 ## Remaining replacement work
 
+> **Update (subsequent releases):** This section records what remained as of the 6 October 2026 remediation snapshot. Many of the items noted below — including HTTP/2, Raw-wire HTTP/1.1, mTLS client certificates, the optional Local HTTP/HTTPS/WebSocket MITM Proxy with local CA, response interception, standalone WebSocket client/replay, BYO + native Interactsh v2 OAST, and SQLite disk-backed body caching — have since been implemented. See [IMPLEMENTED.md](IMPLEMENTED.md) for current capabilities.
+
 These fixes make the existing workflow more trustworthy; they do not establish full Burp parity.
 Capture remains browser/CDP based, replay remains HTTP/1.1, and there is no general interception
 proxy/custom CA, raw HTTP/2 testing, scanner/crawler, OAST service, extension compatibility or

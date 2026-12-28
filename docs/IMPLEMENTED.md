@@ -15,10 +15,11 @@ differences clearly and lets the analyst decide.
 
 ## 1. Layout & Dashboard
 
-- **Sidebar** — project switcher (with site, request, and finding counts) and navigation across
-  **Dashboard**, **Workspace** (Intercept, Traffic, Sitemap, Findings, Notes, Page, Browser),
-  **Testing** (Repeater, Intruder, Authz, Automate), **Utilities** (Decoder, Comparer, OAST), and
-  **Project** (Sites, Rules, Settings). Collapsible.
+- **Sidebar** — project switcher (with site, request, and finding counts) and navigation grouped into
+  **Overview** (Dashboard), **Proxy** (Intercept, HTTP History, Match & Replace), **Target** (Sitemap,
+  Sites), **Testing** (Repeater, Intruder, Authz, Automate), **Tools** (Comparer, Decoder, OAST),
+  **Organize** (Findings, Notes), and **Browser** (Browser, Page Inspector), plus footer shortcuts to
+  **Identities** and **Settings**. Collapsible.
 - **Dashboard** — engagement command center with live status cards for Traffic, Intercept, Auto-Authz,
   Local Proxy, OAST, Findings, and quick actions.
 - **Top bar** — live **Capturing N** telemetry (click to re-attach capture if degraded), **Intercept**

@@ -1,5 +1,7 @@
 # Redesign plan: Project → Sites → Endpoints → Requests → Evidence
 
+> **Historical plan — completed.** Every phase below and the deferred items mentioned in it (sandboxed HTML Render tab, Intruder generators & body-hash diffing, Automate persisted run history, URL/response Match & Replace rules, standalone Notes, plus subsequent daily-driver upgrades) have since been implemented. See **[IMPLEMENTED.md](IMPLEMENTED.md)** and **[ARCHITECTURE.md](ARCHITECTURE.md)** for the current state.
+
 This plan is based on what already exists (see IMPLEMENTED.md and ARCHITECTURE.md). It lists what each phase reuses and what it adds.
 
 ## What exists and is kept

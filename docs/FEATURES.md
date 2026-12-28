@@ -59,12 +59,14 @@ Technical notes:
 * **DOM Security Inspector (20)** and **postMessage (21)** need hooks in the page's main world, where
   the page can see and tamper with them (the click tracker deliberately runs in an isolated world).
   They ship as an explicit opt-in "deep instrumentation" mode per tab.
-* **Global Search (19)** can only search response bodies still cached in memory; persisted history is
-  metadata. Results must say so.
+* **Global Search (19)** searches request bodies, headers, in-memory response cache, AND the
+  SQLite disk-backed `response_bodies` cache (default 50 MB per project, configurable in Settings → Network).
 
-29 Controlled Request Automation (Intruder) is now built — see [IMPLEMENTED.md](IMPLEMENTED.md) §4.
-Removed from the roadmap (see [Not planned](#not-planned)): 30 OAST, 35 Active Scanner. 33 Plugins
-and 34 Local Proxy are architecture decisions, not features, and stay as notes.
+29 Controlled Request Automation (Intruder), 30 BYO / native Interactsh v2 OAST (local-first, no
+Tracebit cloud account), and 34 Local HTTP/HTTPS/WebSocket Proxy are now built — see
+[IMPLEMENTED.md](IMPLEMENTED.md). Removed from the roadmap (see [Not planned](#not-planned)):
+35 Active Scanner and hosted Tracebit cloud OAST. 33 Plugins remains an architectural note for future
+evaluation.
 
 ---
 
@@ -81,10 +83,10 @@ and 34 Local Proxy are architecture decisions, not features, and stay as notes.
 - [x] Favicons
 - [x] Multiple tabs
 - [ ] Tab history
-- [ ] Downloads
+- [x] Downloads
 - [x] Keyboard shortcuts
-- [ ] Dark / Light appearance
-- [ ] Developer Tools access
+- [x] Dark / Light appearance
+- [x] Developer Tools access
 
 ## Security-Aware Browser
 
@@ -92,11 +94,11 @@ and 34 Local Proxy are architecture decisions, not features, and stay as notes.
 - [x] Active identity indicator
 - [x] Traffic capture status
 - [x] Quick security workspace toggle
-- [ ] Open current page in isolated session
+- [x] Open current page in isolated session
 - [x] Duplicate tab under another identity
 - [x] Page → network correlation
 - [ ] Page → JavaScript correlation
-- [ ] Page → storage correlation
+- [x] Page → storage correlation
 
 ---
 
@@ -185,7 +187,7 @@ Content viewers:
 - [x] JavaScript
 - [x] GraphQL
 - [x] Form data
-- [ ] Multipart
+- [x] Multipart
 - [x] Images
 
 Convenience:
@@ -223,7 +225,7 @@ Display:
 - [x] Body
 - [x] Size
 - [x] Duration
-- [ ] Protocol
+- [x] Protocol
 
 ## Replay History
 
@@ -296,9 +298,9 @@ Projects should explicitly define authorized testing targets.
 
 - [x] Exact domain
 - [x] Wildcard subdomain
-- [ ] URL prefix
+- [x] URL prefix
 - [x] Port
-- [ ] Protocol
+- [x] Protocol
 - [x] Exclusion rules
 
 Example:
@@ -355,9 +357,9 @@ Each identity should isolate:
 ## Identity Actions
 
 - [x] Create identity
-- [ ] Rename identity
+- [x] Rename identity
 - [ ] Duplicate identity
-- [ ] Clear identity
+- [x] Clear identity
 - [x] Open tab as identity
 - [x] Duplicate current tab as another identity
 
@@ -402,7 +404,7 @@ Features:
 - [x] Side-by-side identity results
 - [x] Cookie/auth differences
 - [x] Response structure differences
-- [ ] Save identity comparison to Finding
+- [x] Save identity comparison to Finding
 
 ---
 
@@ -431,7 +433,7 @@ Actions:
 ## Local Storage
 
 - [x] Browse
-- [ ] Search
+- [x] Search
 - [x] Edit
 - [x] Delete
 - [x] Decode value
@@ -439,16 +441,16 @@ Actions:
 ## Session Storage
 
 - [x] Browse
-- [ ] Search
+- [x] Search
 - [x] Edit
 - [x] Delete
 - [x] Decode value
 
-## Future
+## Extended Storage
 
-- [ ] IndexedDB
-- [ ] Cache Storage
-- [ ] Service Worker storage
+- [x] IndexedDB
+- [x] Cache Storage
+- [x] Service Worker storage
 
 ---
 
@@ -462,18 +464,18 @@ Automatically detect common formats.
 - [x] Base64
 - [x] Base64URL
 - [x] URL encoding
-- [ ] HTML entities
-- [ ] Hex
-- [ ] Unicode escapes
-- [ ] JSON strings
+- [x] HTML entities
+- [x] Hex
+- [x] Unicode escapes
+- [x] JSON strings
 
 ## Encode
 
-- [ ] Base64
-- [ ] Base64URL
-- [ ] URL
-- [ ] HTML
-- [ ] Hex
+- [x] Base64
+- [x] Base64URL
+- [x] URL
+- [x] HTML
+- [x] Hex
 
 ## Formatting
 
@@ -483,10 +485,10 @@ Automatically detect common formats.
 
 ## Hashing
 
-- [ ] MD5
-- [ ] SHA-1
-- [ ] SHA-256
-- [ ] SHA-512
+- [x] MD5
+- [x] SHA-1
+- [x] SHA-256
+- [x] SHA-512
 
 ---
 
@@ -527,7 +529,7 @@ Features:
 - [x] Expiration indicator
 - [x] Copy claims
 - [ ] Search claims
-- [ ] Optional signature verification when a verification key is explicitly provided
+- [x] Optional signature verification when a verification key is explicitly provided
 
 Always distinguish decoding from cryptographic verification.
 
@@ -705,7 +707,7 @@ Actions:
 - [x] Search
 - [x] Filter
 - [x] Copy
-- [ ] Modify and replay
+- [x] Modify and replay
 - [x] Send value to Decoder
 
 ---
@@ -758,7 +760,7 @@ Possible observations:
 - [x] GraphQL detected
 - [ ] REST endpoints
 - [x] WebSocket endpoints
-- [ ] OpenAPI documents
+- [x] OpenAPI documents
 - [x] Swagger UI
 
 Present these as **observations**, not automatically as confirmed vulnerabilities.
@@ -803,7 +805,7 @@ Features:
 - [x] Notes
 - [x] Endpoint
 - [x] Related requests
-- [ ] Related responses
+- [x] Related responses
 - [x] Replay attempts
 - [x] Identity comparisons
 - [x] Screenshots
@@ -828,11 +830,11 @@ Quickly save interesting objects.
 Allow bookmarking:
 
 - [x] Requests
-- [ ] Responses
+- [x] Responses
 - [x] Endpoints
 - [x] Replay attempts
 - [x] WebSocket messages
-- [ ] DOM observations
+- [x] DOM observations
 
 Support:
 
@@ -849,11 +851,11 @@ Support:
 Search across:
 
 - [x] URLs
-- [ ] Requests
+- [x] Requests
 - [x] Responses
-- [ ] Headers
+- [x] Headers
 - [ ] Cookies
-- [ ] API endpoints
+- [x] API endpoints
 - [ ] WebSocket messages
 - [x] Replay attempts
 - [x] Findings
@@ -885,18 +887,18 @@ Longer-term Tracebit differentiator.
 Track browser-side data sources such as:
 
 - [ ] location
-- [ ] location.search
-- [ ] location.hash
-- [ ] document.referrer
-- [ ] postMessage
+- [x] location.search
+- [x] location.hash
+- [x] document.referrer
+- [x] postMessage
 - [ ] localStorage
 - [ ] sessionStorage
 
 Track interesting sinks such as:
 
-- [ ] innerHTML
-- [ ] outerHTML
-- [ ] document.write
+- [x] innerHTML
+- [x] outerHTML
+- [x] document.write
 - [ ] eval
 - [ ] Function
 - [ ] script creation
@@ -922,9 +924,9 @@ innerHTML
 
 Features:
 
-- [ ] Source detection
-- [ ] Sink detection
-- [ ] JavaScript stack
+- [x] Source detection
+- [x] Sink detection
+- [x] JavaScript stack
 - [ ] Source location
 - [ ] DOM element correlation
 - [ ] Network correlation
@@ -939,10 +941,10 @@ Display:
 
 - [ ] Sender
 - [ ] Receiver
-- [ ] Origin
-- [ ] Data
-- [ ] Timestamp
-- [ ] Stack
+- [x] Origin
+- [x] Data
+- [x] Timestamp
+- [x] Stack
 
 Example:
 
@@ -1058,8 +1060,8 @@ When GraphQL is detected:
 - [x] Identify endpoint
 - [x] Parse operations
 - [x] Operation names
-- [ ] Variables
-- [ ] Pretty print queries
+- [x] Variables
+- [x] Pretty print queries
 - [ ] Search operations
 - [x] Send operation to Replay
 - [ ] Compare GraphQL responses
@@ -1084,11 +1086,11 @@ Later introduce controlled traffic modification.
 
 Rules might modify:
 
-- [ ] Headers
-- [ ] Query parameters
+- [x] Headers
+- [x] Query parameters
 - [ ] Cookies
-- [ ] Request bodies
-- [ ] Response headers
+- [x] Request bodies
+- [x] Response headers
 
 Example:
 
@@ -1128,12 +1130,12 @@ POST /api/profile
 
 Support:
 
-- [ ] Request interception
-- [ ] Editing
-- [ ] Forward
-- [ ] Drop
-- [ ] Send to Replay
-- [ ] Interception filters
+- [x] Request interception
+- [x] Editing
+- [x] Forward
+- [x] Drop
+- [x] Send to Replay
+- [x] Interception filters
 
 Do not make interception the default workflow.
 
@@ -1201,8 +1203,8 @@ Projects store:
 - [x] Network history
 - [x] Replay history
 - [ ] API map
-- [ ] Findings
-- [ ] Notes
+- [x] Findings
+- [x] Notes
 - [ ] Security observations
 - [ ] Browser actions
 
@@ -1225,18 +1227,18 @@ All data should remain local by default.
 
 Eventually support:
 
-- [ ] HAR import
-- [ ] HAR export
-- [ ] cURL import
+- [x] HAR import
+- [x] HAR export
+- [x] cURL import
 - [x] cURL export
 - [x] Raw HTTP
 - [x] Findings export
-- [ ] Project export
-- [ ] Project import
+- [x] Project export
+- [x] Project import
 
 Potential later interoperability:
 
-- [ ] OpenAPI
+- [x] OpenAPI
 - [ ] Postman collections
 
 ---
@@ -1375,9 +1377,9 @@ Goal:
 Build:
 
 - [x] Passive security analysis
-- [ ] DOM security inspector
-- [ ] Source/sink tracing
-- [ ] postMessage inspector
+- [x] DOM security inspector
+- [x] Source/sink tracing
+- [x] postMessage inspector
 - [ ] DOM → JavaScript correlation
 - [ ] JavaScript → network correlation
 - [ ] Network → DOM correlation
@@ -1390,14 +1392,14 @@ Build:
 
 Build:
 
-- [ ] Request rules
-- [ ] Response rules
-- [ ] Request interception
-- [ ] Response interception
-- [ ] Advanced WebSocket replay
+- [x] Request rules
+- [x] Response rules
+- [x] Request interception
+- [x] Response interception
+- [x] Advanced WebSocket replay
 - [ ] Token analysis
-- [ ] HAR import/export
-- [ ] cURL import/export
+- [x] HAR import/export
+- [x] cURL import/export
 
 Evaluate whether a dedicated local proxy engine is now necessary.
 
@@ -1407,7 +1409,7 @@ Evaluate whether a dedicated local proxy engine is now necessary.
 
 Potential features:
 
-- [ ] Local proxy engine
+- [x] Local proxy engine
 - [ ] Plugin API
 - [ ] Custom passive checks
 - [ ] Custom decoders
@@ -1570,11 +1572,12 @@ That relationship should remain the foundation of every major Tracebit feature.
 
 # Not planned
 
-Removed during review because they conflict with the non-goals in the README or need infrastructure
-Tracebit deliberately avoids:
+Excluded because they conflict with Tracebit's local-first, manual-testing boundaries:
 
-* **OAST / External Interaction Detection** (was 30) — needs hosted Tracebit infrastructure, which breaks
-  "local-first, no accounts".
-* **Active Scanner** (was 35) — effectively a separate product. Passive Observations are the ceiling.
+* **Hosted Tracebit Cloud OAST** — requires cloud accounts and Tracebit-operated infrastructure,
+  which breaks "local-first, no accounts". (User-controlled **BYO / native Interactsh v2 OAST** IS
+  implemented locally with zero Tracebit cloud dependency.)
+* **Active Scanner** (was 35) — effectively a separate product. Passive Observations and JS Recon are
+  the ceiling.
 
 Revisit only if real users demonstrate a need.
