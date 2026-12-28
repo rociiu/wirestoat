@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import type { ReplayRequestSnapshot } from '@shared/types'
 import {
+  activeInterceptFilterCount,
+  ALL_INTERCEPT_RESOURCE_OPTIONS,
+  DEFAULT_INTERCEPT_FILTER,
   DEFAULT_MOCK_RESPONSE,
   formatRawResponse,
   parseRawResponse,
@@ -203,10 +206,23 @@ function InterceptItemEditor({ selected }: { selected: InterceptedRequest }) {
  * Lives inside the main tool pane so the Embedded Browser stays live beside it or in its own window.
  */
 export function InterceptView() {
-  const { enabled, onlyInScope, stage, queue, selectedId, select, toggle } = useIntercept()
+  const { enabled, onlyInScope, stage, filter, queue, selectedId, select, toggle } = useIntercept()
   const { scope, sessions, browserShown, browserDetached, openBrowser, toggleBrowser, openSettings, showWorkspace } = useUi()
   const scoped = hasScope(scope)
   const selected = queue.find((q) => q.id === selectedId) ?? queue[0] ?? null
+  const [showFilters, setShowFilters] = useState(false)
+  const filterCount = activeInterceptFilterCount(filter)
+
+  const toggleMethod = (m: string) => {
+    const next = filter.methods.includes(m) ? filter.methods.filter((x) => x !== m) : [...filter.methods, m]
+    void interceptActions.setFilter({ methods: next })
+  }
+  const toggleType = (t: string) => {
+    const has = filter.resourceTypes.includes(t)
+    const next = has ? filter.resourceTypes.filter((x) => x !== t) : [...filter.resourceTypes, t]
+    if (!next.length) return
+    void interceptActions.setFilter({ resourceTypes: next })
+  }
 
   return (
     <div className="intercept-view">
@@ -248,6 +264,14 @@ export function InterceptView() {
           </button>
         )}
 
+        <button
+          className={`btn sm${showFilters || filterCount > 0 ? ' active' : ''}`}
+          onClick={() => setShowFilters((v) => !v)}
+          title="Configure granular breakpoint filters (methods, URL/regex, Script/resource types, response status)"
+        >
+          <Icon name="sliders" size={12} /> Breakpoints{filterCount ? ` (${filterCount})` : ''}
+        </button>
+
         <span className="grow" />
 
         {queue.length > 0 && (
@@ -281,6 +305,80 @@ export function InterceptView() {
           </button>
         )}
       </header>
+
+      {showFilters && (
+        <div className="az-config" style={{ borderBottom: '1px solid var(--border)' }}>
+          <div className="az-cfg-grid">
+            <div className="az-cfg-block">
+              <label className="muted small">Methods (empty = all)</label>
+              <div className="az-chips">
+                {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
+                  <button
+                    key={m}
+                    className={`az-chip${filter.methods.includes(m) ? ' on' : ''}`}
+                    onClick={() => toggleMethod(m)}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="az-cfg-block grow">
+              <label className="muted small">URL match (substring or regex)</label>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  className="input sm mono grow"
+                  value={filter.urlPattern}
+                  placeholder="/api/checkout  or  ^https://.*\\.js$"
+                  spellCheck={false}
+                  onChange={(e) => void interceptActions.setFilter({ urlPattern: e.target.value })}
+                />
+                <label className="check-sm">
+                  <input
+                    type="checkbox"
+                    checked={filter.urlRegex}
+                    onChange={(e) => void interceptActions.setFilter({ urlRegex: e.target.checked })}
+                  />
+                  Regex
+                </label>
+              </div>
+            </div>
+            <div className="az-cfg-block" style={{ width: 150, flex: 'none' }}>
+              <label className="muted small">Response status</label>
+              <input
+                className="input sm mono"
+                value={filter.statusFilter}
+                placeholder="4xx, 403, >=500"
+                spellCheck={false}
+                onChange={(e) => void interceptActions.setFilter({ statusFilter: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="az-cfg-grid" style={{ alignItems: 'center' }}>
+            <div className="az-cfg-block grow">
+              <label className="muted small">Resource types (enable Script to patch client JS on the fly)</label>
+              <div className="az-chips">
+                {ALL_INTERCEPT_RESOURCE_OPTIONS.map((t) => (
+                  <button
+                    key={t}
+                    className={`az-chip${filter.resourceTypes.includes(t) ? ' on' : ''}`}
+                    onClick={() => toggleType(t)}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button
+              className="btn xs ghost"
+              disabled={filterCount === 0}
+              onClick={() => void interceptActions.setFilter(DEFAULT_INTERCEPT_FILTER)}
+            >
+              Reset breakpoints
+            </button>
+          </div>
+        </div>
+      )}
 
       {queue.length === 0 ? (
         <div className="ic-empty-pane">

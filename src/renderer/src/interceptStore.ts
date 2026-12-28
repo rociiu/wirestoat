@@ -1,9 +1,16 @@
 import { create } from 'zustand'
-import type { InterceptResponseSnapshot, InterceptStage, InterceptState } from '@shared/intercept'
+import {
+  DEFAULT_INTERCEPT_FILTER,
+  type InterceptFilter,
+  type InterceptResponseSnapshot,
+  type InterceptStage,
+  type InterceptState
+} from '@shared/intercept'
 import { ipcMessage } from './replayStore'
 import { useUi } from './store'
 
 interface InterceptUi extends InterceptState {
+  filter: InterceptFilter
   selectedId: string | null
   _apply(s: InterceptState): void
   /** Jump to the dedicated Intercept workspace (never hides the docked browser). */
@@ -18,12 +25,13 @@ export const useIntercept = create<InterceptUi>((set, get) => ({
   enabled: false,
   onlyInScope: true,
   stage: 'request',
+  filter: { ...DEFAULT_INTERCEPT_FILTER, methods: [], resourceTypes: [...DEFAULT_INTERCEPT_FILTER.resourceTypes] },
   queue: [],
   selectedId: null,
   _apply: (s) => {
     const prev = get()
     const selectedId = s.queue.some((q) => q.id === prev.selectedId) ? prev.selectedId : (s.queue[0]?.id ?? null)
-    set({ ...s, selectedId })
+    set({ ...s, filter: s.filter ?? prev.filter, selectedId })
     // When the first item arrives in the queue, reveal the Intercept workspace while keeping the browser live beside it.
     if (s.queue.length > 0 && prev.queue.length === 0) {
       const ui = useUi.getState()
@@ -54,5 +62,6 @@ export const interceptActions = {
   drop: (id: string, mockResponse?: InterceptResponseSnapshot) => run(window.tracebit.intercept.drop(id, mockResponse)),
   forwardAll: () => run(window.tracebit.intercept.forwardAll()),
   setOnlyInScope: (onlyInScope: boolean) => run(window.tracebit.intercept.set({ onlyInScope }).then((s) => useIntercept.getState()._apply(s))),
-  setStage: (stage: InterceptStage) => run(window.tracebit.intercept.set({ stage }).then((s) => useIntercept.getState()._apply(s)))
+  setStage: (stage: InterceptStage) => run(window.tracebit.intercept.set({ stage }).then((s) => useIntercept.getState()._apply(s))),
+  setFilter: (filter: Partial<InterceptFilter>) => run(window.tracebit.intercept.set({ filter }).then((s) => useIntercept.getState()._apply(s)))
 }

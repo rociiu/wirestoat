@@ -3,7 +3,7 @@ import type { JsReconReport } from './jsRecon'
 import type { GraphqlSchemaSummary } from './graphql'
 import type { OastConfig, OastPayloadRecord, OastState } from './oast'
 import type { TransformOp } from './decode'
-import type { InterceptResponseSnapshot, InterceptStage, InterceptState } from './intercept'
+import type { InterceptFilter, InterceptResponseSnapshot, InterceptStage, InterceptState } from './intercept'
 import type { AuthzConfig, AuthzState } from './authz'
 import type { IdentityConfig, SeenAuth } from './identity'
 import type { EnvVar } from './env'
@@ -220,7 +220,7 @@ export interface TracebitApi {
   }
   intercept: {
     state(): Promise<InterceptState>
-    set(patch: { enabled?: boolean; onlyInScope?: boolean; stage?: InterceptStage }): Promise<InterceptState>
+    set(patch: { enabled?: boolean; onlyInScope?: boolean; stage?: InterceptStage; filter?: Partial<InterceptFilter> }): Promise<InterceptState>
     /** Forward a held request or response, optionally edited. */
     forward(id: string, edited?: ReplayRequestSnapshot, editedResponse?: InterceptResponseSnapshot): Promise<void>
     /** Drop a held item, or fulfill it with a custom mock response. */

@@ -263,6 +263,7 @@ export class TracebitDb {
     this.run('DELETE FROM meta WHERE key = ?', `authzcfg:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `oastcfg:${id}`)
     this.run('DELETE FROM meta WHERE key = ?', `oastdata:${id}`)
+    this.run('DELETE FROM meta WHERE key = ?', `interceptfilter:${id}`)
   }
 
   // ---- sequences ------------------------------------------------------------

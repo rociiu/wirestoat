@@ -1,8 +1,65 @@
 import type { Header, ReplayRequestSnapshot } from './types'
 import { headersFromObject } from './http'
+import { matchStatus } from './filter'
 
 /** Stage(s) at which Intercept should hold traffic. */
 export type InterceptStage = 'request' | 'response' | 'both'
+
+/** Granular conditional breakpoint rules controlling which requests/responses pause in Intercept. */
+export interface InterceptFilter {
+  /** HTTP methods to pause (e.g. ['POST', 'PUT']). Empty = all methods. */
+  methods: string[]
+  /** URL substring or regular expression to match. Empty = all URLs. */
+  urlPattern: string
+  /** Treat `urlPattern` as a regular expression. */
+  urlRegex: boolean
+  /** Resource types eligible to pause (e.g. add 'Script' to patch JS on the fly). */
+  resourceTypes: string[]
+  /** Response-stage status filter expression (`4xx`, `403`, `200-299`, `>=400`). Empty = all statuses. */
+  statusFilter: string
+}
+
+export const DEFAULT_INTERCEPT_RESOURCE_TYPES = ['Document', 'XHR', 'Fetch', 'Other', 'EventSource', 'Ping'] as const
+export const ALL_INTERCEPT_RESOURCE_OPTIONS = ['Document', 'XHR', 'Fetch', 'Script', 'Stylesheet', 'Other', 'EventSource', 'Ping'] as const
+
+export const DEFAULT_INTERCEPT_FILTER: InterceptFilter = {
+  methods: [],
+  urlPattern: '',
+  urlRegex: false,
+  resourceTypes: [...DEFAULT_INTERCEPT_RESOURCE_TYPES],
+  statusFilter: ''
+}
+
+export function sanitizeInterceptFilter(raw: unknown): InterceptFilter {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_INTERCEPT_FILTER, methods: [], resourceTypes: [...DEFAULT_INTERCEPT_RESOURCE_TYPES] }
+  }
+  const r = raw as Record<string, unknown>
+  const methods = Array.isArray(r.methods)
+    ? [...new Set(r.methods.filter((m): m is string => typeof m === 'string').map((m) => m.trim().toUpperCase()).filter(Boolean))].slice(0, 12)
+    : []
+  const resourceTypes = Array.isArray(r.resourceTypes)
+    ? [...new Set(r.resourceTypes.filter((t): t is string => typeof t === 'string').map((t) => t.trim()).filter(Boolean))].slice(0, 20)
+    : [...DEFAULT_INTERCEPT_RESOURCE_TYPES]
+  return {
+    methods,
+    urlPattern: typeof r.urlPattern === 'string' ? r.urlPattern.slice(0, 400) : '',
+    urlRegex: r.urlRegex === true,
+    resourceTypes: resourceTypes.length ? resourceTypes : [...DEFAULT_INTERCEPT_RESOURCE_TYPES],
+    statusFilter: typeof r.statusFilter === 'string' ? r.statusFilter.trim().slice(0, 40) : ''
+  }
+}
+
+export function activeInterceptFilterCount(f: InterceptFilter | undefined): number {
+  if (!f) return 0
+  let n = 0
+  if (f.methods.length) n++
+  if (f.urlPattern.trim()) n++
+  if (f.statusFilter.trim()) n++
+  const def = new Set<string>(DEFAULT_INTERCEPT_RESOURCE_TYPES)
+  if (f.resourceTypes.length !== def.size || f.resourceTypes.some((t) => !def.has(t))) n++
+  return n
+}
 
 /** An editable HTTP response snapshot held at the CDP Fetch response stage or used as a mock drop. */
 export interface InterceptResponseSnapshot {
@@ -34,6 +91,8 @@ export interface InterceptState {
   onlyInScope: boolean
   /** Which stage(s) to pause when Intercept is enabled. */
   stage: InterceptStage
+  /** Granular conditional breakpoint filters. */
+  filter?: InterceptFilter
   queue: InterceptedRequest[]
 }
 
@@ -45,19 +104,53 @@ export const DEFAULT_MOCK_RESPONSE: InterceptResponseSnapshot = {
 }
 
 /**
- * Resource types worth stopping for. Images, fonts, stylesheets and media would flood the queue
- * and are passed straight through.
+ * Resource types worth stopping for by default. Images, fonts, stylesheets and media would flood
+ * the queue and are passed straight through unless opted in via InterceptFilter.
  */
-const PAUSE_TYPES = new Set(['Document', 'XHR', 'Fetch', 'Other', 'EventSource', 'Ping'])
+const PAUSE_TYPES = new Set<string>(DEFAULT_INTERCEPT_RESOURCE_TYPES)
 
 /** Never hold more than this many requests; later ones pass through so the browser keeps working. */
 export const MAX_QUEUE = 200
 
-export function shouldPause(opts: { resourceType: string; url: string; inScope: boolean; scoped: boolean; onlyInScope: boolean; queued: number }): boolean {
+export function shouldPause(opts: {
+  resourceType: string
+  url: string
+  method?: string
+  status?: number
+  inScope: boolean
+  scoped: boolean
+  onlyInScope: boolean
+  queued: number
+  filter?: InterceptFilter
+}): boolean {
   if (opts.queued >= MAX_QUEUE) return false
   if (!/^https?:/i.test(opts.url)) return false
-  if (!PAUSE_TYPES.has(opts.resourceType)) return false
   if (opts.onlyInScope && opts.scoped && !opts.inScope) return false
+
+  const f = opts.filter
+  const allowedTypes = f?.resourceTypes?.length ? new Set(f.resourceTypes) : PAUSE_TYPES
+  if (!allowedTypes.has(opts.resourceType)) return false
+
+  if (f?.methods?.length && opts.method) {
+    if (!f.methods.includes(opts.method.toUpperCase())) return false
+  }
+  const pat = f?.urlPattern?.trim()
+  if (pat) {
+    if (f?.urlRegex) {
+      try {
+        if (!new RegExp(pat, 'i').test(opts.url)) return false
+      } catch {
+        return false
+      }
+    } else if (!opts.url.toLowerCase().includes(pat.toLowerCase())) {
+      return false
+    }
+  }
+  const sf = f?.statusFilter?.trim()
+  if (sf && opts.status !== undefined) {
+    const clauses = sf.split(/[,\s]+/).filter(Boolean)
+    if (clauses.length && !clauses.some((c) => matchStatus(opts.status, c))) return false
+  }
   return true
 }
 

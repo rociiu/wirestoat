@@ -57,12 +57,15 @@ import { replayFromCaptured, replayName } from '@shared/replay'
 import { effectiveTargetUrl, parseRawRequest } from '@shared/http'
 import {
   continueOverrides,
+  DEFAULT_INTERCEPT_FILTER,
   fulfillParams,
   headersFromCdp,
   headersFromCdpArray,
   responseChanged,
+  sanitizeInterceptFilter,
   shouldPause,
   type InterceptedRequest,
+  type InterceptFilter,
   type InterceptResponseSnapshot,
   type InterceptStage,
   type InterceptState
@@ -136,7 +139,12 @@ export class Controller {
   private sequenceRun: { id: string; cancel: boolean; abort: AbortController } | null = null
   private replaySends = new Map<string, Set<AbortController>>()
   /** Intercept is global testing state: it applies to every tab and to the local proxy. */
-  private intercept: { enabled: boolean; onlyInScope: boolean; stage: InterceptStage } = { enabled: false, onlyInScope: true, stage: 'request' }
+  private intercept: { enabled: boolean; onlyInScope: boolean; stage: InterceptStage; filter: InterceptFilter } = {
+    enabled: false,
+    onlyInScope: true,
+    stage: 'request',
+    filter: { ...DEFAULT_INTERCEPT_FILTER, methods: [], resourceTypes: [...DEFAULT_INTERCEPT_FILTER.resourceTypes] }
+  }
   private paused = new Map<
     string,
     | { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined; proxyResolve?: undefined }
@@ -213,6 +221,7 @@ export class Controller {
     const oastData = db.getOastData(this.workspace.project.id)
     this.oastPayloads = oastData.payloads
     this.oastCallbacks = oastData.callbacks
+    this.intercept.filter = this.loadInterceptFilter()
     this.syncOastPoller()
     this.tabs = new TabManager(ui as unknown as BaseWindow, {
       getSession: (id) => this.workspace.session(id),
@@ -277,6 +286,15 @@ export class Controller {
     if (changed) this.broadcastIntercept()
   }
 
+  private loadInterceptFilter(): InterceptFilter {
+    try {
+      const raw = this.db?.getMeta?.(`interceptfilter:${this.workspace.project.id}`)
+      return raw ? sanitizeInterceptFilter(JSON.parse(raw)) : sanitizeInterceptFilter(null)
+    } catch {
+      return sanitizeInterceptFilter(null)
+    }
+  }
+
   /** Handle an incoming Local Proxy request through Intercept + live Match & Replace rules. */
   private onProxyRequest(
     original: ReplayRequestSnapshot,
@@ -288,10 +306,12 @@ export class Controller {
       shouldPause({
         resourceType: meta.resourceType,
         url: original.url,
+        method: original.method,
         inScope: this.inScope(original.url),
         scoped: hasScope(this.workspace.scope),
         onlyInScope: this.intercept.onlyInScope,
-        queued: this.paused.size
+        queued: this.paused.size,
+        filter: this.intercept.filter
       })
     if (!hold) {
       const live = liveRules(this.rules())
@@ -320,10 +340,12 @@ export class Controller {
       shouldPause({
         resourceType,
         url: req.url,
+        method: req.method,
         inScope: this.inScope(req.url),
         scoped: hasScope(this.workspace.scope),
         onlyInScope: this.intercept.onlyInScope,
-        queued: this.paused.size
+        queued: this.paused.size,
+        filter: this.intercept.filter
       })
     ) {
       return true
@@ -348,10 +370,13 @@ export class Controller {
       shouldPause({
         resourceType: meta.resourceType,
         url: originalReq.url,
+        method: originalReq.method,
+        status: originalRes.status,
         inScope: this.inScope(originalReq.url),
         scoped: hasScope(this.workspace.scope),
         onlyInScope: this.intercept.onlyInScope,
-        queued: this.paused.size
+        queued: this.paused.size,
+        filter: this.intercept.filter
       })
     if (!hold) {
       const { response: next, changed } = applyResponseRules(originalReq, originalRes, liveRules(this.rules()), { env: this.env() })
@@ -593,10 +618,12 @@ export class Controller {
       shouldPause({
         resourceType: params.resourceType ?? 'Other',
         url,
+        method: original.method,
         inScope: this.inScope(url),
         scoped: hasScope(this.workspace.scope),
         onlyInScope: this.intercept.onlyInScope,
-        queued: this.paused.size
+        queued: this.paused.size,
+        filter: this.intercept.filter
       })
     if (!hold) {
       // Live traffic still flows through here whenever Fetch is on; apply any live rules on the wire.
@@ -638,16 +665,20 @@ export class Controller {
       await capture.continueResponse(params.requestId, cdpSession).catch(() => {})
       return
     }
+    const status = typeof params.responseStatusCode === 'number' ? params.responseStatusCode : 200
     const hold =
       this.intercept.enabled &&
       (this.intercept.stage === 'response' || this.intercept.stage === 'both') &&
       shouldPause({
         resourceType: params.resourceType ?? 'Other',
         url: original.url,
+        method: original.method,
+        status,
         inScope: this.inScope(original.url),
         scoped: hasScope(this.workspace.scope),
         onlyInScope: this.intercept.onlyInScope,
-        queued: this.paused.size
+        queued: this.paused.size,
+        filter: this.intercept.filter
       })
     const live = liveRules(this.rules())
     const matchingRespRules = live.filter((r) => r.enabled && ruleMatches(r, original) && r.actions.some((a) => a.type === 'setResponseHeader' || a.type === 'removeResponseHeader' || a.type === 'replaceResponseBody'))
@@ -657,7 +688,6 @@ export class Controller {
     }
 
     const headers = headersFromCdpArray(params.responseHeaders)
-    const status = typeof params.responseStatusCode === 'number' ? params.responseStatusCode : 200
     const statusText = typeof params.responseStatusText === 'string' ? params.responseStatusText : ''
     const ct = headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
     const needsBody = hold || matchingRespRules.some((r) => r.actions.some((a) => a.type === 'replaceResponseBody'))
@@ -739,10 +769,19 @@ export class Controller {
     this.broadcastIntercept()
   }
 
-  async setIntercept(patch: { enabled?: boolean; onlyInScope?: boolean; stage?: InterceptStage }): Promise<InterceptState> {
+  async setIntercept(patch: {
+    enabled?: boolean
+    onlyInScope?: boolean
+    stage?: InterceptStage
+    filter?: Partial<InterceptFilter>
+  }): Promise<InterceptState> {
     const prevStage = this.intercept.stage
     if (typeof patch.onlyInScope === 'boolean') this.intercept.onlyInScope = patch.onlyInScope
     if (patch.stage === 'request' || patch.stage === 'response' || patch.stage === 'both') this.intercept.stage = patch.stage
+    if (patch.filter && typeof patch.filter === 'object') {
+      this.intercept.filter = sanitizeInterceptFilter({ ...this.intercept.filter, ...patch.filter })
+      this.db?.setMeta?.(`interceptfilter:${this.workspace.project.id}`, JSON.stringify(this.intercept.filter))
+    }
     const enabledChanged = typeof patch.enabled === 'boolean' && patch.enabled !== this.intercept.enabled
     if (enabledChanged) {
       const previous = this.intercept.enabled
@@ -1141,6 +1180,8 @@ export class Controller {
     this.stopOastPoller?.()
     action()
     this.traffic.reset(restored(this.db.listRequests(this.workspace.project.id, RESTORE_LIMIT)))
+    this.intercept.filter = this.loadInterceptFilter()
+    this.broadcastIntercept()
     this.ws.reset?.(this.db?.listWsFrames?.(this.workspace.project.id) ?? [])
     this.auth.reset(this.db.listSeenAuth(this.workspace.project.id))
     if (this.authzEntries) {
