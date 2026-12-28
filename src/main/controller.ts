@@ -267,7 +267,7 @@ export class Controller {
 
   shortcut(name: ShortcutName): void {
     // Menu accelerators fire while the page may have focus: hand focus back to the UI first.
-    if (name === 'focusAddress' || name === 'focusSearch' || name === 'sendToReplay' || name === 'sendReplay' || name === 'palette' || name === 'newProject') {
+    if (name === 'focusAddress' || name === 'focusSearch' || name === 'sendToReplay' || name === 'sendReplay' || name === 'palette' || name === 'newProject' || name === 'openSettings') {
       this.ui.webContents.focus()
     }
     this.send(CH.shortcut, name)

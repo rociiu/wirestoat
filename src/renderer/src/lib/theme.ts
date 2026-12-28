@@ -30,6 +30,11 @@ export function applyTheme(mode: ThemeMode): void {
   } catch {
     /* ignore */
   }
+  try {
+    window.wirestoat?.app?.setTheme?.(mode)
+  } catch {
+    /* ignore in tests or headless environments */
+  }
 }
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)

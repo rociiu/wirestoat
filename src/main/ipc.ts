@@ -1,4 +1,4 @@
-import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { ipcMain, nativeTheme, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { CH, INVOKE_METHODS, SEND_METHODS } from '@shared/ipc'
 import type { Controller } from './controller'
 
@@ -63,7 +63,15 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
 
   const send: Record<string, Handler> = {
     'layout.setPageBounds': (b) => c.tabs.setBounds(b),
-    'layout.setPageVisible': (v) => c.setPageVisible(!!v)
+    'layout.setPageVisible': (v) => c.setPageVisible(!!v),
+    'app.setTheme': (mode) => {
+      if (mode !== 'dark' && mode !== 'light' && mode !== 'system') return
+      nativeTheme.themeSource = mode
+      if (!ui.isDestroyed()) {
+        const dark = mode === 'dark' || (mode === 'system' && nativeTheme.shouldUseDarkColors)
+        ui.setBackgroundColor(dark ? '#0f1115' : '#f4f6f9')
+      }
+    }
   }
 
   const onSend = (e: IpcMainEvent, method: string, ...args: unknown[]) => {

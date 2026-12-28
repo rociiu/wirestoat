@@ -1,16 +1,18 @@
 {
   "name": "wirestoat",
   "version": "0.1.0",
-  "description": "Wirestoat — a local-first web application & API security testing workbench with an embedded Chromium browser",
+  "description": "Wirestoat — a local-first web application & API security testing desktop workbench with an embedded Chromium browser",
   "keywords": [
+    "desktop-app",
+    "electron-app",
+    "electron",
+    "chromium",
     "security",
     "appsec",
     "pentesting",
     "http-proxy",
     "repeater",
     "intruder",
-    "electron",
-    "chromium",
     "api-testing",
     "devtools"
   ],
@@ -25,13 +27,18 @@
   "main": "out/main/index.js",
   "private": true,
   "license": "MIT",
+  "author": "Wirestoat contributors",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "package": "electron-vite build && electron-builder --mac --dir",
+    "package:mac": "electron-vite build && electron-builder --mac --dir",
     "package:linux": "electron-vite build && electron-builder --linux --dir",
     "package:win": "electron-vite build && electron-builder --win --dir",
+    "dist:mac": "electron-vite build && electron-builder --mac dmg zip --publish never",
+    "dist:linux": "electron-vite build && electron-builder --linux AppImage deb --publish never",
+    "dist:win": "electron-vite build && electron-builder --win nsis portable --publish never",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -60,45 +67,7 @@
     "vitest": "^3.2.7",
     "zustand": "^5.0.15"
   },
-  "build": {
-    "appId": "dev.wirestoat.app",
-    "productName": "Wirestoat",
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
-    "files": [
-      "out/**/*",
-      "package.json"
-    ],
-    "mac": {
-      "category": "public.app-category.developer-tools",
-      "target": [
-        "dir"
-      ],
-      "icon": "build/icon.png",
-      "identity": "-",
-      "hardenedRuntime": false
-    },
-    "linux": {
-      "category": "Development",
-      "icon": "build/icon.png",
-      "target": [
-        "AppImage",
-        "dir"
-      ]
-    },
-    "win": {
-      "icon": "build/icon.png",
-      "target": [
-        "portable",
-        "dir"
-      ]
-    },
-    "asar": true
-  },
   "engines": {
     "node": ">=22.13"
-  },
-  "author": "Wirestoat contributors"
+  }
 }

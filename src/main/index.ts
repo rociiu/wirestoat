@@ -1,28 +1,52 @@
-import { app, BrowserWindow, dialog, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import { Controller } from './controller'
 import { WirestoatDb } from './db/database'
 import { registerIpc } from './ipc'
 import { installMenu } from './menu'
+import { loadWindowState, saveWindowState, type WindowBounds } from './windowState'
 
 if (process.env.WIRESTOAT_USER_DATA) app.setPath('userData', process.env.WIRESTOAT_USER_DATA)
 app.setName('Wirestoat')
+if (process.platform === 'win32') app.setAppUserModelId('dev.wirestoat.app')
 
 let controller: Controller | null = null
+let mainWindow: BrowserWindow | null = null
+
+// Enforce a single desktop instance per default profile so two windows never contend on SQLite or proxy ports.
+// Isolated profiles launched via WIRESTOAT_USER_DATA (e.g. test harnesses) stay independent.
+const hasLock = process.env.WIRESTOAT_USER_DATA ? true : app.requestSingleInstanceLock()
+if (!hasLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  })
+}
 
 // Packaged builds get the icon from electron-builder; in dev, point at the source file.
 const devIcon = app.isPackaged ? undefined : join(__dirname, '../../build/icon.png')
 
 function createWindow(): void {
   const isMac = process.platform === 'darwin'
+  const statePath = join(app.getPath('userData'), 'window-state.json')
+  const displays = screen.getAllDisplays().map((d) => d.workArea)
+  const initial = loadWindowState(statePath, displays)
+
   const ui = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    x: initial.x,
+    y: initial.y,
+    width: initial.width,
+    height: initial.height,
     minWidth: 960,
     minHeight: 600,
+    show: false,
     title: 'Wirestoat',
     icon: devIcon,
-    backgroundColor: '#0f1115',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f1115' : '#f4f6f9',
     ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 14 } } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -31,6 +55,49 @@ function createWindow(): void {
       sandbox: true,
       webviewTag: false
     }
+  })
+  mainWindow = ui
+
+  let revealed = false
+  const reveal = () => {
+    if (revealed || ui.isDestroyed()) return
+    revealed = true
+    if (initial.maximized) ui.maximize()
+    ui.show()
+  }
+  ui.once('ready-to-show', reveal)
+
+  // Persist normal (non-maximized) bounds so the desktop window reopens where the user left it.
+  let lastNormalBounds: WindowBounds = { ...initial }
+  let saveTimer: NodeJS.Timeout | null = null
+  const captureBounds = () => {
+    if (ui.isDestroyed()) return
+    if (!ui.isMaximized() && !ui.isFullScreen()) {
+      const b = ui.getBounds()
+      lastNormalBounds = { x: b.x, y: b.y, width: b.width, height: b.height, maximized: false }
+    } else {
+      lastNormalBounds = { ...lastNormalBounds, maximized: ui.isMaximized() }
+    }
+  }
+  const scheduleSave = () => {
+    captureBounds()
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      saveTimer = null
+      saveWindowState(statePath, lastNormalBounds)
+    }, 300)
+  }
+  ui.on('resize', scheduleSave)
+  ui.on('move', scheduleSave)
+  ui.on('maximize', scheduleSave)
+  ui.on('unmaximize', scheduleSave)
+  ui.on('close', () => {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    captureBounds()
+    saveWindowState(statePath, lastNormalBounds)
   })
 
   // The privileged UI never navigates and never opens windows.
@@ -54,12 +121,30 @@ function createWindow(): void {
     back: () => c.tabs.active() && c.tabs.back(c.tabs.activeTabId!),
     forward: () => c.tabs.active() && c.tabs.forward(c.tabs.activeTabId!),
     newProject: () => c.shortcut('newProject'),
+    openSettings: () => c.shortcut('openSettings'),
     togglePageDevTools: () => c.tabs.activeTabId && c.tabs.toggleDevTools(c.tabs.activeTabId),
     toggleShellDevTools: () => ui.webContents.toggleDevTools(),
+    showAbout: () => {
+      void dialog.showMessageBox(ui, {
+        type: 'info',
+        title: 'About Wirestoat',
+        message: `Wirestoat ${app.getVersion()}`,
+        detail: [
+          'A local-first web application & API security testing workbench with an embedded Chromium browser.',
+          '',
+          `Electron: ${process.versions.electron}`,
+          `Chromium: ${process.versions.chrome}`,
+          `Node.js: ${process.versions.node}`,
+          'License: MIT'
+        ].join('\n'),
+        buttons: ['OK']
+      })
+    },
     shortcut: (name) => c.shortcut(name)
   })
 
   ui.webContents.once('did-finish-load', () => {
+    reveal()
     c.ensureTab()
     if (process.env.WIRESTOAT_START_URL && c.tabs.activeTabId) c.tabs.navigate(c.tabs.activeTabId, process.env.WIRESTOAT_START_URL)
   })
@@ -92,18 +177,29 @@ function createWindow(): void {
   void loadShell()
 
   ui.on('closed', () => {
+    if (mainWindow === ui) mainWindow = null
     controller?.dispose()
     controller = null
   })
 }
 
-app.whenReady().then(() => {
-  if (devIcon && process.platform === 'darwin') app.dock?.setIcon(devIcon)
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+if (hasLock) {
+  app.whenReady().then(() => {
+    if (process.platform === 'darwin') {
+      if (devIcon) app.dock?.setIcon(devIcon)
+      app.setAboutPanelOptions({
+        applicationName: 'Wirestoat',
+        applicationVersion: app.getVersion(),
+        copyright: 'Copyright © 2026 Wirestoat contributors',
+        website: 'https://github.com/rociiu/wirestoat'
+      })
+    }
+    createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
   })
-})
+}
 
 app.on('window-all-closed', () => {
   app.quit()

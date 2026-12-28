@@ -62,6 +62,7 @@ export interface Bounds {
 export interface WirestoatApi {
   app: {
     snapshot(): Promise<AppSnapshot>
+    setTheme(mode: 'dark' | 'light' | 'system'): void
   }
   project: {
     create(name: string): Promise<AppSnapshot>
@@ -329,6 +330,7 @@ export type ShortcutName =
   | 'palette'
   | 'toggleIntercept'
   | 'newProject'
+  | 'openSettings'
 
 export const CH = {
   invoke: 'wirestoat:invoke',
@@ -385,7 +387,7 @@ export const INVOKE_METHODS = [
 ] as const
 
 /** Fire-and-forget methods (high frequency, no result). */
-export const SEND_METHODS = ['layout.setPageBounds', 'layout.setPageVisible'] as const
+export const SEND_METHODS = ['layout.setPageBounds', 'layout.setPageVisible', 'app.setTheme'] as const
 
 export type InvokeMethod = (typeof INVOKE_METHODS)[number]
 export type SendMethod = (typeof SEND_METHODS)[number]

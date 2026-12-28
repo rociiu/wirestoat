@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
         env:
-          # Typecheck, Vitest unit/loopback suites, and production bundle build do not need the Chromium binary.
+          # Fast unit/typecheck/build checks do not need the Electron Chromium binary.
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
       - name: Typecheck
@@ -39,5 +39,42 @@ jobs:
       - name: Run unit & loopback tests
         run: npm test
 
-      - name: Build production bundle
+      - name: Build Electron bundles
         run: npm run build
+
+  package:
+    name: Package Desktop App (${{ matrix.os }})
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            script: package:linux
+          - os: windows-latest
+            script: package:win
+          - os: macos-latest
+            script: package:mac
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies (with Electron runtime)
+        run: npm ci
+
+      - name: Package unpacked desktop app
+        run: npm run ${{ matrix.script }}
+
+      - name: Verify macOS bundle signature
+        if: matrix.os == 'macos-latest'
+        run: |
+          APP_BUNDLE=$(find dist -maxdepth 2 -name "Wirestoat.app" | head -n 1)
+          test -n "$APP_BUNDLE"
+          codesign --verify --deep --strict "$APP_BUNDLE"

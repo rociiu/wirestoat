@@ -1,4 +1,4 @@
-import { Menu, app, type MenuItemConstructorOptions } from 'electron'
+import { Menu, app, shell, type MenuItemConstructorOptions } from 'electron'
 import type { ShortcutName } from '@shared/ipc'
 
 export interface MenuActions {
@@ -9,8 +9,10 @@ export interface MenuActions {
   back(): void
   forward(): void
   newProject(): void
+  openSettings(): void
   togglePageDevTools(): void
   toggleShellDevTools?(): void
+  showAbout?(): void
   shortcut(name: ShortcutName): void
 }
 
@@ -24,6 +26,8 @@ export function installMenu(a: MenuActions): void {
             label: app.name,
             submenu: [
               { role: 'about' },
+              { type: 'separator' },
+              { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: a.openSettings },
               { type: 'separator' },
               { role: 'hide' },
               { role: 'hideOthers' },
@@ -42,7 +46,14 @@ export function installMenu(a: MenuActions): void {
         { label: 'New Project…', accelerator: 'CmdOrCtrl+Shift+N', click: a.newProject },
         { type: 'separator' },
         { label: 'Open Location', accelerator: 'CmdOrCtrl+L', click: () => a.shortcut('focusAddress') },
-        ...(!isMac ? ([{ type: 'separator' }, { role: 'quit' }] as MenuItemConstructorOptions[]) : [])
+        ...(!isMac
+          ? ([
+              { type: 'separator' },
+              { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: a.openSettings },
+              { type: 'separator' },
+              { role: 'quit' }
+            ] as MenuItemConstructorOptions[])
+          : [])
       ]
     },
     {
@@ -83,7 +94,16 @@ export function installMenu(a: MenuActions): void {
         { label: 'Send Selected Request to Repeater', accelerator: 'CmdOrCtrl+Shift+R', click: () => a.shortcut('sendToReplay') }
       ]
     },
-    isMac ? { role: 'windowMenu' } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] }
+    isMac ? { role: 'windowMenu' } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
+    {
+      role: 'help',
+      submenu: [
+        { label: 'Wirestoat Documentation', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat#readme') },
+        { label: 'Report an Issue…', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat/issues') },
+        { label: 'Security Policy', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat/security') },
+        ...(!isMac && a.showAbout ? ([{ type: 'separator' }, { label: 'About Wirestoat', click: a.showAbout }] as MenuItemConstructorOptions[]) : [])
+      ]
+    }
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

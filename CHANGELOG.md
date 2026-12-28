@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 * Initial open-source release preparation under the **Wirestoat** name.
+* Native Electron desktop lifecycle: single-instance lock per default profile, display-clamped persisted window bounds (`window-state.json`), flash-free `ready-to-show` startup, OS-synced Dark/Light/System theme (`nativeTheme.themeSource`), Windows `AppUserModelId`, macOS About panel, Help/About menus, and `CmdOrCtrl+,` Settings shortcut.
+* Dedicated `electron-builder.yml` configuration for macOS (`.dmg` + `.zip`, arm64/x64), Windows (NSIS Setup `.exe` + portable `.exe`), and Linux (`.AppImage` + `.deb`), plus automated GitHub Release installer workflow (`.github/workflows/release.yml`) and CI packaging verification.
 * Cross-platform window chrome and application menus for macOS, Windows, and Linux.
 * Open-source community and governance documentation (`LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`), GitHub issue/PR templates, and cross-platform CI workflow.
 

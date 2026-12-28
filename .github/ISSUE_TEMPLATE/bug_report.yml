@@ -50,8 +50,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Wirestoat & Node.js version
-      placeholder: "e.g., Wirestoat 0.1.0, Node 22.14.0"
+      label: Wirestoat version & install method
+      placeholder: "e.g., Wirestoat 0.1.0 (macOS DMG / Windows Installer / Linux AppImage / from source)"
     validations:
       required: true
 

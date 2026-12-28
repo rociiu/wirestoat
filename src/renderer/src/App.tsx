@@ -83,6 +83,7 @@ export function App() {
         if (name === 'focusAddress' && !useUi.getState().browserShown && useUi.getState().workspaceTab !== 'browser') useUi.getState().toggleBrowser()
         if (name === 'toggleIntercept') void useIntercept.getState().toggle()
         if (name === 'newProject') openDialog({ kind: 'newProject' })
+        if (name === 'openSettings') useUi.getState().openSettings()
         if (name === 'toggleBrowser') useUi.getState().toggleBrowser()
         if (name === 'toggleTraffic') useUi.getState().toggleBrowserOnly()
         if (name === 'maximizePanel') useUi.getState().toggleFocus()

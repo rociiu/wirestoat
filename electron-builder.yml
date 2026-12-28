@@ -1,0 +1,85 @@
+appId: dev.wirestoat.app
+productName: Wirestoat
+copyright: Copyright © 2026 Wirestoat contributors
+asar: true
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - out/**/*
+  - package.json
+
+artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
+
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  darkModeSupport: true
+  identity: "-"
+  hardenedRuntime: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+
+dmg:
+  title: "${productName} ${version}"
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Wirestoat
+
+portable:
+  artifactName: "${productName}-${version}-${os}-${arch}-portable.${ext}"
+
+linux:
+  category: Development
+  icon: build/icon.png
+  maintainer: Wirestoat contributors <rociiu@users.noreply.github.com>
+  synopsis: Local-first web application & API security testing workbench
+  desktop:
+    entry:
+      Name: Wirestoat
+      Comment: Local-first web application & API security testing workbench with an embedded Chromium browser
+      Categories: Development;Security;Network;
+      StartupWMClass: Wirestoat
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+
+publish:
+  provider: github
+  owner: rociiu
+  repo: wirestoat

@@ -34,10 +34,18 @@ capture and an optional local HTTP/HTTPS/WebSocket proxy into one pipeline.
 
 ## Process and window model
 
-* **UI window** — a `BrowserWindow` loading the React app with `contextIsolation`, `sandbox` and a
-  preload that exposes `window.wirestoat`, generated from the allow-lists in `src/shared/ipc.ts`.
-  If the shell renderer crashes (`render-process-gone`), the main process prompts to reopen the UI
-  and recover saved SQLite work.
+* **Desktop app lifecycle & UI window** — `src/main/index.ts` acquires an OS single-instance lock
+  for the default profile (`WIRESTOAT_USER_DATA` bypasses it for isolated profiles/tests), restores
+  display-clamped window bounds from `window-state.json` (`src/main/windowState.ts`), shows the
+  window on `ready-to-show` to prevent startup flicker, syncs `nativeTheme.themeSource` with
+  renderer theme settings (`app.setTheme`), and registers native menus (`src/main/menu.ts`,
+  including `CmdOrCtrl+,` Settings and Help/About). The UI `BrowserWindow` loads the React app with
+  `contextIsolation`, `sandbox` and a preload exposing `window.wirestoat` from allow-lists in
+  `src/shared/ipc.ts`. If the shell renderer crashes (`render-process-gone`), the main process
+  prompts to reopen the UI and recover saved SQLite work.
+* **Desktop packaging (`electron-builder.yml`)** — packages macOS (`.dmg` + `.zip`, arm64 & x64),
+  Windows (NSIS Setup `.exe` + portable `.exe`), and Linux (`.AppImage` + `.deb` with `.desktop`
+  metadata) with ASAR bundling and zero native addons.
 * **Tab pages** — one `WebContentsView` per browser tab, added as a child view of the UI window and
   positioned over the `.page-area` element. The renderer only *reports that element's rectangle*
   (`layout.setPageBounds`); it never touches page content. Only the active tab's view is attached.
@@ -246,7 +254,7 @@ persists entries to `authz_entries`.
 
 ## Testing
 
-* **Unit & loopback suite (`npm test`)**: 52 Vitest files (275 tests) covering all `src/shared/*` pure
+* **Unit & loopback suite (`npm test`)**: 53 Vitest files (279 tests) covering all `src/shared/*` pure
   modules, `NetworkRecorder`, `TrafficStore`, `TabCapture`, `TabManager`, `WirestoatDb`, `Workspace`,
   `httpClient` (HTTP/1.1, HTTP/2, raw wire, redirects, proxies, mTLS, body limits), `LocalProxyServer`
   (MITM, Intercept, live rules, WebSocket framing, upstream proxy), `InteractshClient`, JWT crypto,
