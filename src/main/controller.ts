@@ -1310,8 +1310,10 @@ export class Controller {
     this.stopOastPoller?.()
     action()
     this.traffic.reset(restored(this.db.listRequests(this.workspace.project.id, RESTORE_LIMIT)))
-    this.intercept.filter = this.loadInterceptFilter()
-    this.broadcastIntercept()
+    if (this.intercept) {
+      this.intercept.filter = this.loadInterceptFilter()
+      this.broadcastIntercept()
+    }
     this.ws.reset?.(this.db?.listWsFrames?.(this.workspace.project.id) ?? [])
     this.auth.reset(this.db.listSeenAuth(this.workspace.project.id))
     if (this.authzEntries) {
