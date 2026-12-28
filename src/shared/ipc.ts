@@ -117,6 +117,8 @@ export interface TracebitApi {
     searchBodies(query: string, limit?: number): Promise<BodyMatch[]>
     /** Import a HAR 1.2 archive via native file dialog. Returns count imported, or null if cancelled. */
     importHar(): Promise<{ count: number } | null>
+    /** Export project (or filtered) traffic as a HAR 1.2 archive via save dialog. */
+    exportHar(opts?: { requestIds?: string[] }): Promise<{ path: string; count: number } | null>
     /** Set or clear a Traffic row highlight color tag and/or inline note. */
     setAnnotation(id: string, patch: { color?: RequestColorTag | null; note?: string }): Promise<NetworkRequest | null>
   }
@@ -285,6 +287,8 @@ export interface TracebitApi {
     screenshot(tabId: string): Promise<{ dataUrl: string; url: string } | null>
     /** Export finding as a folder bundle containing report.md + screenshot image files (with optional redaction). */
     exportBundle(id: string, opts?: { redact?: boolean }): Promise<{ dir: string; files: string[] } | null>
+    /** Export all project findings as a combined engagement report (folder bundle with MD+HTML+images, or standalone HTML). */
+    exportAll(opts?: { redact?: boolean; format?: 'bundle' | 'html'; includeClosed?: boolean }): Promise<{ path: string; files: string[]; count: number } | null>
   }
   storage: {
     cookies(tabId: string, all?: boolean): Promise<CookieInfo[]>
@@ -354,7 +358,7 @@ export const INVOKE_METHODS = [
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
   'tab.reload', 'tab.stop', 'tab.setSession', 'tab.toggleDevTools', 'tab.reattachCapture',
-  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.jsRecon', 'traffic.searchBodies', 'traffic.importHar', 'traffic.setAnnotation',
+  'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.jsRecon', 'traffic.searchBodies', 'traffic.importHar', 'traffic.exportHar', 'traffic.setAnnotation',
   'proxy.state', 'proxy.setConfig', 'proxy.exportCa',
   'graphql.introspect',
   'domMonitor.state', 'domMonitor.setEnabled', 'domMonitor.clear',
@@ -374,7 +378,7 @@ export const INVOKE_METHODS = [
   'identity.preview', 'identity.getConfig', 'identity.setConfig', 'identity.listAuth', 'identity.setAuth', 'identity.removeAuth', 'identity.listCookies', 'identity.setCookie', 'identity.removeCookie',
   'authz.state', 'authz.setConfig', 'authz.clear', 'authz.retest', 'authz.testRequest',
   'notebook.list', 'notebook.create', 'notebook.update', 'notebook.addEvidence', 'notebook.removeEvidence',
-  'notebook.remove', 'notebook.screenshot', 'notebook.exportBundle',
+  'notebook.remove', 'notebook.screenshot', 'notebook.exportBundle', 'notebook.exportAll',
   'notes.list', 'notes.create', 'notes.update', 'notes.addLink', 'notes.removeLink', 'notes.remove',
   'storage.cookies', 'storage.setCookie', 'storage.removeCookie', 'storage.domStorage', 'storage.extended',
   'storage.setItem', 'storage.removeItem'

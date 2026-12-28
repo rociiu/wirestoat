@@ -1,4 +1,4 @@
-import type { Evidence, Finding, NoteLink } from './types'
+import type { Evidence, Finding, FindingSeverity, NoteLink } from './types'
 import { evidenceSnapshotText, fencedEvidence } from './evidence'
 import { redactText, type RedactionOptions } from './redaction'
 
@@ -23,6 +23,40 @@ export interface MarkdownExportOptions {
   redactionOptions?: RedactionOptions
   /** Map of screenshot evidence id -> relative filename (e.g. `screenshot-1.jpg`) when exporting a bundle. */
   screenshotFiles?: Map<string, string>
+}
+
+export interface ProjectReportOptions extends MarkdownExportOptions {
+  projectName: string
+  scopePatterns?: string[]
+  generatedAt?: number
+  /** Include False Positive and Resolved findings (default true). */
+  includeClosed?: boolean
+}
+
+const SEVERITY_RANK: Record<FindingSeverity, number> = {
+  Critical: 0,
+  High: 1,
+  Medium: 2,
+  Low: 3,
+  Informational: 4
+}
+
+/** Sort findings from highest severity/CVSS down to informational/unrated. */
+export function sortFindingsBySeverity(findings: Finding[]): Finding[] {
+  return [...findings].sort((a, b) => {
+    const ra = a.severity ? SEVERITY_RANK[a.severity] : 5
+    const rb = b.severity ? SEVERITY_RANK[b.severity] : 5
+    if (ra !== rb) return ra - rb
+    const ca = a.cvssScore ?? -1
+    const cb = b.cvssScore ?? -1
+    if (ca !== cb) return cb - ca
+    return a.createdAt - b.createdAt
+  })
+}
+
+function filterReportFindings(findings: Finding[], includeClosed = true): Finding[] {
+  const list = includeClosed ? findings : findings.filter((f) => f.status !== 'False Positive' && f.status !== 'Resolved')
+  return sortFindingsBySeverity(list)
 }
 
 /** A finding as structured Markdown ready for security reports or bug bounty submission. */
@@ -63,6 +97,211 @@ export function findingToMarkdown(f: Finding, opts?: MarkdownExportOptions): str
   }
   const raw = lines.join('\n') + '\n'
   return opts?.redact ? redactText(raw, opts.redactionOptions).text : raw
+}
+
+const mdCell = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim()
+
+/** Full multi-finding engagement report in structured Markdown with severity summary table. */
+export function projectReportToMarkdown(findings: Finding[], opts: ProjectReportOptions): string {
+  const ordered = filterReportFindings(findings, opts.includeClosed !== false)
+  const generated = new Date(opts.generatedAt ?? Date.now()).toISOString()
+  const counts: Record<string, number> = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, Unrated: 0 }
+  for (const f of ordered) counts[f.severity ?? 'Unrated']++
+
+  const lines: string[] = [
+    `# Security Assessment Report — ${opts.projectName}`,
+    '',
+    `**Generated:** ${generated} · **Findings:** ${ordered.length}`
+  ]
+  if (opts.scopePatterns?.length) lines.push(`**Scope:** ${opts.scopePatterns.map((p) => `\`${p}\``).join(', ')}`)
+  lines.push(
+    '',
+    '## Executive Summary',
+    '',
+    '| Severity | Count |',
+    '|---|---:|',
+    ...(['Critical', 'High', 'Medium', 'Low', 'Informational', 'Unrated'] as const).map((sev) => `| ${sev} | ${counts[sev]} |`)
+  )
+
+  if (ordered.length) {
+    lines.push(
+      '',
+      '| # | Severity | CVSS | Status | CWE | Finding | Asset |',
+      '|---:|---|---:|---|---|---|---|',
+      ...ordered.map((f, idx) =>
+        `| ${idx + 1} | ${f.severity ?? 'Unrated'} | ${f.cvssScore !== undefined ? f.cvssScore.toFixed(1) : '—'} | ${mdCell(f.status)} | ${mdCell(f.cwe ?? '—')} | ${mdCell(f.title)} | ${f.asset ? `\`${mdCell(f.asset)}\`` : '—'} |`
+      ),
+      '',
+      '---',
+      ''
+    )
+    for (let i = 0; i < ordered.length; i++) {
+      if (i > 0) lines.push('---', '')
+      const section = findingToMarkdown(ordered[i], { ...opts, redact: false }).replace(/^## /, `## ${i + 1}. `)
+      lines.push(section.trimEnd(), '')
+    }
+  } else {
+    lines.push('', '_No findings matched the export criteria._', '')
+  }
+
+  const raw = lines.join('\n').trimEnd() + '\n'
+  return opts.redact ? redactText(raw, opts.redactionOptions).text : raw
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;'))
+}
+
+function safeDataImageUrl(url: string): string | null {
+  return /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=\s]+$/.test(url) ? url.replace(/\s+/g, '') : null
+}
+
+/**
+ * Full multi-finding engagement report as a self-contained, offline, print-ready HTML document.
+ * All captured content and analyst text is strictly HTML-escaped (never rendered as raw HTML).
+ */
+export function projectReportToHtml(findings: Finding[], opts: ProjectReportOptions): string {
+  const ordered = filterReportFindings(findings, opts.includeClosed !== false)
+  const generated = new Date(opts.generatedAt ?? Date.now()).toISOString()
+  const doRedact = opts.redact !== false
+  const cleanText = (s: string) => (doRedact ? redactText(s, opts.redactionOptions).text : s)
+  const counts: Record<string, number> = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, Unrated: 0 }
+  for (const f of ordered) counts[f.severity ?? 'Unrated']++
+
+  const sevBadge = (sev?: FindingSeverity) => {
+    const label = sev ?? 'Unrated'
+    const cls = label.toLowerCase()
+    return `<span class="sev sev-${cls}">${escapeHtml(label)}</span>`
+  }
+
+  const summaryRows = ordered
+    .map(
+      (f, i) => `<tr>
+        <td class="num">${i + 1}</td>
+        <td>${sevBadge(f.severity)}</td>
+        <td class="num">${f.cvssScore !== undefined ? f.cvssScore.toFixed(1) : '—'}</td>
+        <td>${escapeHtml(f.status)}</td>
+        <td class="mono">${escapeHtml(f.cwe || '—')}</td>
+        <td><a href="#finding-${i + 1}">${escapeHtml(cleanText(f.title))}</a></td>
+        <td class="mono">${escapeHtml(cleanText(f.asset || '—'))}</td>
+      </tr>`
+    )
+    .join('\n')
+
+  const detailBlocks = ordered
+    .map((f, i) => {
+      const evidenceHtml = f.evidence.length
+        ? `<section class="sub"><h3>Evidence</h3>${f.evidence
+            .map((e) => {
+              const summary = escapeHtml(cleanText(e.summary.replace(/\n+/g, ' ')))
+              const kind = escapeHtml(KIND_LABEL[e.kind])
+              if (e.kind === 'screenshot') {
+                const safeSrc = safeDataImageUrl(e.dataUrl)
+                const caption = escapeHtml(cleanText(e.url))
+                return `<figure class="ev-card"><div class="ev-head"><strong>${kind}:</strong> ${summary} <span class="muted mono">(${caption})</span></div>${
+                  safeSrc ? `<img src="${safeSrc}" alt="${summary}" />` : ''
+                }</figure>`
+              }
+              const where = e.kind === 'request' ? ` — <span class="mono">${escapeHtml(cleanText(e.url))}</span>` : ''
+              const snap = e.snapshot ? `<pre class="code">${escapeHtml(cleanText(evidenceSnapshotText(e.snapshot)))}</pre>` : ''
+              return `<div class="ev-card"><div class="ev-head"><strong>${kind}:</strong> ${summary}${where}</div>${snap}</div>`
+            })
+            .join('')}</section>`
+        : ''
+
+      const block = (label: string, text?: string) =>
+        text?.trim() ? `<section class="sub"><h3>${label}</h3><div class="prose">${escapeHtml(cleanText(text.trim()))}</div></section>` : ''
+
+      return `<article class="finding" id="finding-${i + 1}">
+        <header class="finding-head">
+          <h2>${i + 1}. ${escapeHtml(cleanText(f.title))}</h2>
+          <div class="meta">
+            ${sevBadge(f.severity)}
+            ${f.cvssScore !== undefined ? `<span class="pill mono">CVSS ${f.cvssScore.toFixed(1)}</span>` : ''}
+            <span class="pill">${escapeHtml(f.status)}</span>
+            ${f.cwe ? `<span class="pill mono">${escapeHtml(f.cwe)}</span>` : ''}
+            ${f.asset ? `<span class="pill mono">${escapeHtml(cleanText(f.asset))}</span>` : ''}
+          </div>
+          ${f.cvssVector ? `<div class="small mono muted">Vector: ${escapeHtml(f.cvssVector)}</div>` : ''}
+          ${f.tags.length ? `<div class="small muted">Tags: ${escapeHtml(f.tags.join(', '))}</div>` : ''}
+        </header>
+        ${block('Summary', f.notes)}
+        ${block('Steps to Reproduce', f.steps)}
+        ${block('Impact', f.impact)}
+        ${block('Remediation', f.remediation)}
+        ${evidenceHtml}
+      </article>`
+    })
+    .join('\n')
+
+  const scopeHtml = opts.scopePatterns?.length
+    ? `<div class="small muted"><strong>Scope:</strong> ${opts.scopePatterns.map((p) => `<code>${escapeHtml(p)}</code>`).join(' ')}</div>`
+    : ''
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Security Assessment Report — ${escapeHtml(opts.projectName)}</title>
+<style>
+  :root{--bg:#f8fafc;--card:#ffffff;--ink:#0f172a;--muted:#475569;--border:#e2e8f0;--code-bg:#0f172a;--code-ink:#e2e8f0}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  main{max-width:1020px;margin:0 auto;padding:32px 24px 64px}
+  h1{font-size:24px;margin:0 0 6px} h2{font-size:18px;margin:0 0 8px} h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:14px 0 6px}
+  a{color:#2563eb;text-decoration:none} a:hover{text-decoration:underline}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+  .small{font-size:12.5px} .muted{color:var(--muted)} .num{text-align:right;font-variant-numeric:tabular-nums}
+  .report-head{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:20px 24px;margin-bottom:20px}
+  .stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:16px 0}
+  .stat{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 12px;text-align:center}
+  .stat strong{display:block;font-size:20px} .stat span{font-size:11px;text-transform:uppercase;color:var(--muted)}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:24px}
+  th,td{padding:8px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+  th{background:#f1f5f9;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+  tr:last-child td{border-bottom:none}
+  .finding{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:20px 24px;margin-bottom:18px;page-break-inside:avoid}
+  .finding-head{border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:12px}
+  .meta{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+  .pill,.sev{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--border);background:#f8fafc}
+  .sev-critical{background:#fee2e2;color:#991b1b;border-color:#fca5a5}
+  .sev-high{background:#ffedd5;color:#9a3412;border-color:#fdba74}
+  .sev-medium{background:#fef9c3;color:#854d0e;border-color:#fde047}
+  .sev-low{background:#dbeafe;color:#1e40af;border-color:#93c5fd}
+  .sev-informational,.sev-unrated{background:#f1f5f9;color:#334155;border-color:#cbd5e1}
+  .prose{white-space:pre-wrap}
+  .ev-card{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:8px 0;background:#f8fafc}
+  .ev-card img{max-width:100%;height:auto;border:1px solid var(--border);border-radius:6px;margin-top:8px;display:block}
+  .code{background:var(--code-bg);color:var(--code-ink);padding:12px;border-radius:6px;overflow:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:8px 0 0}
+  @media print{body{background:#fff} main{padding:0} .finding,.report-head,table{box-shadow:none}}
+</style>
+</head>
+<body>
+<main>
+  <header class="report-head">
+    <h1>Security Assessment Report — ${escapeHtml(opts.projectName)}</h1>
+    <div class="small muted">Generated ${escapeHtml(generated)} · ${ordered.length} finding${ordered.length === 1 ? '' : 's'}${doRedact ? ' · Credentials & PII redacted' : ''}</div>
+    ${scopeHtml}
+  </header>
+  <section class="stats">
+    ${(['Critical', 'High', 'Medium', 'Low', 'Informational', 'Unrated'] as const)
+      .map((s) => `<div class="stat"><strong>${counts[s]}</strong><span>${s}</span></div>`)
+      .join('')}
+  </section>
+  ${
+    ordered.length
+      ? `<table>
+          <thead><tr><th class="num">#</th><th>Severity</th><th class="num">CVSS</th><th>Status</th><th>CWE</th><th>Finding</th><th>Asset</th></tr></thead>
+          <tbody>${summaryRows}</tbody>
+        </table>
+        ${detailBlocks}`
+      : '<p class="muted">No findings matched the export criteria.</p>'
+  }
+</main>
+</body>
+</html>
+`
 }
 
 const LINK_LABEL: Record<NoteLink['kind'], string> = {

@@ -96,6 +96,7 @@ function commands(): Command[] {
         ]
       : []),
     { group: 'Traffic', label: 'Import HAR archive…', detail: 'Load external traffic into this project', run: () => void actions.importHar() },
+    { group: 'Traffic', label: 'Export HAR archive…', detail: 'Save project traffic as HAR 1.2 (.har)', run: () => void actions.exportHar() },
     { group: 'Testing', label: useAuthz.getState().config.enabled ? 'Pause Auto-Authz' : 'Enable Auto-Authz', detail: 'Background access-control testing', run: () => void useAuthz.getState().toggle() },
     { group: 'Traffic', label: 'Clear captured requests', run: actions.clearTraffic },
     {
@@ -103,6 +104,20 @@ function commands(): Command[] {
       label: 'New finding',
       run: () => void useNotebook.getState().create('Untitled finding').then(() => ui.showWorkspace('notebook'))
     },
+    ...(useNotebook.getState().findings.length
+      ? [
+          {
+            group: 'Notebook',
+            label: 'Export full engagement report (HTML)…',
+            detail: 'Standalone printable HTML with all findings',
+            run: () =>
+              void window.tracebit.notebook
+                .exportAll({ format: 'html', redact: true, includeClosed: false })
+                .then((res) => res && ui.notify(`Exported ${res.count} finding(s) to ${res.path}`, 'success'))
+                .catch((e) => ui.notify(ipcMessage(e), 'error'))
+          }
+        ]
+      : []),
     { group: 'Repeater', label: 'New blank Repeater request', run: () => void newBlankReplay() },
     { group: 'Repeater', label: 'Import cURL into Repeater…', run: () => ui.openDialog({ kind: 'importCurl' }) },
     {

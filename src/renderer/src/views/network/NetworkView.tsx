@@ -168,6 +168,14 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
         <button className="btn xs ghost" title="Import HTTP Archive (.har) into this project" onClick={() => void actions.importHar()}>
           Import HAR…
         </button>
+        <button
+          className="btn xs ghost"
+          disabled={visible.length === 0}
+          title={visible.length !== all.length ? `Export ${visible.length} filtered request(s) as HAR 1.2 (.har)` : `Export all ${all.length} captured request(s) as HAR 1.2 (.har)`}
+          onClick={() => void actions.exportHar(visible.length !== all.length ? visible.map((r) => r.id) : undefined)}
+        >
+          Export HAR…
+        </button>
         <button className="icon-btn sm" title="Clear captured requests" onClick={actions.clearTraffic}>
           <Icon name="trash" size={13} />
         </button>

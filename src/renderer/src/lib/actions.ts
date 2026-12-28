@@ -46,6 +46,16 @@ export async function importHar(): Promise<void> {
   }
 }
 
+export async function exportHar(requestIds?: string[]): Promise<void> {
+  try {
+    const res = await window.tracebit.traffic.exportHar(requestIds ? { requestIds } : undefined)
+    if (res) useUi.getState().notify(`Exported ${res.count} request${res.count === 1 ? '' : 's'} to ${res.path}`, 'success')
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    useUi.getState().notify(msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error')
+  }
+}
+
 export async function copyRequest(req: NetworkRequest): Promise<void> {
   await copyText(requestText(req, await bodyOf(req)), 'Request copied')
 }

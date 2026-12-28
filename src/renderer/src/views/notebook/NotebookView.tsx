@@ -2,7 +2,7 @@ import { modalFocus } from '@/lib/modalFocus'
 import { flushDrafts } from '@/lib/drafts'
 import { useEffect, useMemo, useState } from 'react'
 import { FINDING_SEVERITIES, FINDING_STATUSES, type Evidence, type Finding, type FindingSeverity, type FindingStatus } from '@shared/types'
-import { evidenceLabel, findingToMarkdown } from '@shared/notebook'
+import { evidenceLabel, findingToMarkdown, projectReportToMarkdown } from '@shared/notebook'
 import { calculateCvss31, DEFAULT_CVSS_METRICS, parseCvss31, redactText, type CvssMetrics } from '@shared/redaction'
 import { evidenceSnapshotText } from '@shared/evidence'
 import { formatAge } from '@shared/format'
@@ -187,9 +187,106 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
   )
 }
 
+function ExportAllReportDialog({ findings, onClose }: { findings: Finding[]; onClose: () => void }) {
+  useOverlay(true)
+  const notify = useUi((s) => s.notify)
+  const project = useUi((s) => s.project)
+  const scope = useUi((s) => s.scope)
+  const [redact, setRedact] = useState(true)
+  const [includeClosed, setIncludeClosed] = useState(false)
+  const [busy, setBusy] = useState<'html' | 'bundle' | null>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const scopePatterns = useMemo(
+    () => scope.filter((r) => r.enabled).map((r) => `${r.kind === 'exclude' ? '-' : ''}${r.pattern}`),
+    [scope]
+  )
+  const rawMd = useMemo(
+    () =>
+      projectReportToMarkdown(findings, {
+        projectName: project?.name ?? 'Project',
+        scopePatterns,
+        redact: false,
+        includeClosed
+      }),
+    [findings, project?.name, scopePatterns, includeClosed]
+  )
+  const redactedInfo = useMemo(() => redactText(rawMd), [rawMd])
+  const preview = redact ? redactedInfo.text : rawMd
+
+  const runExport = async (format: 'html' | 'bundle') => {
+    setBusy(format)
+    try {
+      await flushDrafts()
+      const res = await window.tracebit.notebook.exportAll({ redact, format, includeClosed })
+      if (res) {
+        notify(`Exported ${res.count} finding${res.count === 1 ? '' : 's'} to ${res.path}`, 'success')
+        onClose()
+      }
+    } catch (e) {
+      notify(`Export failed: ${ipcMessage(e)}`, 'error')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div
+        className="dialog"
+        ref={modalFocus}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export Full Engagement Report"
+        style={{ width: 'min(820px, 92vw)', maxHeight: '86vh', display: 'flex', flexDirection: 'column', gap: 10 }}
+      >
+        <div className="set-head">
+          <h2>Export Full Engagement Report</h2>
+          <button className="icon-btn sm" onClick={onClose} aria-label="Close">
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+          <label className="check-sm">
+            <input type="checkbox" checked={redact} onChange={(e) => setRedact(e.target.checked)} />
+            Redact auth headers, cookies, JWTs, API keys &amp; emails
+          </label>
+          <label className="check-sm">
+            <input type="checkbox" checked={includeClosed} onChange={(e) => setIncludeClosed(e.target.checked)} />
+            Include False Positive &amp; Resolved
+          </label>
+          <span className="muted small">
+            {redact ? `${redactedInfo.count} sensitive value${redactedInfo.count === 1 ? '' : 's'} masked` : 'Redaction disabled'}
+          </span>
+        </div>
+        <pre className="dec-step-out final selectable" style={{ flex: 1, maxHeight: '50vh' }}>
+          {preview}
+        </pre>
+        <div className="actions" style={{ marginTop: 0 }}>
+          <button className="btn" onClick={() => copyText(preview, redact ? 'Full redacted Markdown copied' : 'Full Markdown copied')}>
+            <Icon name="copy" size={11} /> Copy Markdown
+          </button>
+          <button className="btn" disabled={busy !== null} onClick={() => void runExport('html')}>
+            {busy === 'html' ? 'Exporting…' : 'Export HTML…'}
+          </button>
+          <button className="btn primary" disabled={busy !== null} onClick={() => void runExport('bundle')}>
+            {busy === 'bundle' ? 'Exporting…' : 'Export Bundle (MD + HTML + Images)…'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /** Notebook: findings built from saved evidence with structured security report fields. */
 export function NotebookView() {
   const { findings, selectedId, select, create } = useNotebook()
+  const [showExportAll, setShowExportAll] = useState(false)
   const selected = findings.find((f) => f.id === selectedId) ?? findings[0]
 
   if (!findings.length) {
@@ -215,6 +312,9 @@ export function NotebookView() {
         <div className="nb-list-head">
           <span className="pane-title-text">Findings</span>
           <span className="grow" />
+          <button className="btn xs ghost" title="Export all findings in this project as Markdown or HTML report" onClick={() => setShowExportAll(true)}>
+            Export All…
+          </button>
           <button className="icon-btn sm" title="New finding" onClick={() => void create('Untitled finding')}>
             <Icon name="plus" size={12} />
           </button>
@@ -235,6 +335,7 @@ export function NotebookView() {
         </div>
       </div>
       {selected && <FindingDetail key={selected.id} f={selected} />}
+      {showExportAll && <ExportAllReportDialog findings={findings} onClose={() => setShowExportAll(false)} />}
     </div>
   )
 }

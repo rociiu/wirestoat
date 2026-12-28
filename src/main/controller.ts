@@ -73,9 +73,9 @@ import {
 } from '@shared/intercept'
 import { resolveRequest, substitute, type EnvVar } from '@shared/env'
 import { applyResponseRules, applyRules, hasLiveRequestRules, hasLiveResponseRules, liveRules, ruleMatches, type Rule } from '@shared/rules'
-import { DEFAULT_NETWORK_SETTINGS, parseHar } from '@shared/importExport'
+import { buildHar, DEFAULT_NETWORK_SETTINGS, parseHar } from '@shared/importExport'
 import { parseOpenApi } from '@shared/openapi'
-import { publishBundle } from './reportBundle'
+import { publishBundle, publishProjectBundle, publishProjectHtml } from './reportBundle'
 import type { Note, NoteLinkInput } from '@shared/types'
 import {
   applyPayloadProcessors,
@@ -117,7 +117,7 @@ import { ByteLru } from './util/lru'
 import { Workspace } from './workspace'
 
 /** How many persisted requests are restored into memory when a project opens. */
-const RESTORE_LIMIT = 5000
+const RESTORE_LIMIT = 20_000
 
 /** Colour of the synthetic "No credentials" identity in Replay As. */
 const NO_CREDENTIALS_COLOR = '#8b94a5'
@@ -1433,6 +1433,31 @@ export class Controller {
     return { count: requests.length }
   }
 
+  /** Export captured traffic (all project requests, or a filtered subset of requestIds) as a HAR 1.2 archive. */
+  async exportHar(opts?: { requestIds?: string[]; targetPath?: string }): Promise<{ path: string; count: number } | null> {
+    const all = this.traffic.all()
+    const idSet = opts?.requestIds?.length ? new Set(opts.requestIds) : null
+    const selected = idSet ? all.filter((r) => idSet.has(r.id)) : all
+    if (!selected.length) throw new Error('There are no requests to export.')
+
+    let targetPath = opts?.targetPath
+    if (!targetPath) {
+      const slug = this.workspace.project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'tracebit'
+      const picked = await dialog.showSaveDialog(this.ui, {
+        title: 'Export HAR archive',
+        defaultPath: `${slug}-traffic.har`,
+        filters: [{ name: 'HTTP Archive (HAR)', extensions: ['har'] }]
+      })
+      if (picked.canceled || !picked.filePath) return null
+      targetPath = picked.filePath
+    }
+
+    const projectId = this.workspace.project.id
+    const har = buildHar(selected, (reqId) => this.bodies.get(reqId) ?? this.db?.getResponseBody?.(projectId, reqId))
+    await writeFile(targetPath, JSON.stringify(har, null, 2), 'utf8')
+    return { path: targetPath, count: selected.length }
+  }
+
   /** Set or clear a highlight color tag and/or inline note on a captured request. */
   setRequestAnnotation(id: string, patch: { color?: RequestColorTag | null; note?: string }): NetworkRequest | null {
     const validColors = new Set<RequestColorTag>(['red', 'orange', 'yellow', 'green', 'blue', 'purple'])
@@ -1944,6 +1969,54 @@ export class Controller {
       parentDir = res.filePaths[0]
     }
     return publishBundle(parentDir, f, opts?.redact)
+  }
+
+  /** Export all project findings as a combined engagement report (folder bundle with MD+HTML+images, or standalone HTML). */
+  async exportProjectReport(opts?: {
+    redact?: boolean
+    format?: 'bundle' | 'html'
+    includeClosed?: boolean
+    targetPath?: string
+  }): Promise<{ path: string; files: string[]; count: number } | null> {
+    const project = this.workspace.project
+    const findings = this.db.listFindings(project.id)
+    if (!findings.length) throw new Error('There are no findings in this project to export.')
+    const scopePatterns = this.workspace.scope.filter((r) => r.enabled).map((r) => `${r.kind === 'exclude' ? '-' : ''}${r.pattern}`)
+    const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'project'
+    const format = opts?.format === 'html' ? 'html' : 'bundle'
+
+    if (format === 'html') {
+      let targetPath = opts?.targetPath
+      if (!targetPath) {
+        const picked = await dialog.showSaveDialog(this.ui, {
+          title: 'Export Full Engagement Report (HTML)',
+          defaultPath: `${slug}-report.html`,
+          filters: [{ name: 'HTML Report', extensions: ['html', 'htm'] }]
+        })
+        if (picked.canceled || !picked.filePath) return null
+        targetPath = picked.filePath
+      }
+      return publishProjectHtml(targetPath, project.name, findings, {
+        redact: opts?.redact,
+        includeClosed: opts?.includeClosed,
+        scopePatterns
+      })
+    }
+
+    let parentDir = opts?.targetPath
+    if (!parentDir) {
+      const picked = await dialog.showOpenDialog(this.ui, {
+        title: 'Choose folder for full engagement report bundle',
+        properties: ['openDirectory', 'createDirectory']
+      })
+      if (picked.canceled || !picked.filePaths[0]) return null
+      parentDir = picked.filePaths[0]
+    }
+    return publishProjectBundle(parentDir, project.name, findings, {
+      redact: opts?.redact,
+      includeClosed: opts?.includeClosed,
+      scopePatterns
+    })
   }
 
   /** Pick a local binary or text file (max 10 MB) for Repeater raw binary or multipart uploads. */
@@ -3156,6 +3229,12 @@ export class Controller {
       'traffic.getPostData': (id) => this.getPostData(str(id, 'id')),
       'traffic.clear': (tabId) => this.clearTraffic(typeof tabId === 'string' ? tabId : undefined),
       'traffic.importHar': () => this.importHar(),
+      'traffic.exportHar': (opts) =>
+        this.exportHar(
+          opts && typeof opts === 'object' && Array.isArray((opts as { requestIds?: unknown }).requestIds)
+            ? { requestIds: ((opts as { requestIds: unknown[] }).requestIds).filter((x): x is string => typeof x === 'string') }
+            : undefined
+        ),
       'traffic.setAnnotation': (id, patch) => this.setRequestAnnotation(str(id, 'id'), (patch ?? {}) as { color?: RequestColorTag | null; note?: string }),
       'proxy.state': () => this.proxyState(),
       'proxy.setConfig': (patch) => this.setProxyConfig((patch ?? {}) as Partial<LocalProxyConfig>),
@@ -3264,6 +3343,7 @@ export class Controller {
       'notebook.removeEvidence': (id, evidenceId) => this.db.removeEvidence(str(id, 'id'), str(evidenceId, 'evidenceId')),
       'notebook.remove': (id) => this.db.removeFinding(str(id, 'id')),
       'notebook.exportBundle': (id, opts) => this.exportFindingBundle(str(id, 'id'), opts ?? undefined),
+      'notebook.exportAll': (opts) => this.exportProjectReport((opts ?? undefined) as { redact?: boolean; format?: 'bundle' | 'html'; includeClosed?: boolean } | undefined),
       'notes.list': () => this.db.listNotes(this.workspace.project.id),
       'notes.create': (title, links) =>
         this.db.createNote(this.workspace.project.id, str(title, 'title'), Array.isArray(links) ? links.map((l) => this.checkNoteLink(l)) : []),

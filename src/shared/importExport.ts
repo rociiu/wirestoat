@@ -1,5 +1,5 @@
 import type { BodyResult, Header, NetworkRequest, NetworkSettings, ReplayRequestSnapshot, ResourceType } from './types'
-import { setHeader, withParams, paramsOf } from './http'
+import { getHeader, setHeader, withParams, paramsOf } from './http'
 import { splitUrl } from './url'
 
 export const DEFAULT_NETWORK_SETTINGS: NetworkSettings = {
@@ -325,4 +325,114 @@ export function parseHar(
     })
   }
   return { requests, bodies }
+}
+
+function parseRequestCookiesForHar(headers: Header[]): Array<{ name: string; value: string }> {
+  const out: Array<{ name: string; value: string }> = []
+  for (const [k, v] of headers) {
+    if (k.toLowerCase() !== 'cookie') continue
+    for (const part of v.split(';')) {
+      const idx = part.indexOf('=')
+      if (idx <= 0) continue
+      const name = part.slice(0, idx).trim()
+      if (name) out.push({ name, value: part.slice(idx + 1).trim() })
+    }
+  }
+  return out
+}
+
+function parseResponseCookiesForHar(headers: Header[]): Array<{ name: string; value: string }> {
+  const out: Array<{ name: string; value: string }> = []
+  for (const [k, v] of headers) {
+    if (k.toLowerCase() !== 'set-cookie') continue
+    const first = v.split(';')[0] ?? ''
+    const idx = first.indexOf('=')
+    if (idx <= 0) continue
+    const name = first.slice(0, idx).trim()
+    if (name) out.push({ name, value: first.slice(idx + 1).trim() })
+  }
+  return out
+}
+
+/**
+ * Serialize captured Tracebit NetworkRequests (and optional response bodies) to a standard HAR 1.2 object.
+ */
+export function buildHar(
+  requests: NetworkRequest[],
+  getBody: (requestId: string) => BodyResult | undefined,
+  creator: { name: string; version: string } = { name: 'Tracebit', version: '0.1.0' }
+): { log: { version: '1.2'; creator: { name: string; version: string }; entries: Array<Record<string, unknown>> } } {
+  const entries = requests.map((req) => {
+    const body = getBody(req.id)
+    const totalMs = Math.max(0, req.duration ?? req.response?.timing?.totalMs ?? 0)
+    const reqHeaders = req.headers.map(([name, value]) => ({ name, value }))
+    const resHeaders = (req.response?.headers ?? []).map(([name, value]) => ({ name, value }))
+    const postText = req.postData ?? ''
+    const postBytes = postText ? new TextEncoder().encode(postText).length : 0
+    const reqContentType = getHeader(req.headers, 'content-type') ?? ''
+    const mimeType = req.response?.mimeType ?? (getHeader(req.response?.headers ?? [], 'content-type') ?? '').split(';')[0].trim()
+    const contentSize = body?.size ?? req.response?.bodySize ?? req.response?.size ?? 0
+    const t = req.response?.timing
+
+    return {
+      startedDateTime: new Date(req.timestamp || Date.now()).toISOString(),
+      time: totalMs,
+      _resourceType: req.resourceType.toLowerCase(),
+      ...(req.note ? { comment: req.note } : {}),
+      request: {
+        method: req.method,
+        url: req.url,
+        httpVersion: req.response?.protocol || 'HTTP/1.1',
+        cookies: parseRequestCookiesForHar(req.headers),
+        headers: reqHeaders,
+        queryString: paramsOf(req.url).map(([name, value]) => ({ name, value })),
+        ...(postText ? { postData: { mimeType: reqContentType, text: postText } } : {}),
+        headersSize: -1,
+        bodySize: postBytes
+      },
+      response: {
+        status: req.response?.status ?? 0,
+        statusText: req.response?.statusText ?? '',
+        httpVersion: req.response?.protocol || 'HTTP/1.1',
+        cookies: parseResponseCookiesForHar(req.response?.headers ?? []),
+        headers: resHeaders,
+        content: {
+          size: contentSize,
+          mimeType,
+          ...(body ? { text: body.body, ...(body.base64Encoded ? { encoding: 'base64' } : {}) } : {})
+        },
+        redirectURL: getHeader(req.response?.headers ?? [], 'location') ?? '',
+        headersSize: -1,
+        bodySize: req.response?.size ?? (body ? contentSize : -1)
+      },
+      cache: {},
+      timings: t
+        ? {
+            blocked: -1,
+            dns: t.dnsMs,
+            connect: t.connectMs,
+            ssl: t.sslMs,
+            send: t.sendMs,
+            wait: t.waitMs,
+            receive: t.receiveMs
+          }
+        : {
+            blocked: -1,
+            dns: -1,
+            connect: -1,
+            ssl: -1,
+            send: 0,
+            wait: totalMs,
+            receive: 0
+          }
+    }
+  })
+
+  return {
+    log: {
+      version: '1.2',
+      creator,
+      entries
+    }
+  }
 }

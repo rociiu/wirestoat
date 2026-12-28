@@ -14,22 +14,22 @@ authorized to test.
 
 | | |
 |---|---|
-| **Browser** | Chromium (bundled with Electron): tabs, address bar, back/forward/reload/stop, HTTPS indicator, title, favicon. |
-| **Traffic** | Every request/response the page makes via CDP (plus optional local HTTP/HTTPS proxy and HAR import) — method, host, path, query, status, MIME + resource type, size, duration, timestamp, row highlight color tags, and inline notes. Virtualized, batched, with configurable SQLite disk body caching. |
-| **Inspector** | Request · Response · Headers · Cookies · Timing · Initiator, Pretty/Raw toggles, syntax highlighting (JSON, HTML/XML, JS, CSS, GraphQL). |
+| **Browser** | Chromium (bundled with Electron): tabs, address bar, back/forward/reload/stop, HTTPS indicator, Page DevTools (`⌥⌘I`) with automatic CDP capture re-attach, download save prompts, HTTP Basic/Digest/Proxy auth dialogs, session-level subresource TLS cert trust, and custom User-Agent override. |
+| **Traffic** | Every request/response via CDP, unified Local HTTP/HTTPS/WebSocket Proxy, or HAR 1.2 import/export (up to 20,000 requests persisted & restored) — method, host, path, query, status, MIME + resource type, size, duration, timestamp, color tags, and inline notes with SQLite disk body caching. |
+| **Inspector** | Request · Response · Headers · Cookies · Timing · Initiator, in-pane Find (`⌘F` with regex & case toggle), Pretty/Raw, Hex dump, offline-CSP sandboxed HTML Render preview, and syntax highlighting (JSON, HTML/XML, JS, CSS, GraphQL). |
 | **Initiator** | Shows *why* a request happened: `button #add-to-cart → click handler → cart.ts:84 → fetch("/api/cart") → POST /api/cart`, using the CDP stack trace plus a tamper-proof click/submit tracker. |
-| **Filter & scope** | Free text over URL, headers, and notes, plus `method:` `status:` `host:` `type:` `path:` `mime:` `header:` `scope:` `identity:` `color:` `note:` `source:` `has:` clauses; quick type/status/meta chips; path, scheme, glob & regex scope rules (`Settings → Scope`). |
-| **Intercept & Rules** | Request, Response, or Both stage interception with inline header/body edits, Send to Repeater, and Mock Response drop. Live Match & Replace rules for request URL/headers/body and response headers/body (with `{{vars}}` and quick presets). |
-| **Repeater** | Right-click → *Send to Repeater*, import `curl`, or import OpenAPI 3.x / Swagger 2.0 specs. Decoupled TCP/TLS target vs `Host` header, HTTP/2, redirect following, binary bodies, upstream proxy (HTTP/HTTPS/SOCKS5), `On 401` session refresh macros, and copy as cURL / Python / JS `fetch` / `ffuf`. |
-| **Auto-Authz & Replay As** | Background authorization matrix (*Testing → Authz*) that automatically replays in-scope requests under selected identities + anonymous credentials with customizable enforcement detectors, plus on-demand *Replay As…* and one-click Compare / Save to Finding. |
+| **Filter & Search** | Free text over URL, headers, request bodies, and notes, plus `method:` `status:` `host:` `type:` `path:` `mime:` `header:` `body:` `scope:` `identity:` `color:` `note:` `source:` `has:` clauses, quick chips, and a **Search Bodies** drawer (200 hits across request bodies, response bodies, and headers with `/regex/flags`). |
+| **Intercept & Rules** | Request, Response, or Both stage interception across both browser AND Local Proxy with granular breakpoint filters (methods, URL substring/regex, resource types incl. `Script`, status filter), inline edits, Send to Repeater, and Mock Response drop. Live Match & Replace rules for request URL/headers/body and response headers/body. |
+| **Repeater** | Right-click → *Send to Repeater*, import `curl`, or import OpenAPI 3.x / Swagger 2.0 specs. Decoupled TCP/TLS target vs `Host` header, HTTP/2, **Raw wire HTTP/1.1 mode**, redirect following, binary file attachments & **Multipart Builder**, upstream proxy (HTTP/HTTPS/SOCKS5), **mTLS client certificates** (PEM / PKCS#12), `Before send` & `On 401` macros, synchronized **Burst (`5×`/`10×`/`20×`)**, and copy as cURL / Python / JS `fetch` / `ffuf`. |
+| **Auto-Authz & Replay As** | Background authorization matrix (*Testing → Authz*) with GraphQL operation & RPC action-aware deduplication, customizable enforcement detectors, plus on-demand *Replay As…* and one-click Compare / Save to Finding. |
 | **Actions & Endpoints** | Traffic grouped by browser action (*Traffic → Actions*) and inferred API inventory (*Traffic → Endpoints*) with inline GraphQL Schema Introspection and contextual GraphQL Query + Variables editor. |
-| **WebSockets & JS Recon** | Persisted WebSocket frames + standalone RFC 6455 WS Client (*Traffic → WebSockets*), and passive JS Recon (*Traffic → JS Recon*) extracting endpoints, SPA routes, GraphQL ops, cloud buckets, masked secrets, and `.map` source maps. |
+| **WebSockets & JS Recon** | Persisted WebSocket frames (browser CDP + Local Proxy MITM) + standalone RFC 6455 WS Client (*Traffic → WebSockets*), and passive JS Recon (*Traffic → JS Recon*) extracting endpoints, SPA routes, GraphQL ops, cloud buckets, masked secrets, and `.map` source maps. |
 | **Page** | *Overview*, split *Bounty Leads & Observations*, extended *Storage* (Cookies, Local/Session Storage, IndexedDB, Cache Storage, Service Workers with cross-storage search), and opt-in *DOM & `postMessage`* inspector. |
-| **Automate & Parameterized Runner** | Multi-step request chains with per-run cookie jar, redirect following, `Set-Cookie`/JSON/regex extraction, persisted run history, and Save to Env; plus parameterized runner with `.txt` wordlists, generators, transform chains, and Grep Match/Extract. |
-| **Decoder & OAST** | Chained Encoder/Decoder/Hash/HMAC pipeline + standard JWT HS256 Sign/Verify workbench (*Utilities → Decoder*), and BYO OAST / webhook callback monitor with `{{oast}}` auto-correlation (*Utilities → OAST*). |
-| **Findings & Reports** | Structured security findings with Severity, CVSS v3.1 calculator, CWE, Asset, Steps, Impact, Remediation, frozen evidence, live Token/Cookie/JWT/PII redaction preview, and folder bundle export (`report.md` + `screenshot-N.png`). |
-| **Local Developer Proxy** | Optional local HTTP/HTTPS proxy (*Settings → Network*, off by default) with local OpenSSL CA export (`.pem`) to capture CLI tools or mobile clients into Traffic tagged with a `Proxy` pill. |
-| **Identities & Projects** | Isolated browser profiles with custom auth header rules, cross-origin auth mapping, Dark/Light theme, local SQLite storage with portable `.tracebit.json` export/import, and `⌘K` palette with regex `/pattern/` body & header search. |
+| **Automate & Intruder** | Multi-step request chains with per-run cookie jar, redirect following, `Set-Cookie`/JSON/regex extraction, persisted run history, and Save to Env; plus Intruder with 1–20× concurrency, Parallel Burst waves, 50,000-job cap, body-hash anomaly detection, Comparer integration, `.txt` wordlists, generators, transform chains, pre-request macros, and Grep Match/Extract. |
+| **Decoder & OAST** | Chained Encoder/Decoder/Hash/HMAC pipeline + multi-algorithm JWT Sign/Verify workbench (`HS256/384/512`, `RS256/384/512`, `ES256/384/512`, `PS256/384/512`, `none`, PEM/JWK/JWKS), and native **Interactsh v2** RSA/AES + BYO webhook OAST monitor with `{{oast}}` auto-correlation. |
+| **Findings & Reports** | Structured security findings with Severity, CVSS v3.1 calculator, CWE, Asset, Steps, Impact, Remediation, frozen evidence, live redaction preview, single-finding bundle export, and full-project **Export All…** engagement reports (Markdown bundle + standalone printable HTML). |
+| **Local Developer Proxy** | Optional local HTTP/HTTPS/WebSocket proxy (*Settings → Network*, off by default) with local OpenSSL CA export (`.pem`), identity tagging, upstream proxy chaining, mTLS, and full Intercept & Live Rules unification. |
+| **Identities & Projects** | Isolated browser profiles with inline Rename, Clear Data, manual Credentials/Cookie Jar seeding, custom auth header rules, cross-origin auth mapping, Dark/Light theme, local SQLite storage with portable `.tracebit.json` export/import, and `⌘K` palette. |
 
 More screenshots: [Repeater](docs/screenshots/replay.png) ·
 [Comparer](docs/screenshots/compare.png) · [Decoder](docs/screenshots/decoder.png)
@@ -88,7 +88,9 @@ order.
 | `⌘R` (`⌥⌘R`) | Reload (hard reload) |
 | `⌘[` / `⌘]` | Back / forward |
 | `⌘K` | Command palette: search traffic, run any command |
-| `⌘F` | Filter the Traffic list |
+| `⌘F` | Filter Traffic / in-pane Find inside Inspector & Repeater editors |
+| `⌥⌘I` | Toggle Page DevTools (auto-reattaches capture when closed) |
+| `⌘I` | Toggle Intercept |
 | `⇧⌘R` | Send selected request to Repeater |
 | `⌘↵` | Send the Repeater request |
 | `⌘\` / `⇧⌘\` | Show / hide / maximize the security panel |
@@ -111,6 +113,7 @@ host:api.example.com         substring; host:*.example.com globs
 path:/graphql   mime:json
 type:xhr                     xhr|fetch|doc|js|css|img|font|media|ws|other
 header:authorization         header present;  header:x-role=admin  name=value substring
+body:accountId               request body substring (case-insensitive)
 scope:in                     only in-scope (or scope:out)
 identity:alice               requests made by an identity (name substring)
 color:red   color:any        highlighted Traffic row color tag

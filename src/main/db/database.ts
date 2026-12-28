@@ -861,7 +861,7 @@ export class TracebitDb {
     return { body, base64Encoded, size, truncated: !!row.truncated }
   }
 
-  listTextResponseBodies(projectId: string, limit = 5000): Array<{ requestId: string; body: string }> {
+  listTextResponseBodies(projectId: string, limit = MAX_REQUESTS_PER_PROJECT): Array<{ requestId: string; body: string }> {
     return this.all(
       'SELECT request_id, body FROM response_bodies WHERE project_id = ? AND base64 = 0 ORDER BY created_at DESC LIMIT ?',
       projectId,
