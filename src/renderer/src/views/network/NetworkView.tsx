@@ -1,13 +1,16 @@
-import { useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { filterRequests, matchesQuick, QUICK_FILTERS, type QuickFilter } from '@shared/filter'
 import { hasScope } from '@shared/scope'
+import type { BodyMatch } from '@shared/types'
 import { activeTab, useUi } from '@/store'
 import { useNet } from '@/netStore'
+import { useTraffic } from '@/traffic'
 import { Icon } from '@/components/Icon'
+import { statusText } from '@/lib/requests'
 import * as actions from '@/lib/actions'
 import { hostOf, RequestSplit, useAllRequests } from './RequestSplit'
 
-/** Traffic → Requests: every captured request, filterable. */
+/** Traffic → Requests: every captured request, filterable + deep body/header search. */
 export function NetworkView({ lead }: { lead?: ReactNode }) {
   const net = useNet()
   const tab = useUi(activeTab)
@@ -17,6 +20,38 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
   const search = useRef<HTMLInputElement>(null)
   const scoped = hasScope(scope)
   const all = useAllRequests()
+
+  const [deepOpen, setDeepOpen] = useState(false)
+  const [deepQuery, setDeepQuery] = useState('')
+  const [deepHits, setDeepHits] = useState<BodyMatch[]>([])
+  const [deepBusy, setDeepBusy] = useState(false)
+
+  useEffect(() => {
+    if (!deepOpen || deepQuery.trim().length < 2) {
+      setDeepHits([])
+      setDeepBusy(false)
+      return
+    }
+    let live = true
+    setDeepBusy(true)
+    const t = setTimeout(() => {
+      void window.tracebit.traffic
+        .searchBodies(deepQuery.trim(), 200)
+        .then((hits) => {
+          if (live) setDeepHits(hits)
+        })
+        .catch(() => {
+          if (live) setDeepHits([])
+        })
+        .finally(() => {
+          if (live) setDeepBusy(false)
+        })
+    }, 180)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [deepOpen, deepQuery])
 
   const pool = useMemo(
     () => (net.allTabs || !tab ? all : all.filter((r) => r.tabId === tab.id)),
@@ -35,6 +70,15 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
     return c
   }, [pool, net.query, net.onlyInScope, scoped, names])
 
+  const jumpToHit = (hit: BodyMatch) => {
+    const req = useTraffic.getState().map.get(hit.requestId)
+    if (!req) return
+    actions.revealRequest(req)
+    if (hit.where === 'request') net.setInspectorTab('request')
+    else if (hit.where === 'header') net.setInspectorTab('headers')
+    else net.setInspectorTab('response')
+  }
+
   return (
     <div className="net-view">
       <div className="net-toolbar">
@@ -45,7 +89,7 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
             ref={search}
             value={net.query}
             onChange={(e) => net.setQuery(e.target.value)}
-            placeholder="Filter…  method:POST  status:4xx  host:api.example.com  color:red  has:note  source:proxy"
+            placeholder="Filter…  method:POST  status:4xx  body:accountId  color:red  source:proxy"
             spellCheck={false}
             onKeyDown={(e) => e.key === 'Escape' && (net.setQuery(''), search.current?.blur())}
           />
@@ -56,7 +100,53 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
           )}
           <span className="kbd">⌘F</span>
         </div>
+        <button
+          className={`btn sm${deepOpen ? ' on' : ''}`}
+          onClick={() => setDeepOpen((v) => !v)}
+          title="Search across all request bodies, cached/disk response bodies, and headers (supports /regex/flags)"
+        >
+          <Icon name="search" size={12} /> Search Bodies
+        </button>
       </div>
+      {deepOpen && (
+        <div className="deep-search-panel">
+          <div className="deep-search-bar">
+            <input
+              className="input sm mono grow"
+              autoFocus
+              value={deepQuery}
+              onChange={(e) => setDeepQuery(e.target.value)}
+              placeholder="Search request & response bodies + headers (text or /regex/i)…"
+              spellCheck={false}
+              onKeyDown={(e) => e.key === 'Escape' && setDeepOpen(false)}
+            />
+            <span className="muted small mono">
+              {deepBusy ? 'Searching…' : deepQuery.trim().length >= 2 ? `${deepHits.length} hit${deepHits.length === 1 ? '' : 's'}${deepHits.length >= 200 ? ' (cap 200)' : ''}` : 'Type 2+ chars'}
+            </span>
+            <button className="icon-btn sm" onClick={() => setDeepOpen(false)} aria-label="Close body search">
+              <Icon name="close" size={11} />
+            </button>
+          </div>
+          {deepHits.length > 0 && (
+            <div className="deep-search-list">
+              {deepHits.map((h, i) => {
+                const req = useTraffic.getState().map.get(h.requestId)
+                if (!req) return null
+                const whereLabel = h.where === 'request' ? 'REQ' : h.where === 'header' ? 'HDR' : 'RES'
+                return (
+                  <button key={`${h.requestId}:${h.where ?? ''}:${i}`} className="deep-hit" onClick={() => jumpToHit(h)}>
+                    <span className={`tag mono deep-where w-${h.where ?? 'response'}`}>{whereLabel}</span>
+                    <span className="mono strong">{req.method}</span>
+                    <span className="mono deep-url" title={req.url}>{req.host}{req.path}</span>
+                    <span className="muted small mono">{statusText(req)}</span>
+                    <span className="muted small mono deep-snip grow">{h.snippet}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
       <div className="net-filters">
         <div className="chips">
           {QUICK_FILTERS.filter((f) => f.group !== 'meta' || counts[f.id] > 0 || net.quick === f.id).map((f, i, arr) => (

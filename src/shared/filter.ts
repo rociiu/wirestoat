@@ -58,13 +58,14 @@ export type FilterField =
   | 'path'
   | 'mime'
   | 'header'
+  | 'body'
   | 'scope'
   | 'identity'
   | 'color'
   | 'note'
   | 'source'
   | 'has'
-const FIELDS = new Set<string>(['method', 'status', 'host', 'type', 'path', 'mime', 'header', 'scope', 'identity', 'color', 'note', 'source', 'has'])
+const FIELDS = new Set<string>(['method', 'status', 'host', 'type', 'path', 'mime', 'header', 'body', 'scope', 'identity', 'color', 'note', 'source', 'has'])
 
 export interface FieldClause {
   field: FilterField
@@ -166,6 +167,8 @@ function clauseMatches(req: NetworkRequest, c: FieldClause, identities: Identity
       const all = [...req.headers, ...(req.response?.headers ?? [])]
       return all.some(([k, x]) => k.toLowerCase() === name && (val === undefined || x.toLowerCase().includes(val)))
     }
+    case 'body':
+      return (req.postData ?? '').toLowerCase().includes(v)
     case 'color':
       return v === 'any' ? !!req.tagColor : (req.tagColor ?? '') === v
     case 'note':
@@ -189,6 +192,7 @@ function haystack(req: NetworkRequest): string {
     const lines = [req.url, req.method]
     if (req.note) lines.push(req.note)
     for (const [k, v] of req.headers) lines.push(`${k}: ${v}`)
+    if (req.postData) lines.push(req.postData.length > 262_144 ? req.postData.slice(0, 262_144) : req.postData)
     if (req.response) for (const [k, v] of req.response.headers) lines.push(`${k}: ${v}`)
     h = lines.join('\n').toLowerCase()
     haystackCache.set(req, h)

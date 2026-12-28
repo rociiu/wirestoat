@@ -7,6 +7,8 @@ import { formatGraphqlBody, isGraphqlRequest, parseGraphqlBody } from '@shared/g
 import { varsInRequest } from '@shared/env'
 import { useEnv } from '@/envStore'
 import { useUi } from '@/store'
+import { findTextMatches } from '@/lib/highlight'
+import { Icon } from '@/components/Icon'
 import { PairTable } from '../../views/replay/PairTable'
 
 export type RequestTab = 'params' | 'headers' | 'cookies' | 'body' | 'graphql' | 'auth' | 'raw'
@@ -160,6 +162,41 @@ export function RequestFields({
   const gqlParsed = useMemo(() => (tab === 'graphql' ? parseGraphqlBody(value.body) : null), [tab, value.body])
   const [gqlVarsDraft, setGqlVarsDraft] = useState('{}')
   const [gqlVarsErr, setGqlVarsErr] = useState<string | null>(null)
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findRegex, setFindRegex] = useState(false)
+  const [findCase, setFindCase] = useState(false)
+  const [findIndex, setFindIndex] = useState(0)
+  const bodyTaRef = useRef<HTMLTextAreaElement>(null)
+  const rawTaRef = useRef<HTMLTextAreaElement>(null)
+  const findInputRef = useRef<HTMLInputElement>(null)
+
+  const searchableText = tab === 'raw' ? raw : tab === 'body' ? value.body : ''
+  const findRes = useMemo(
+    () => (findOpen && findQuery && (tab === 'raw' || tab === 'body') ? findTextMatches(searchableText, findQuery, { regex: findRegex, caseSensitive: findCase }) : { ranges: [] }),
+    [findOpen, findQuery, findRegex, findCase, searchableText, tab]
+  )
+  const findTotal = findRes.ranges.length
+
+  const focusMatch = (idx: number) => {
+    if (!findRes.ranges.length) return
+    const safe = ((idx % findRes.ranges.length) + findRes.ranges.length) % findRes.ranges.length
+    setFindIndex(safe)
+    const [start, end] = findRes.ranges[safe]
+    const ta = tab === 'raw' ? rawTaRef.current : bodyTaRef.current
+    if (ta) {
+      ta.focus()
+      ta.setSelectionRange(start, end)
+    }
+  }
+
+  const openEditorFind = () => {
+    setFindOpen(true)
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus()
+      findInputRef.current?.select()
+    })
+  }
 
   useEffect(() => {
     if (tab !== 'graphql' || !gqlParsed) return
@@ -190,7 +227,58 @@ export function RequestFields({
             {n !== undefined && <span className="tab-n">{n}</span>}
           </button>
         ))}
+        {(tab === 'body' || tab === 'raw') && (
+          <>
+            <span className="grow" />
+            <button
+              className={`icon-btn sm${findOpen ? ' active' : ''}`}
+              title="Find in editor (⌘F)"
+              aria-label="Find in editor"
+              onClick={() => (findOpen ? setFindOpen(false) : openEditorFind())}
+            >
+              <Icon name="search" size={12} />
+            </button>
+          </>
+        )}
       </div>
+      {findOpen && (tab === 'body' || tab === 'raw') && (
+        <div className="find-bar">
+          <Icon name="search" size={12} />
+          <input
+            ref={findInputRef}
+            className="input xs mono grow"
+            value={findQuery}
+            placeholder={`Find in ${tab}… (Enter to select match)`}
+            spellCheck={false}
+            onChange={(e) => (setFindQuery(e.target.value), setFindIndex(0))}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setFindOpen(false)
+              else if (e.key === 'Enter') {
+                e.preventDefault()
+                focusMatch(e.shiftKey ? findIndex - 1 : findIndex + (findIndex === 0 ? 0 : 1))
+              }
+            }}
+          />
+          <button className={`btn xs${findCase ? ' on' : ' ghost'}`} onClick={() => setFindCase((v) => !v)} title="Match case">
+            Aa
+          </button>
+          <button className={`btn xs${findRegex ? ' on' : ' ghost'}`} onClick={() => setFindRegex((v) => !v)} title="Regular expression">
+            .*
+          </button>
+          <span className="muted small mono find-count">
+            {findRes.error ? 'err' : findQuery ? (findTotal ? `${(findIndex % findTotal) + 1}/${findTotal}` : '0') : ''}
+          </span>
+          <button className="btn xs ghost" disabled={!findTotal} onClick={() => focusMatch(findIndex - 1)} title="Previous">
+            ↑
+          </button>
+          <button className="btn xs ghost" disabled={!findTotal} onClick={() => focusMatch(findIndex + 1)} title="Next">
+            ↓
+          </button>
+          <button className="icon-btn sm" onClick={() => setFindOpen(false)} aria-label="Close find">
+            <Icon name="close" size={11} />
+          </button>
+        </div>
+      )}
       {used.length > 0 && (
         <div className={`vars-line${undefinedVars.length ? ' warn' : ''}`}>
           Variables:{' '}
@@ -231,9 +319,17 @@ export function RequestFields({
         {tab === 'body' && (
           <>
             <textarea
+              ref={bodyTaRef}
               className="textarea full-area"
               value={value.body}
               spellCheck={false}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  openEditorFind()
+                }
+              }}
               onChange={(e) => update({ body: e.target.value, bodyBase64: undefined })}
               placeholder="Request body"
             />
@@ -291,9 +387,17 @@ export function RequestFields({
         {tab === 'auth' && <AuthEditor value={value} onChange={onChange} />}
         {tab === 'raw' && (
           <textarea
+            ref={rawTaRef}
             className="textarea full-area"
             value={raw}
             spellCheck={false}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+                e.preventDefault()
+                e.stopPropagation()
+                openEditorFind()
+              }
+            }}
             onChange={(e) => {
               rawLocalEditRef.current = true
               setRaw(e.target.value)

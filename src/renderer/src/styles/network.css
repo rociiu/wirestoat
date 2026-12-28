@@ -664,3 +664,75 @@
 }
 .chip.st-4xx .chip-n { color: var(--warn); }
 .chip.st-5xx .chip-n { color: var(--err); }
+
+/* In-pane Find & Deep Body Search */
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+.find-count {
+  min-width: 42px;
+  text-align: right;
+}
+mark.find-hit {
+  background: rgba(245, 180, 65, 0.32);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+mark.find-hit.active {
+  background: rgba(245, 165, 36, 0.72);
+  color: #111;
+  outline: 1px solid var(--warn);
+}
+.deep-search-panel {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+}
+.deep-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+}
+.deep-search-list {
+  max-height: 200px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+.deep-hit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.deep-hit:hover {
+  background: var(--bg-hover);
+}
+.deep-url {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deep-snip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deep-where.w-request { color: var(--m-post); }
+.deep-where.w-response { color: var(--ok); }
+.deep-where.w-header { color: var(--accent-strong); }

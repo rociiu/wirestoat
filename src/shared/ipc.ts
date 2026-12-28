@@ -108,7 +108,7 @@ export interface TracebitApi {
     observations(): Promise<Observation[]>
     /** Passive JS Recon over captured scripts, inline JS, and source maps. */
     jsRecon(): Promise<JsReconReport>
-    searchBodies(query: string): Promise<BodyMatch[]>
+    searchBodies(query: string, limit?: number): Promise<BodyMatch[]>
     /** Import a HAR 1.2 archive via native file dialog. Returns count imported, or null if cancelled. */
     importHar(): Promise<{ count: number } | null>
     /** Set or clear a Traffic row highlight color tag and/or inline note. */

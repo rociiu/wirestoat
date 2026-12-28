@@ -660,10 +660,11 @@ export interface DomMonitorState {
   events: DomMonitorEvent[]
 }
 
-/** A response body cached in memory that matched a search. */
+/** A request/response body or header match from deep traffic search. */
 export interface BodyMatch {
   requestId: string
   snippet: string
+  where?: 'request' | 'response' | 'header'
 }
 
 export interface BodyResult {

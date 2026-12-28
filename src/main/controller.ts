@@ -1354,10 +1354,11 @@ export class Controller {
     return this.oastState()
   }
 
-  /** Search response headers and cached response bodies (plain text or `/regex/flags`). */
-  searchBodies(query: string, limit = 30): BodyMatch[] {
+  /** Search request bodies, cached/disk response bodies, and headers (plain text or `/regex/flags`). */
+  searchBodies(query: string, limit = 200): BodyMatch[] {
     const trimmed = query.trim()
-    if (trimmed.length < 3) return []
+    if (trimmed.length < 2) return []
+    const cap = Math.max(1, Math.min(500, Math.round(Number(limit) || 200)))
     let regex: RegExp | null = null
     const rm = trimmed.match(/^\/(.+)\/([gimsuy]*)$/)
     if (rm) {
@@ -1383,34 +1384,37 @@ export class Controller {
       const start = Math.max(0, i - 40)
       return `${start ? '…' : ''}${text.slice(start, i + lower.length + 60).replace(/\s+/g, ' ')}`
     }
+    const pushHit = (requestId: string, where: 'request' | 'response' | 'header', snippet: string): boolean => {
+      const key = `${requestId}:${where}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      out.push({ requestId, where, snippet })
+      return out.length >= cap
+    }
 
+    // 1. Request bodies (postData)
+    for (const req of [...this.traffic.all()].reverse()) {
+      if (!req.postData) continue
+      const snip = testText(req.postData)
+      if (snip && pushHit(req.id, 'request', `[Request] ${snip}`)) return out
+    }
+    // 2. In-memory cached response bodies
     for (const [id, b] of this.bodies.entries()) {
       if (b.base64Encoded || !this.traffic.get(id)) continue
       const snip = testText(b.body)
-      if (snip) {
-        seen.add(id)
-        out.push({ requestId: id, snippet: snip })
-        if (out.length >= limit) return out
-      }
+      if (snip && pushHit(id, 'response', snip)) return out
     }
+    // 3. Disk-backed SQLite response bodies
     for (const row of this.db?.listTextResponseBodies?.(this.workspace.project.id) ?? []) {
-      if (seen.has(row.requestId) || !this.traffic.get(row.requestId)) continue
+      if (seen.has(`${row.requestId}:response`) || !this.traffic.get(row.requestId)) continue
       const snip = testText(row.body)
-      if (snip) {
-        seen.add(row.requestId)
-        out.push({ requestId: row.requestId, snippet: snip })
-        if (out.length >= limit) return out
-      }
+      if (snip && pushHit(row.requestId, 'response', snip)) return out
     }
-    for (const req of this.traffic.all()) {
-      if (seen.has(req.id)) continue
+    // 4. Request & response headers
+    for (const req of [...this.traffic.all()].reverse()) {
       const hdrText = [...req.headers, ...(req.response?.headers ?? [])].map(([k, v]) => `${k}: ${v}`).join('\n')
       const snip = testText(hdrText)
-      if (snip) {
-        seen.add(req.id)
-        out.push({ requestId: req.id, snippet: `[Header] ${snip}` })
-        if (out.length >= limit) return out
-      }
+      if (snip && pushHit(req.id, 'header', `[Header] ${snip}`)) return out
     }
     return out
   }
@@ -2680,7 +2684,7 @@ export class Controller {
       'traffic.wsFrames': (id) => this.ws.get(str(id, 'id')),
       'traffic.observations': () => this.observations(),
       'traffic.jsRecon': () => this.jsRecon(),
-      'traffic.searchBodies': (query) => this.searchBodies(str(query, 'query')),
+      'traffic.searchBodies': (query, limit) => this.searchBodies(str(query, 'query'), typeof limit === 'number' ? limit : undefined),
       'graphql.introspect': (url, opts) => this.introspectGraphql(str(url, 'url'), opts ?? undefined),
       'domMonitor.state': (tabId) => this.domMonitorState(str(tabId, 'tabId')),
       'domMonitor.setEnabled': (tabId, enabled) => this.setDomMonitor(str(tabId, 'tabId'), !!enabled),

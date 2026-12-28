@@ -286,14 +286,14 @@ function PaletteDialog() {
 
   const [bodyHits, setBodyHits] = useState<Command[]>([])
 
-  // Response bodies live in the main process; search them after typing pauses.
+  // Request/response bodies and headers live in the main process; search them after typing pauses.
   useEffect(() => {
     setBodyHits([])
-    if (query.trim().length < 3) return
+    if (query.trim().length < 2) return
     let live = true
     const t = setTimeout(
       () =>
-        void window.tracebit.traffic.searchBodies(query).then((hits) => {
+        void window.tracebit.traffic.searchBodies(query, 50).then((hits) => {
           if (!live) return
           const { map } = useTraffic.getState()
           setBodyHits(
@@ -302,12 +302,12 @@ function PaletteDialog() {
               if (!r) return []
               return [
                 {
-                  group: 'In response bodies (cached in memory)',
+                  group: 'In request/response bodies & headers',
                   label: `${r.method} ${r.path}`,
                   detail: h.snippet,
                   run: () => {
                     actions.revealRequest(r)
-                    useNet.getState().setInspectorTab('response')
+                    useNet.getState().setInspectorTab(h.where === 'request' ? 'request' : h.where === 'header' ? 'headers' : 'response')
                   }
                 }
               ]

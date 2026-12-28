@@ -19,6 +19,69 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 }
 
+export interface FindMatchOptions {
+  regex?: boolean
+  caseSensitive?: boolean
+}
+
+const MAX_FIND_MATCHES = 5000
+
+/** Find non-overlapping [start, end) match ranges in `text` (safe against invalid regex or zero-length loops). */
+export function findTextMatches(
+  text: string,
+  query: string,
+  opts?: FindMatchOptions
+): { ranges: Array<[number, number]>; error?: string } {
+  if (!query) return { ranges: [] }
+  const ranges: Array<[number, number]> = []
+  if (opts?.regex) {
+    let re: RegExp
+    try {
+      re = new RegExp(query, opts.caseSensitive ? 'g' : 'gi')
+    } catch (e) {
+      return { ranges: [], error: e instanceof Error ? e.message : 'Invalid regex' }
+    }
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text)) !== null && ranges.length < MAX_FIND_MATCHES) {
+      if (m[0].length === 0) {
+        re.lastIndex++
+        continue
+      }
+      ranges.push([m.index, m.index + m[0].length])
+    }
+    return { ranges }
+  }
+  const haystack = opts?.caseSensitive ? text : text.toLowerCase()
+  const needle = opts?.caseSensitive ? query : query.toLowerCase()
+  let pos = 0
+  while (pos <= haystack.length && ranges.length < MAX_FIND_MATCHES) {
+    const idx = haystack.indexOf(needle, pos)
+    if (idx === -1) break
+    ranges.push([idx, idx + needle.length])
+    pos = idx + Math.max(1, needle.length)
+  }
+  return { ranges }
+}
+
+/**
+ * Escaped HTML with `<mark class="find-hit">` around each range.
+ * Every text fragment goes through `escapeHtml`, keeping untrusted content safe.
+ */
+export function highlightSearchMatches(text: string, ranges: Array<[number, number]>, activeIndex: number): string {
+  if (!ranges.length) return escapeHtml(text)
+  let out = ''
+  let last = 0
+  for (let i = 0; i < ranges.length; i++) {
+    const [start, end] = ranges[i]
+    if (start > last) out += escapeHtml(text.slice(last, start))
+    const active = i === activeIndex
+    out += `<mark class="find-hit${active ? ' active' : ''}"${active ? ' data-find-active="1"' : ''}>${escapeHtml(text.slice(start, end))}</mark>`
+    last = end
+  }
+  if (last < text.length) out += escapeHtml(text.slice(last))
+  return out
+}
+
 /**
  * Returns an HTML string safe for dangerouslySetInnerHTML: highlight.js
  * escapes all source text, and the plain fallback is escaped here.
