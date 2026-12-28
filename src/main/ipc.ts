@@ -55,6 +55,8 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
     'tab.reload': (id) => c.tabs.reload(assertString(id, 'id')),
     'tab.stop': (id) => c.tabs.stop(assertString(id, 'id')),
     'tab.setSession': (id, sid) => c.tabs.setSession(assertString(id, 'id'), assertString(sid, 'sessionId')),
+    'tab.toggleDevTools': (id) => c.tabs.toggleDevTools(assertString(id, 'id')),
+    'tab.reattachCapture': (id) => c.reattachTabCapture(assertString(id, 'id')),
 
     ...c.extraHandlers()
   }

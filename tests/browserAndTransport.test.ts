@@ -1,0 +1,213 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  app: { getPath: () => tmpdir() },
+  session: {},
+  dialog: {},
+  BaseWindow: class {},
+  BrowserWindow: class {},
+  WebContentsView: class {},
+  Menu: {},
+  clipboard: {}
+}))
+
+import { sanitizeNetworkSettings } from '../src/shared/importExport'
+import { TracebitDb } from '../src/main/db/database'
+import { loadClientTlsFromSettings } from '../src/main/replay/httpClient'
+import { TabManager } from '../src/main/browser/tabManager'
+import { Controller } from '../src/main/controller'
+import { CH } from '../src/shared/ipc'
+
+describe('Step 8: Browser usability, User-Agent override, and mTLS transport', () => {
+  it('sanitizes User-Agent and mTLS settings and strips passphrase on project export', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tracebit-step8-'))
+    const db = new TracebitDb(join(dir, 'test.db'))
+    try {
+      const p = db.createProject('mTLS Project')
+      const saved = db.setNetworkSettings(p.id, {
+        upstreamProxy: 'http://127.0.0.1:8080',
+        proxyBypass: 'localhost',
+        ignoreTlsErrors: true,
+        defaultHttp2: false,
+        defaultFollowRedirects: true,
+        bodyCacheMaxMb: 50,
+        userAgent: '  Mozilla/5.0 (CustomTester)  ',
+        clientCertPath: '  /tmp/client.pem  ',
+        clientKeyPath: '  /tmp/client.key  ',
+        clientPfxPath: '',
+        clientCertPassphrase: 'super-secret-passphrase'
+      })
+      expect(saved.userAgent).toBe('Mozilla/5.0 (CustomTester)')
+      expect(saved.clientCertPath).toBe('/tmp/client.pem')
+      expect(saved.clientKeyPath).toBe('/tmp/client.key')
+      expect(saved.clientCertPassphrase).toBe('super-secret-passphrase')
+
+      const exported = db.exportProject(p.id)
+      expect(exported.networkSettings?.userAgent).toBe('Mozilla/5.0 (CustomTester)')
+      expect(exported.networkSettings?.clientCertPassphrase).toBe('')
+
+      expect(sanitizeNetworkSettings({}).userAgent).toBe('')
+    } finally {
+      db.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('loads PEM cert+key and PKCS#12 mTLS bundles and rejects partial PEM configs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tracebit-mtls-'))
+    try {
+      expect(loadClientTlsFromSettings({})).toBeUndefined()
+      expect(() => loadClientTlsFromSettings({ clientCertPath: '/nonexistent.pem' })).toThrow(/both a client certificate path and a private key path/i)
+
+      const certPath = join(dir, 'client.pem')
+      const keyPath = join(dir, 'client.key')
+      const pfxPath = join(dir, 'client.p12')
+      writeFileSync(certPath, 'FAKE-CERT-PEM', 'utf8')
+      writeFileSync(keyPath, 'FAKE-KEY-PEM', 'utf8')
+      writeFileSync(pfxPath, Buffer.from([0x30, 0x82, 0x01, 0x02]))
+
+      const pem = loadClientTlsFromSettings({ clientCertPath: certPath, clientKeyPath: keyPath, clientCertPassphrase: 'pw' })
+      expect(pem?.cert?.toString()).toBe('FAKE-CERT-PEM')
+      expect(pem?.key?.toString()).toBe('FAKE-KEY-PEM')
+      expect(pem?.passphrase).toBe('pw')
+
+      const pfx = loadClientTlsFromSettings({ clientPfxPath: pfxPath, clientCertPath: certPath, clientKeyPath: keyPath })
+      expect(pfx?.pfx).toEqual(Buffer.from([0x30, 0x82, 0x01, 0x02]))
+      expect(pfx?.cert).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('matches host:port and bare hostnames for subresource TLS cert trust', () => {
+    const reloadCalls: string[] = []
+    const mgr = new TabManager({ isDestroyed: () => false } as any, {
+      getSession: () => undefined,
+      attached: () => {},
+      detached: () => {},
+      changed: () => {},
+      sendToDecoder: () => {}
+    })
+    const fakeTab = {
+      id: 'tab-1',
+      sessionId: 'sess-1',
+      view: { webContents: { isDestroyed: () => false, reload: () => reloadCalls.push('tab-1') } },
+      ready: Promise.resolve(),
+      state: {
+        id: 'tab-1',
+        sessionId: 'sess-1',
+        url: 'https://app.internal.local/',
+        title: 'App',
+        favicon: null,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        secure: true,
+        error: null,
+        certError: null
+      }
+    }
+    ;(mgr as any).tabs.set('tab-1', fakeTab)
+    ;(mgr as any).activeId = 'tab-1'
+
+    mgr.noteSubresourceCertError('sess-1', 'api.internal.local', 'net::ERR_CERT_AUTHORITY_INVALID')
+    expect(fakeTab.state.certError).toEqual({
+      host: 'api.internal.local',
+      url: 'https://api.internal.local',
+      error: 'net::ERR_CERT_AUTHORITY_INVALID'
+    })
+    expect(mgr.isCertHostAllowed('api.internal.local')).toBe(false)
+
+    mgr.allowCertHost('api.internal.local:8443')
+    expect(mgr.isCertHostAllowed('api.internal.local:8443')).toBe(true)
+    expect(mgr.isCertHostAllowed('api.internal.local')).toBe(true)
+    expect(fakeTab.state.certError).toBeNull()
+    expect(reloadCalls).toEqual(['tab-1'])
+  })
+
+  it('handles HTTP Basic/Digest auth prompts, submission, cancel, and tab cleanup', () => {
+    const sent: Array<{ ch: string; payload: any }> = []
+    const c: any = Object.assign(Object.create(Controller.prototype), {
+      pendingAuth: new Map(),
+      send: (ch: string, payload: any) => sent.push({ ch, payload })
+    })
+
+    const cb1 = vi.fn()
+    c.onAuthRequired({ id: 't1' }, { url: 'https://staging.example.com/admin', host: 'staging.example.com', realm: 'Admin', scheme: 'basic', isProxy: false }, cb1)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].ch).toBe(CH.authPrompt)
+    expect(sent[0].payload.host).toBe('staging.example.com')
+
+    c.respondAuth(sent[0].payload.id, 'alice', 'hunter2')
+    expect(cb1).toHaveBeenCalledWith('alice', 'hunter2')
+    expect(c.pendingAuth.size).toBe(0)
+
+    const cb2 = vi.fn()
+    c.onAuthRequired({ id: 't2' }, { url: 'https://staging.example.com/api', host: 'staging.example.com', realm: '', scheme: 'digest', isProxy: false }, cb2)
+    c.respondAuth(sent[1].payload.id, null)
+    expect(cb2).toHaveBeenCalledWith()
+
+    const cb3 = vi.fn()
+    c.onAuthRequired({ id: 't3' }, { url: 'https://staging.example.com/x', host: 'staging.example.com', realm: '', scheme: 'basic', isProxy: false }, cb3)
+    c.cancelPendingAuth('t3')
+    expect(cb3).toHaveBeenCalledWith()
+    expect(c.pendingAuth.size).toBe(0)
+  })
+
+  it('auto-reattaches CDP capture when DevTools closes after debugger detach', async () => {
+    const reattach = vi.fn().mockResolvedValue(undefined)
+    const tab = {
+      id: 'tab-1',
+      state: { captureError: 'Capture detached: replaced_with_devtools' as string | null },
+      view: { webContents: { isDestroyed: () => false, debugger: { isAttached: () => false } } }
+    }
+    const c: any = Object.assign(Object.create(Controller.prototype), {
+      tabs: { get: (id: string) => (id === 'tab-1' ? tab : undefined) },
+      reattachTabCapture: reattach
+    })
+
+    await c.onTabDevToolsClosed(tab)
+    expect(reattach).toHaveBeenCalledWith('tab-1')
+
+    reattach.mockClear()
+    tab.state.captureError = null
+    tab.view.webContents.debugger.isAttached = () => true
+    await c.onTabDevToolsClosed(tab)
+    expect(reattach).not.toHaveBeenCalled()
+  })
+
+  it('forwards custom User-Agent and loaded mTLS credentials into transportOptions', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tracebit-topt-'))
+    try {
+      const certPath = join(dir, 'c.pem')
+      const keyPath = join(dir, 'k.key')
+      writeFileSync(certPath, 'CERT', 'utf8')
+      writeFileSync(keyPath, 'KEY', 'utf8')
+      const c: any = Object.assign(Object.create(Controller.prototype), {
+        networkSettings: () => ({
+          upstreamProxy: '',
+          proxyBypass: '',
+          ignoreTlsErrors: true,
+          defaultHttp2: false,
+          defaultFollowRedirects: false,
+          bodyCacheMaxMb: 50,
+          userAgent: 'TracebitTestUA/1.0',
+          clientCertPath: certPath,
+          clientKeyPath: keyPath,
+          clientPfxPath: '',
+          clientCertPassphrase: ''
+        }),
+        identityConfig: () => ({ customAuthHeaders: [] })
+      })
+      const opts = c.transportOptions()
+      expect(opts.defaultUserAgent).toBe('TracebitTestUA/1.0')
+      expect(opts.clientTls?.cert?.toString()).toBe('CERT')
+      expect(opts.clientTls?.key?.toString()).toBe('KEY')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

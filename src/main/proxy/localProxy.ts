@@ -11,7 +11,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import type { BodyResult, Header, LocalProxyConfig, LocalProxyState, NetworkRequest, ReplayRequestSnapshot, WsFrame } from '@shared/types'
 import type { InterceptResponseSnapshot } from '@shared/intercept'
-import { openProxyTunnel, shouldBypassProxy } from '../replay/httpClient'
+import { openProxyTunnel, shouldBypassProxy, type ClientTlsCredentials } from '../replay/httpClient'
 import { parseServerFrame } from '../replay/wsClient'
 
 const execFileAsync = promisify(execFile)
@@ -121,6 +121,7 @@ export interface LocalProxyDeps {
   isInScope: (url: string) => boolean
   ignoreTlsErrors: () => boolean
   upstreamProxy?: () => { proxy: string; bypass: string }
+  clientTls?: () => ClientTlsCredentials | undefined
   interceptRequest?: (
     req: ReplayRequestSnapshot,
     meta: { resourceType: string; sessionId: string }
@@ -508,6 +509,15 @@ export class LocalProxyServer {
     }
 
     const bufferForResponseHook = !!this.deps.interceptResponse && (this.deps.wantsResponseHook?.(effReq, reqTypeGuess) ?? false)
+    const clientTls = target.protocol === 'https:' ? this.deps.clientTls?.() : undefined
+    const clientTlsOpts = clientTls
+      ? {
+          ...(clientTls.pfx ? { pfx: clientTls.pfx } : {}),
+          ...(clientTls.cert ? { cert: clientTls.cert } : {}),
+          ...(clientTls.key ? { key: clientTls.key } : {}),
+          ...(clientTls.passphrase ? { passphrase: clientTls.passphrase } : {})
+        }
+      : {}
     const mod = target.protocol === 'https:' ? https : http
     const up = mod.request(
       {
@@ -517,7 +527,12 @@ export class LocalProxyServer {
         path: `${target.pathname}${target.search}`,
         method: effReq.method,
         headers: outHeaders,
-        ...(target.protocol === 'https:' && this.deps.ignoreTlsErrors() ? { rejectUnauthorized: false } : {}),
+        ...(target.protocol === 'https:'
+          ? {
+              ...(this.deps.ignoreTlsErrors() ? { rejectUnauthorized: false } : {}),
+              ...clientTlsOpts
+            }
+          : {}),
         ...(tunneledSocket
           ? {
               createConnection: () =>
@@ -525,7 +540,8 @@ export class LocalProxyServer {
                   ? tls.connect({
                       socket: tunneledSocket!,
                       servername: net.isIP(destHost) ? undefined : destHost,
-                      rejectUnauthorized: !this.deps.ignoreTlsErrors()
+                      rejectUnauthorized: !this.deps.ignoreTlsErrors(),
+                      ...clientTlsOpts
                     })
                   : tunneledSocket!
             }
@@ -694,11 +710,16 @@ export class LocalProxyServer {
       }
     }
 
+    const wsClientTls = isTls ? this.deps.clientTls?.() : undefined
     const upstreamSocket: net.Socket | tls.TLSSocket = isTls
       ? tls.connect({
           ...(tunneled ? { socket: tunneled } : { host: destHost, port: destPort }),
           servername: net.isIP(destHost) ? undefined : destHost,
-          rejectUnauthorized: !this.deps.ignoreTlsErrors()
+          rejectUnauthorized: !this.deps.ignoreTlsErrors(),
+          ...(wsClientTls?.pfx ? { pfx: wsClientTls.pfx } : {}),
+          ...(wsClientTls?.cert ? { cert: wsClientTls.cert } : {}),
+          ...(wsClientTls?.key ? { key: wsClientTls.key } : {}),
+          ...(wsClientTls?.passphrase ? { passphrase: wsClientTls.passphrase } : {})
         })
       : (tunneled ?? net.connect({ host: destHost, port: destPort }))
 

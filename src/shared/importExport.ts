@@ -8,7 +8,12 @@ export const DEFAULT_NETWORK_SETTINGS: NetworkSettings = {
   ignoreTlsErrors: false,
   defaultHttp2: false,
   defaultFollowRedirects: false,
-  bodyCacheMaxMb: 50
+  bodyCacheMaxMb: 50,
+  userAgent: '',
+  clientCertPath: '',
+  clientKeyPath: '',
+  clientPfxPath: '',
+  clientCertPassphrase: ''
 }
 
 export function sanitizeNetworkSettings(v: unknown): NetworkSettings {
@@ -21,7 +26,12 @@ export function sanitizeNetworkSettings(v: unknown): NetworkSettings {
     ignoreTlsErrors: o.ignoreTlsErrors === true,
     defaultHttp2: o.defaultHttp2 === true,
     defaultFollowRedirects: o.defaultFollowRedirects === true,
-    bodyCacheMaxMb: Math.max(0, Math.min(500, mbRaw))
+    bodyCacheMaxMb: Math.max(0, Math.min(500, mbRaw)),
+    userAgent: typeof o.userAgent === 'string' ? o.userAgent.trim().slice(0, 600) : '',
+    clientCertPath: typeof o.clientCertPath === 'string' ? o.clientCertPath.trim().slice(0, 1000) : '',
+    clientKeyPath: typeof o.clientKeyPath === 'string' ? o.clientKeyPath.trim().slice(0, 1000) : '',
+    clientPfxPath: typeof o.clientPfxPath === 'string' ? o.clientPfxPath.trim().slice(0, 1000) : '',
+    clientCertPassphrase: typeof o.clientCertPassphrase === 'string' ? o.clientCertPassphrase.slice(0, 500) : ''
   }
 }
 

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AppSnapshot, BrowserSession, BrowserTab, EvidenceInput, NoteLinkInput, Project, ProjectStats, ScopeRule } from '@shared/types'
+import type { AppSnapshot, BrowserAuthPrompt, BrowserSession, BrowserTab, EvidenceInput, NoteLinkInput, Project, ProjectStats, ScopeRule } from '@shared/types'
 
 /**
  * Top-level workspaces, reached from the sidebar. Tracebit is a security workbench first;
@@ -56,6 +56,7 @@ export type DialogState =
   | { kind: 'deleteProject' }
   | { kind: 'newIdentity' }
   | { kind: 'importCurl' }
+  | { kind: 'httpAuth'; prompt: BrowserAuthPrompt }
   | { kind: 'requestNote'; requestId: string; current: string }
   | { kind: 'settings'; section: SettingsSection }
   | { kind: 'replayAs'; replayId: string }

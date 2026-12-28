@@ -41,6 +41,21 @@ export interface ScopeRule {
   enabled: boolean
 }
 
+export interface BrowserAuthPrompt {
+  id: string
+  tabId: string
+  url: string
+  host: string
+  realm: string
+  scheme: string
+  isProxy: boolean
+}
+
+export interface BrowserNotice {
+  message: string
+  tone?: 'info' | 'success' | 'warning' | 'error'
+}
+
 export interface BrowserTab {
   id: string
   sessionId: string
@@ -238,6 +253,16 @@ export interface NetworkSettings {
   defaultFollowRedirects: boolean
   /** Disk-backed SQLite response body cache cap per project in MB (0 = memory-only). */
   bodyCacheMaxMb: number
+  /** Optional custom User-Agent override applied to embedded browser sessions and default HTTP client requests. */
+  userAgent?: string
+  /** Optional mTLS client certificate PEM file path. */
+  clientCertPath?: string
+  /** Optional mTLS client private key PEM file path. */
+  clientKeyPath?: string
+  /** Optional mTLS PKCS#12 (.p12 / .pfx) bundle file path (alternative to PEM cert + key). */
+  clientPfxPath?: string
+  /** Optional passphrase for an encrypted mTLS private key or PKCS#12 bundle. */
+  clientCertPassphrase?: string
 }
 
 export interface ReplayRequestSnapshot {

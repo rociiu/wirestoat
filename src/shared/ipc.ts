@@ -13,6 +13,8 @@ import type {
   AppSnapshot,
   BodyMatch,
   BodyResult,
+  BrowserAuthPrompt,
+  BrowserNotice,
   BrowserSession,
   BrowserTab,
   CookieInfo,
@@ -93,6 +95,10 @@ export interface TracebitApi {
     reload(id: string): Promise<void>
     stop(id: string): Promise<void>
     setSession(id: string, sessionId: string): Promise<void>
+    /** Open or close detached Chrome DevTools for the inspected page. */
+    toggleDevTools(id: string): Promise<void>
+    /** Re-attach CDP network capture on a tab (e.g. after DevTools detached the debugger). */
+    reattachCapture(id: string): Promise<void>
   }
   layout: {
     setPageBounds(bounds: Bounds): void
@@ -201,12 +207,16 @@ export interface TracebitApi {
     setDetached(on: boolean): Promise<void>
     /** Trust TLS certificate errors for `host` (e.g. staging/self-signed) and reload affected tabs. */
     allowCertHost(host: string): Promise<void>
+    /** Respond to (or cancel, with username=null) a pending HTTP Basic/Digest/Proxy authentication prompt. */
+    respondAuth(id: string, username: string | null, password?: string): Promise<void>
   }
   network: {
     get(): Promise<NetworkSettings>
     set(settings: NetworkSettings): Promise<NetworkSettings>
     bodyCacheStats(): Promise<{ count: number; bytes: number }>
     clearBodyCache(): Promise<{ count: number; bytes: number }>
+    /** Pick a local mTLS PEM certificate, private key, or PKCS#12 (.p12/.pfx) file via native file dialog. */
+    pickCertFile(kind: 'cert' | 'key' | 'pfx'): Promise<{ path: string } | null>
   }
   sequence: {
     list(): Promise<Sequence[]>
@@ -299,6 +309,8 @@ export interface TracebitApi {
     domMonitor(cb: (state: DomMonitorState) => void): () => void
     oast(cb: (state: OastState) => void): () => void
     proxy(cb: (state: LocalProxyState) => void): () => void
+    authPrompt(cb: (prompt: BrowserAuthPrompt) => void): () => void
+    notice(cb: (notice: BrowserNotice) => void): () => void
   }
 }
 
@@ -329,7 +341,9 @@ export const CH = {
   authz: 'tracebit:authz',
   domMonitor: 'tracebit:domMonitor',
   oast: 'tracebit:oast',
-  proxy: 'tracebit:proxy'
+  proxy: 'tracebit:proxy',
+  authPrompt: 'tracebit:authPrompt',
+  notice: 'tracebit:notice'
 } as const
 
 /** Request/response methods exposed through the preload bridge (allow-list). */
@@ -339,7 +353,7 @@ export const INVOKE_METHODS = [
   'session.create', 'session.rename', 'session.clear', 'session.remove',
   'scope.add', 'scope.update', 'scope.remove',
   'tab.create', 'tab.close', 'tab.activate', 'tab.navigate', 'tab.back', 'tab.forward',
-  'tab.reload', 'tab.stop', 'tab.setSession',
+  'tab.reload', 'tab.stop', 'tab.setSession', 'tab.toggleDevTools', 'tab.reattachCapture',
   'traffic.getBody', 'traffic.getPostData', 'traffic.clear', 'traffic.wsFrames', 'traffic.observations', 'traffic.jsRecon', 'traffic.searchBodies', 'traffic.importHar', 'traffic.setAnnotation',
   'proxy.state', 'proxy.setConfig', 'proxy.exportCa',
   'graphql.introspect',
@@ -351,9 +365,9 @@ export const INVOKE_METHODS = [
   'wsClient.list', 'wsClient.frames', 'wsClient.connect', 'wsClient.send', 'wsClient.close',
   'env.get', 'env.set',
   'rules.get', 'rules.set',
-  'network.get', 'network.set', 'network.bodyCacheStats', 'network.clearBodyCache',
+  'network.get', 'network.set', 'network.bodyCacheStats', 'network.clearBodyCache', 'network.pickCertFile',
   'sites.get', 'sites.set',
-  'browser.setDetached', 'browser.allowCertHost',
+  'browser.setDetached', 'browser.allowCertHost', 'browser.respondAuth',
   'sequence.list', 'sequence.create', 'sequence.update', 'sequence.remove', 'sequence.run', 'sequence.stop',
   'sequence.runs', 'sequence.deleteRun', 'sequence.exportVarsToEnv',
   'intercept.state', 'intercept.set', 'intercept.forward', 'intercept.drop', 'intercept.forwardAll',

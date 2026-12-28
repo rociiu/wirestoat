@@ -1,7 +1,7 @@
 import { BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type { Bounds } from '@shared/ipc'
-import type { BrowserSession, BrowserTab } from '@shared/types'
+import type { BrowserAuthPrompt, BrowserSession, BrowserTab } from '@shared/types'
 import { normalizeAddress } from '@shared/url'
 import { partitionFor, prepareSession } from './security'
 
@@ -28,8 +28,22 @@ export interface TabHooks {
   popupDetached?(popupId: string): void
   /** True when the project allows ignoring TLS cert errors for `host`. */
   shouldIgnoreCertError?(host: string): boolean
+  /** Fired when page DevTools closes so capture can automatically re-attach if detached. */
+  devToolsClosed?(tab: ManagedTab): Promise<void> | void
+  /** Fired when a page or proxy requests HTTP Basic/Digest/NTLM credentials. */
+  onAuthRequired?(tab: ManagedTab, info: Omit<BrowserAuthPrompt, 'id' | 'tabId'>, callback: (username?: string, password?: string) => void): void
   changed(state: { tabs: BrowserTab[]; activeTabId: string | null; detached: boolean }): void
   sendToDecoder(text: string): void
+}
+
+function stripPort(host: string): string {
+  const clean = host.trim().toLowerCase()
+  if (clean.startsWith('[')) {
+    const end = clean.indexOf(']')
+    return end > 0 ? clean.slice(1, end) : clean
+  }
+  const idx = clean.lastIndexOf(':')
+  return idx > 0 ? clean.slice(0, idx) : clean
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -175,19 +189,59 @@ export class TabManager {
     for (const id of [...this.order]) this.close(id)
   }
 
+  /** Check whether a host or bare hostname has been trusted (session-allowed or project ignoreTlsErrors). */
+  isCertHostAllowed(hostOrHostname: string): boolean {
+    const clean = hostOrHostname.trim().toLowerCase()
+    if (!clean) return false
+    const bare = stripPort(clean)
+    return (
+      this.allowedCertHosts.has(clean) ||
+      this.allowedCertHosts.has(bare) ||
+      !!this.hooks.shouldIgnoreCertError?.(clean) ||
+      !!this.hooks.shouldIgnoreCertError?.(bare)
+    )
+  }
+
+  /** Record a subresource/XHR/fetch/WS TLS error caught at the Chromium session layer so the user can trust it. */
+  noteSubresourceCertError(sessionId: string, hostname: string, error: string): void {
+    const clean = hostname.trim().toLowerCase()
+    if (!clean || this.isCertHostAllowed(clean)) return
+    const active = this.active()
+    const target =
+      active && active.sessionId === sessionId
+        ? active
+        : [...this.tabs.values()].find((t) => t.sessionId === sessionId)
+    if (!target) return
+    if (target.state.certError && stripPort(target.state.certError.host) === clean) return
+    target.state.certError = { host: clean, url: `https://${clean}`, error }
+    this.notify()
+  }
+
   /** Allow a host past TLS certificate errors for staging/dev targets, and reload affected tabs. */
   allowCertHost(host: string): void {
     const clean = host.trim().toLowerCase()
     if (!clean) return
+    const bare = stripPort(clean)
     this.allowedCertHosts.add(clean)
+    if (bare) this.allowedCertHosts.add(bare)
     for (const tab of this.tabs.values()) {
-      if (tab.state.certError?.host.toLowerCase() === clean) {
+      const errHost = tab.state.certError?.host.toLowerCase()
+      if (errHost && (errHost === clean || stripPort(errHost) === bare)) {
         tab.state.certError = null
         tab.state.error = null
         this.reload(tab.id)
       }
     }
     this.notify()
+  }
+
+  /** Open or close detached Chrome DevTools for a tab's inspected page. */
+  toggleDevTools(id: string): void {
+    const tab = this.tabs.get(id)
+    if (!tab || tab.view.webContents.isDestroyed()) return
+    const wc = tab.view.webContents
+    if (wc.isDevToolsOpened()) wc.closeDevTools()
+    else wc.openDevTools({ mode: 'detach' })
   }
 
   clearAllowedCertHosts(): void {
@@ -416,19 +470,38 @@ export class TabManager {
     wc.on('did-create-window', (childWin) => {
       const popupId = `popup:${randomUUID()}`
       this.popups.set(popupId, childWin)
-      childWin.webContents.on('certificate-error', (e, url, _err, _cert, callback) => {
+      childWin.webContents.on('certificate-error', (e, url, error, _cert, callback) => {
         let host = ''
         try {
           host = new URL(url).host.toLowerCase()
         } catch {
           /* ignore */
         }
-        if (host && (this.allowedCertHosts.has(host) || this.hooks.shouldIgnoreCertError?.(host))) {
+        if (host && this.isCertHostAllowed(host)) {
           e.preventDefault()
           callback(true)
         } else {
+          if (host) {
+            s.certError = { host, url, error }
+            this.notify()
+          }
           callback(false)
         }
+      })
+      childWin.webContents.on('login', (event, details, authInfo, callback) => {
+        if (!this.hooks.onAuthRequired) return
+        event.preventDefault()
+        this.hooks.onAuthRequired(
+          tab,
+          {
+            url: details.url,
+            host: authInfo.host,
+            realm: authInfo.realm || '',
+            scheme: authInfo.scheme || 'basic',
+            isProxy: !!authInfo.isProxy
+          },
+          callback
+        )
       })
       void this.hooks.popupAttached?.(popupId, tab.id, tab.sessionId, childWin.webContents)
       childWin.on('closed', () => {
@@ -498,7 +571,7 @@ export class TabManager {
       } catch {
         /* ignore */
       }
-      if (host && (this.allowedCertHosts.has(host) || this.hooks.shouldIgnoreCertError?.(host))) {
+      if (host && this.isCertHostAllowed(host)) {
         e.preventDefault()
         callback(true)
         return
@@ -508,6 +581,24 @@ export class TabManager {
       s.certError = host ? { host, url, error } : null
       callback(false)
       this.notify()
+    })
+    wc.on('login', (event, details, authInfo, callback) => {
+      if (!this.hooks.onAuthRequired) return
+      event.preventDefault()
+      this.hooks.onAuthRequired(
+        tab,
+        {
+          url: details.url,
+          host: authInfo.host,
+          realm: authInfo.realm || '',
+          scheme: authInfo.scheme || 'basic',
+          isProxy: !!authInfo.isProxy
+        },
+        callback
+      )
+    })
+    wc.on('devtools-closed', () => {
+      void this.hooks.devToolsClosed?.(tab)
     })
     wc.on('render-process-gone', (_e, details) => {
       s.error = `The page crashed (${details.reason})`

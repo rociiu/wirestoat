@@ -75,6 +75,8 @@ export function App() {
       api.on.authz((s) => useAuthz.getState()._apply(s)),
       api.on.oast((s) => useOast.getState()._apply(s)),
       api.on.proxy((s) => useProxy.getState()._apply(s)),
+      api.on.authPrompt((prompt) => openDialog({ kind: 'httpAuth', prompt })),
+      api.on.notice((n) => useUi.getState().notify(n.message, n.tone ?? 'info')),
       api.on.shortcut((name) => {
         if (useUi.getState().busy) return
         // ⌘L reveals a hidden browser before its address bar takes focus.

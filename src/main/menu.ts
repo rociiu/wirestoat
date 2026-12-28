@@ -9,6 +9,8 @@ export interface MenuActions {
   back(): void
   forward(): void
   newProject(): void
+  togglePageDevTools(): void
+  toggleShellDevTools?(): void
   shortcut(name: ShortcutName): void
 }
 
@@ -44,7 +46,11 @@ export function installMenu(a: MenuActions): void {
         { label: 'Tool Only (Focus)', accelerator: 'CmdOrCtrl+Shift+\\', click: () => a.shortcut('maximizePanel') },
         { type: 'separator' },
         { role: 'togglefullscreen' },
-        ...(app.isPackaged ? [] : ([{ type: 'separator' }, { role: 'toggleDevTools' }] as MenuItemConstructorOptions[]))
+        { type: 'separator' },
+        { label: 'Inspect Page (DevTools)', accelerator: 'CmdOrCtrl+Alt+I', click: a.togglePageDevTools },
+        ...(app.isPackaged
+          ? []
+          : ([{ label: 'Toggle App Shell DevTools', accelerator: 'CmdOrCtrl+Alt+Shift+I', click: () => a.toggleShellDevTools?.() }] as MenuItemConstructorOptions[]))
       ]
     },
     {

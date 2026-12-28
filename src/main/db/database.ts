@@ -404,7 +404,7 @@ export class TracebitDb {
       wsFrames: this.listWsFrames(projectId),
       authzEntries: this.listAuthzEntries(projectId),
       oastData: this.getOastData(projectId),
-      networkSettings: this.getNetworkSettings(projectId),
+      networkSettings: { ...this.getNetworkSettings(projectId), clientCertPassphrase: '' },
       identityConfig: this.getIdentityConfig(projectId),
       authzConfig: { ...this.getAuthzConfig(projectId), enabled: false },
       oastConfig: { ...this.getOastConfig(projectId), enabled: false, authHeader: '' }

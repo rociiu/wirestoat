@@ -220,8 +220,20 @@ export function TopBar() {
     <header className="topbar drag">
       <button
         className="tb-state no-drag"
-        onClick={() => showWorkspace('traffic', 'requests')}
-        title={errors.length ? errors.map((t) => `${t.title}: ${t.captureError}`).join('\n') : 'Every request captured by CDP or Local Proxy is recorded'}
+        onClick={() => {
+          if (errors.length) {
+            void Promise.all(errors.map((t) => window.tracebit.tab.reattachCapture(t.id)))
+              .then(() => useUi.getState().notify('Re-attached capture on affected tab(s)', 'success'))
+              .catch(() => showWorkspace('traffic', 'requests'))
+          } else {
+            showWorkspace('traffic', 'requests')
+          }
+        }}
+        title={
+          errors.length
+            ? `${errors.map((t) => `${t.title}: ${t.captureError}`).join('\n')}\n\nClick to re-attach capture.`
+            : 'Every request captured by CDP or Local Proxy is recorded'
+        }
       >
         <span className={errors.length ? 'dot hold' : 'dot live'} />
         {errors.length ? 'Capture degraded' : 'Capturing'}

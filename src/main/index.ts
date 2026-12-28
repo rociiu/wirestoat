@@ -54,6 +54,8 @@ function createWindow(): void {
     back: () => c.tabs.active() && c.tabs.back(c.tabs.activeTabId!),
     forward: () => c.tabs.active() && c.tabs.forward(c.tabs.activeTabId!),
     newProject: () => c.shortcut('newProject'),
+    togglePageDevTools: () => c.tabs.activeTabId && c.tabs.toggleDevTools(c.tabs.activeTabId),
+    toggleShellDevTools: () => ui.webContents.toggleDevTools(),
     shortcut: (name) => c.shortcut(name)
   })
 

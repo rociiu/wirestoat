@@ -145,6 +145,10 @@ function commands(): Command[] {
 
     { group: 'Browser', label: 'New tab', hint: '⌘T', run: () => void api.tab.create() },
     { group: 'Browser', label: 'Reload page', hint: '⌘R', run: () => tab && void api.tab.reload(tab.id) },
+    { group: 'Browser', label: 'Toggle Page DevTools', hint: '⌥⌘I', run: () => tab && void api.tab.toggleDevTools(tab.id) },
+    ...(tab?.captureError
+      ? [{ group: 'Browser', label: 'Re-attach tab capture', detail: tab.captureError, run: () => void api.tab.reattachCapture(tab.id) }]
+      : []),
 
     { group: 'Layout', label: ui.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar', run: ui.toggleSidebar },
     { group: 'Layout', label: ui.browserShown || ui.workspaceTab === 'browser' ? 'Hide embedded browser' : 'Open embedded browser (docked)', hint: '⌘B', run: ui.toggleBrowser },

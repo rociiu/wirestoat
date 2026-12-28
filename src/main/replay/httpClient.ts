@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import http2 from 'node:http2'
@@ -5,10 +6,63 @@ import net from 'node:net'
 import tls from 'node:tls'
 import zlib from 'node:zlib'
 import { createHash } from 'node:crypto'
-import type { Header, RedirectHop, ReplayRequestSnapshot, ReplayResponseSnapshot } from '@shared/types'
+import type { Header, NetworkSettings, RedirectHop, ReplayRequestSnapshot, ReplayResponseSnapshot } from '@shared/types'
 import { MAX_STORED_BODY_BYTES } from '@shared/types'
 import { getHeader, HOP_BY_HOP, rawPathFromUrl } from '@shared/http'
 import { isAuthHeader } from '@shared/identity'
+
+/** Optional mTLS client certificate material loaded from PEM files or a PKCS#12 (.p12/.pfx) bundle. */
+export interface ClientTlsCredentials {
+  cert?: Buffer | string
+  key?: Buffer | string
+  pfx?: Buffer
+  passphrase?: string
+}
+
+let cachedClientTls: { key: string; creds: ClientTlsCredentials } | null = null
+
+/** Load configured mTLS client credentials from disk (mtime-cached), or return undefined when not configured. */
+export function loadClientTlsFromSettings(
+  net: Pick<NetworkSettings, 'clientCertPath' | 'clientKeyPath' | 'clientPfxPath' | 'clientCertPassphrase'>
+): ClientTlsCredentials | undefined {
+  const pfxPath = net.clientPfxPath?.trim()
+  const certPath = net.clientCertPath?.trim()
+  const keyPath = net.clientKeyPath?.trim()
+  const passphrase = net.clientCertPassphrase || undefined
+  if (pfxPath) {
+    const mtime = statSync(pfxPath).mtimeMs
+    const cacheKey = `pfx:${pfxPath}:${mtime}:${passphrase ?? ''}`
+    if (cachedClientTls?.key === cacheKey) return cachedClientTls.creds
+    const creds: ClientTlsCredentials = { pfx: readFileSync(pfxPath), ...(passphrase ? { passphrase } : {}) }
+    cachedClientTls = { key: cacheKey, creds }
+    return creds
+  }
+  if (certPath || keyPath) {
+    if (!certPath || !keyPath) throw new Error('mTLS PEM requires both a client certificate path and a private key path')
+    const cm = statSync(certPath).mtimeMs
+    const km = statSync(keyPath).mtimeMs
+    const cacheKey = `pem:${certPath}:${cm}:${keyPath}:${km}:${passphrase ?? ''}`
+    if (cachedClientTls?.key === cacheKey) return cachedClientTls.creds
+    const creds: ClientTlsCredentials = {
+      cert: readFileSync(certPath),
+      key: readFileSync(keyPath),
+      ...(passphrase ? { passphrase } : {})
+    }
+    cachedClientTls = { key: cacheKey, creds }
+    return creds
+  }
+  return undefined
+}
+
+function tlsClientOpts(c?: ClientTlsCredentials): Partial<tls.ConnectionOptions> {
+  if (!c) return {}
+  return {
+    ...(c.pfx ? { pfx: c.pfx } : {}),
+    ...(c.cert ? { cert: c.cert } : {}),
+    ...(c.key ? { key: c.key } : {}),
+    ...(c.passphrase ? { passphrase: c.passphrase } : {})
+  }
+}
 
 export interface SendOptions {
   timeoutMs?: number
@@ -33,6 +87,10 @@ export interface SendOptions {
   upstreamProxy?: string
   /** Comma-separated hostnames that bypass `upstreamProxy`. */
   proxyBypass?: string
+  /** Optional mTLS client certificate credentials for HTTPS targets. */
+  clientTls?: ClientTlsCredentials
+  /** Optional default User-Agent header applied when the request does not already set one. */
+  defaultUserAgent?: string
   /** Optional scope check before following any 3xx redirect target. Returning false stops redirecting safely. */
   canFollowUrl?: (url: string) => boolean
   /** Additional custom auth header names to strip on cross-origin redirects. */
@@ -288,6 +346,8 @@ async function sendHttp2Once(
     maxBodyBytes: number
     ignoreTlsErrors: boolean
     proxyUrl?: URL
+    clientTls?: ClientTlsCredentials
+    defaultUserAgent?: string
     signal?: AbortSignal
   }
 ): Promise<SendResult> {
@@ -309,8 +369,10 @@ async function sendHttp2Once(
     let deadline: ReturnType<typeof setTimeout> | undefined
     const authority = getHeader(req.headers, 'host') || url.host
     const body = buildBodyBuffer(req)
+    const clientTls = tlsClientOpts(opts.clientTls)
     const connectOpts: http2.SecureClientSessionOptions = {
       rejectUnauthorized: !opts.ignoreTlsErrors,
+      ...clientTls,
       ...(net.isIP(dest.host) ? {} : { servername: dest.host }),
       ...(tunneledSocket
         ? {
@@ -319,7 +381,8 @@ async function sendHttp2Once(
                 socket: tunneledSocket!,
                 servername: net.isIP(dest.host) ? undefined : dest.host,
                 rejectUnauthorized: !opts.ignoreTlsErrors,
-                ALPNProtocols: ['h2']
+                ALPNProtocols: ['h2'],
+                ...clientTls
               })
           }
         : {})
@@ -362,6 +425,7 @@ async function sendHttp2Once(
       const existing = h2Headers[lower]
       h2Headers[lower] = existing === undefined ? v : Array.isArray(existing) ? [...existing, v] : [String(existing), v]
     }
+    if (opts.defaultUserAgent && h2Headers['user-agent'] === undefined) h2Headers['user-agent'] = opts.defaultUserAgent
     if (body) h2Headers['content-length'] = String(body.length)
     else if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) h2Headers['content-length'] = '0'
 
@@ -422,6 +486,8 @@ async function sendHttp1Once(
     maxBodyBytes: number
     ignoreTlsErrors: boolean
     proxyUrl?: URL
+    clientTls?: ClientTlsCredentials
+    defaultUserAgent?: string
     signal?: AbortSignal
   }
 ): Promise<SendResult> {
@@ -451,6 +517,7 @@ async function sendHttp1Once(
       headers[lower] = existing === undefined ? v : Array.isArray(existing) ? [...existing, v] : [existing, v]
     }
     if (!explicitHost) headers['host'] = url.host
+    if (opts.defaultUserAgent && headers['user-agent'] === undefined) headers['user-agent'] = opts.defaultUserAgent
     if (body) headers['content-length'] = String(body.length)
     else if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) headers['content-length'] = '0'
 
@@ -468,6 +535,7 @@ async function sendHttp1Once(
         ? https
         : http
 
+    const clientTls = tlsClientOpts(opts.clientTls)
     const requestOptions: https.RequestOptions = usePlainHttpProxy
       ? {
           host: opts.proxyUrl!.hostname,
@@ -490,6 +558,7 @@ async function sendHttp1Once(
           ...(dest.protocol === 'https:'
             ? {
                 rejectUnauthorized: !opts.ignoreTlsErrors,
+                ...clientTls,
                 ...(net.isIP(dest.host) ? {} : { servername: dest.host })
               }
             : {}),
@@ -500,7 +569,8 @@ async function sendHttp1Once(
                     ? tls.connect({
                         socket: tunneledSocket!,
                         servername: net.isIP(dest.host) ? undefined : dest.host,
-                        rejectUnauthorized: !opts.ignoreTlsErrors
+                        rejectUnauthorized: !opts.ignoreTlsErrors,
+                        ...clientTls
                       })
                     : tunneledSocket!
               }
@@ -677,6 +747,7 @@ async function sendRawHttp1Once(
     maxBodyBytes: number
     ignoreTlsErrors: boolean
     proxyUrl?: URL
+    clientTls?: ClientTlsCredentials
     signal?: AbortSignal
   }
 ): Promise<SendResult> {
@@ -701,7 +772,8 @@ async function sendRawHttp1Once(
         socket = tls.connect({
           ...(tunneled ? { socket: tunneled } : { host: dest.host, port: dest.port }),
           servername: net.isIP(dest.host) ? undefined : dest.host,
-          rejectUnauthorized: !opts.ignoreTlsErrors
+          rejectUnauthorized: !opts.ignoreTlsErrors,
+          ...tlsClientOpts(opts.clientTls)
         })
       } else {
         socket = tunneled ?? net.connect({ host: dest.host, port: dest.port })
@@ -826,7 +898,17 @@ export async function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions 
     }
     const dest = resolveDestination(current, url)
     const activeProxy = proxyUrl && !shouldBypassProxy(dest.host, opts.proxyBypass) ? proxyUrl : undefined
-    const singleOpts = { timeoutMs, maxReadBytes, maxDecodedBytes, maxBodyBytes, ignoreTlsErrors, proxyUrl: activeProxy, signal: opts.signal }
+    const singleOpts = {
+      timeoutMs,
+      maxReadBytes,
+      maxDecodedBytes,
+      maxBodyBytes,
+      ignoreTlsErrors,
+      proxyUrl: activeProxy,
+      clientTls: opts.clientTls,
+      defaultUserAgent: opts.defaultUserAgent,
+      signal: opts.signal
+    }
 
     const res =
       useRawWire

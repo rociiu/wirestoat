@@ -729,6 +729,16 @@ function NetworkSettingsPanel() {
             onChange={(e) => setDraft({ ...draft, proxyBypass: e.target.value })}
           />
         </label>
+        <label className="field-row">
+          <span>User-Agent</span>
+          <input
+            className="input mono grow"
+            value={draft.userAgent ?? ''}
+            placeholder="Default Chrome User-Agent (blank = automatic)"
+            spellCheck={false}
+            onChange={(e) => setDraft({ ...draft, userAgent: e.target.value })}
+          />
+        </label>
         <label className="check-sm" title="Allow self-signed, expired, or mismatched TLS certificates for staging and internal targets">
           <input
             type="checkbox"
@@ -771,6 +781,77 @@ function NetworkSettingsPanel() {
           <button className="btn xs ghost" disabled={cacheStats.count === 0} onClick={() => void clearCache()}>
             Clear
           </button>
+        </div>
+        <div className="id-adv" style={{ marginTop: 4 }}>
+          <div className="id-subhead" style={{ marginTop: 0 }}>
+            <span className="strong">Client TLS Certificate (mTLS)</span>
+            <span className="muted small">Used by Repeater, Intruder, Replay As, Auto-Authz, Automate &amp; Local Proxy</span>
+          </div>
+          <div className="field-row">
+            <span>Cert (.pem)</span>
+            <input
+              className="input sm mono grow"
+              value={draft.clientCertPath ?? ''}
+              placeholder="/path/to/client.pem (or use PKCS#12 below)"
+              spellCheck={false}
+              onChange={(e) => setDraft({ ...draft, clientCertPath: e.target.value })}
+            />
+            <button
+              className="btn xs ghost"
+              onClick={() =>
+                void window.tracebit.network.pickCertFile('cert').then((r) => r && setDraft({ ...draft, clientCertPath: r.path }))
+              }
+            >
+              Browse…
+            </button>
+          </div>
+          <div className="field-row">
+            <span>Key (.key)</span>
+            <input
+              className="input sm mono grow"
+              value={draft.clientKeyPath ?? ''}
+              placeholder="/path/to/client.key"
+              spellCheck={false}
+              onChange={(e) => setDraft({ ...draft, clientKeyPath: e.target.value })}
+            />
+            <button
+              className="btn xs ghost"
+              onClick={() =>
+                void window.tracebit.network.pickCertFile('key').then((r) => r && setDraft({ ...draft, clientKeyPath: r.path }))
+              }
+            >
+              Browse…
+            </button>
+          </div>
+          <div className="field-row">
+            <span>PKCS#12</span>
+            <input
+              className="input sm mono grow"
+              value={draft.clientPfxPath ?? ''}
+              placeholder="/path/to/client.p12 or .pfx (overrides PEM cert + key)"
+              spellCheck={false}
+              onChange={(e) => setDraft({ ...draft, clientPfxPath: e.target.value })}
+            />
+            <button
+              className="btn xs ghost"
+              onClick={() =>
+                void window.tracebit.network.pickCertFile('pfx').then((r) => r && setDraft({ ...draft, clientPfxPath: r.path }))
+              }
+            >
+              Browse…
+            </button>
+          </div>
+          <label className="field-row">
+            <span>Passphrase</span>
+            <input
+              className="input sm mono grow"
+              type="password"
+              value={draft.clientCertPassphrase ?? ''}
+              placeholder="Optional key / PKCS#12 passphrase (never included in project exports)"
+              spellCheck={false}
+              onChange={(e) => setDraft({ ...draft, clientCertPassphrase: e.target.value })}
+            />
+          </label>
         </div>
       </div>
       <div className="env-actions" style={{ marginTop: 12 }}>

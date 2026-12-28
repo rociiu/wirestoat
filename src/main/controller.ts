@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { BaseWindow, dialog, session as electronSession, type BrowserWindow, type Session, type WebContents } from 'electron'
+import { basename, join } from 'node:path'
+import { app, BaseWindow, dialog, session as electronSession, type BrowserWindow, type Session, type WebContents } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import type {
   AppSnapshot,
   BodyMatch,
   BodyResult,
+  BrowserAuthPrompt,
   BrowserSession,
   CookieInfo,
   DomStorageSnapshot,
@@ -98,7 +99,7 @@ import { buildEndpoints } from '@shared/endpoints'
 import { buildCookieHeader } from '@shared/http'
 import type { Sequence, SequenceStepResult, SequenceRunProgress, WsClientConnection } from '@shared/types'
 import type { TransformOp } from '@shared/decode'
-import { partitionFor } from './browser/security'
+import { applySessionUserAgent, partitionFor } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
 import { TabCapture } from './capture/tabCapture'
@@ -107,6 +108,7 @@ import { WsFrameStore } from './capture/wsStore'
 import { TrafficStore } from './capture/trafficStore'
 import { TracebitDb } from './db/database'
 import { NodeHttpEngine, type HttpEngine } from './replay/engine'
+import { loadClientTlsFromSettings, type ClientTlsCredentials } from './replay/httpClient'
 import { WsClientManager } from './replay/wsClient'
 import { LocalProxyServer, type ProxyRequestDecision, type ProxyResponseDecision } from './proxy/localProxy'
 import { runDecoderStepAsync, signJwt, signJwtHs256, verifyJwt, verifyJwtHs256, type JwtSignAlg } from './decoder/crypto'
@@ -169,6 +171,10 @@ export class Controller {
   private interactsh = new InteractshClient()
   /** Tabs with DOM Monitor enabled (preserved across blank tabs and session switches). */
   private domMonitorTabs = new Set<string>()
+  /** Pending HTTP Basic/Digest/Proxy auth prompts awaiting user response. */
+  private pendingAuth = new Map<string, { tabId: string; callback: (username?: string, password?: string) => void }>()
+  /** Partitions that already have download and cert-verify hooks attached. */
+  private hookedPartitions = new Set<string>()
 
   constructor(
     readonly db: TracebitDb,
@@ -198,6 +204,7 @@ export class Controller {
         const net = this.networkSettings()
         return { proxy: net.upstreamProxy, bypass: net.proxyBypass }
       },
+      clientTls: () => this.safeClientTls(),
       interceptRequest: (req, meta) => this.onProxyRequest(req, meta),
       wantsResponseHook: (req, resourceType) => this.proxyWantsResponseHook(req, resourceType),
       interceptResponse: (req, res, meta) => this.onProxyResponse(req, res, meta),
@@ -232,6 +239,8 @@ export class Controller {
       popupAttached: (popupId, tabId, sessionId, wc) => this.onPopupAttached(popupId, tabId, sessionId, wc),
       popupDetached: (popupId) => this.onPopupDetached(popupId),
       shouldIgnoreCertError: () => this.networkSettings().ignoreTlsErrors,
+      devToolsClosed: (tab) => this.onTabDevToolsClosed(tab),
+      onAuthRequired: (tab, info, callback) => this.onAuthRequired(tab, info, callback),
       changed: (state) => this.send(CH.tabs, state),
       sendToDecoder: (text) => this.send(CH.decoder, text)
     })
@@ -412,6 +421,7 @@ export class Controller {
   }
 
   private async onTabAttached(tab: ManagedTab): Promise<void> {
+    this.captures.get(tab.id)?.stop()
     this.tabs.setCaptureError(tab.id, null)
     const capture = new TabCapture(new ElectronCdp(tab.view.webContents), {
       tabId: tab.id,
@@ -448,12 +458,60 @@ export class Controller {
   }
 
   private onTabDetached(tab: ManagedTab): void {
+    this.cancelPendingAuth(tab.id)
     this.captures.get(tab.id)?.stop()
     this.captures.delete(tab.id)
     // Its paused requests died with it.
     let changed = false
     for (const [id, p] of this.paused) if (p.item.tabId === tab.id) changed = this.paused.delete(id) || changed
     if (changed) this.broadcastIntercept()
+  }
+
+  /** Re-attach CDP network capture on a tab (e.g. after DevTools detached the debugger). */
+  async reattachTabCapture(tabId: string): Promise<void> {
+    const tab = this.tabs.get(tabId)
+    if (!tab || tab.view.webContents.isDestroyed()) return
+    this.captures.get(tabId)?.stop()
+    this.captures.delete(tabId)
+    await this.onTabAttached(tab)
+  }
+
+  private async onTabDevToolsClosed(tab: ManagedTab): Promise<void> {
+    if (this.tabs.get(tab.id) !== tab || tab.view.webContents.isDestroyed()) return
+    const detached = !!tab.state.captureError || !tab.view.webContents.debugger.isAttached()
+    if (detached) await this.reattachTabCapture(tab.id)
+  }
+
+  private onAuthRequired(
+    tab: ManagedTab,
+    info: Omit<BrowserAuthPrompt, 'id' | 'tabId'>,
+    callback: (username?: string, password?: string) => void
+  ): void {
+    const id = randomUUID()
+    this.pendingAuth.set(id, { tabId: tab.id, callback })
+    this.send(CH.authPrompt, { id, tabId: tab.id, ...info })
+  }
+
+  respondAuth(id: string, username: string | null, password?: string): void {
+    const entry = this.pendingAuth.get(id)
+    if (!entry) return
+    this.pendingAuth.delete(id)
+    if (username === null) entry.callback()
+    else entry.callback(username, password ?? '')
+  }
+
+  private cancelPendingAuth(tabId?: string): void {
+    if (!this.pendingAuth) return
+    for (const [id, entry] of [...this.pendingAuth.entries()]) {
+      if (!tabId || entry.tabId === tabId) {
+        this.pendingAuth.delete(id)
+        try {
+          entry.callback()
+        } catch {
+          /* already answered */
+        }
+      }
+    }
   }
 
   private async onPopupAttached(popupId: string, tabId: string, sessionId: string, wc: WebContents): Promise<void> {
@@ -531,6 +589,46 @@ export class Controller {
     this.db?.saveResponseBody?.(this.workspace.project.id, requestId, body, maxMb)
   }
 
+  private ensureSessionHooks(sessionId: string, partition: string): void {
+    if (typeof electronSession?.fromPartition !== 'function') return
+    const ses = electronSession.fromPartition(partition)
+    if (typeof ses.setCertificateVerifyProc === 'function') {
+      ses.setCertificateVerifyProc((request, callback) => {
+        if (request.errorCode === 0) {
+          callback(-3)
+          return
+        }
+        if (this.tabs.isCertHostAllowed(request.hostname)) {
+          callback(0)
+          return
+        }
+        this.tabs.noteSubresourceCertError(sessionId, request.hostname, request.verificationResult || `TLS error ${request.errorCode}`)
+        callback(-3)
+      })
+    }
+    if (this.hookedPartitions.has(partition)) return
+    this.hookedPartitions.add(partition)
+    if (typeof ses.on === 'function') {
+      ses.on('will-download', (_event, item) => {
+        const filename = basename(item.getFilename() || 'download')
+        try {
+          const downloadsDir = app.getPath('downloads')
+          item.setSaveDialogOptions({ title: 'Save downloaded file', defaultPath: join(downloadsDir, filename) })
+        } catch {
+          /* default save dialog */
+        }
+        item.once('done', (_e, state) => {
+          if (state === 'completed') {
+            const savedPath = item.getSavePath()
+            this.send(CH.notice, { message: `Downloaded ${filename}${savedPath ? ` → ${savedPath}` : ''}`, tone: 'success' })
+          } else if (state === 'interrupted') {
+            this.send(CH.notice, { message: `Download interrupted: ${filename}`, tone: 'warning' })
+          }
+        })
+      })
+    }
+  }
+
   private async syncSessionProxies(): Promise<void> {
     if (!this.workspace?.sessions?.length || typeof electronSession?.fromPartition !== 'function') return
     const net = this.networkSettings()
@@ -538,18 +636,47 @@ export class Controller {
       ? { proxyRules: net.upstreamProxy, proxyBypassRules: net.proxyBypass || 'localhost,127.0.0.1,::1' }
       : { mode: 'system' as const }
     await Promise.allSettled(
-      this.workspace.sessions.map((s) => electronSession.fromPartition(partitionFor(s)).setProxy(proxyConfig))
+      this.workspace.sessions.map((s) => {
+        const partition = partitionFor(s)
+        applySessionUserAgent(partition, net.userAgent)
+        this.ensureSessionHooks(s.id, partition)
+        return electronSession.fromPartition(partition).setProxy(proxyConfig)
+      })
     )
+  }
+
+  private safeClientTls(): ClientTlsCredentials | undefined {
+    try {
+      return loadClientTlsFromSettings(this.networkSettings())
+    } catch {
+      return undefined
+    }
+  }
+
+  async pickNetworkCertFile(kind: 'cert' | 'key' | 'pfx'): Promise<{ path: string } | null> {
+    const filters =
+      kind === 'pfx'
+        ? [{ name: 'PKCS#12 Bundles', extensions: ['p12', 'pfx'] }, { name: 'All Files', extensions: ['*'] }]
+        : kind === 'key'
+          ? [{ name: 'PEM Private Keys', extensions: ['key', 'pem'] }, { name: 'All Files', extensions: ['*'] }]
+          : [{ name: 'PEM Certificates', extensions: ['pem', 'crt', 'cer'] }, { name: 'All Files', extensions: ['*'] }]
+    const title = kind === 'pfx' ? 'Select PKCS#12 Client Certificate (.p12 / .pfx)' : kind === 'key' ? 'Select mTLS Client Private Key (.key / .pem)' : 'Select mTLS Client Certificate (.pem / .crt)'
+    const picked = await dialog.showOpenDialog(this.ui, { title, properties: ['openFile'], filters })
+    if (picked.canceled || !picked.filePaths[0]) return null
+    return { path: picked.filePaths[0] }
   }
 
   private transportOptions(extra?: import('./replay/httpClient').SendOptions): import('./replay/httpClient').SendOptions {
     const net = this.networkSettings()
+    const clientTls = loadClientTlsFromSettings(net)
     return {
       ignoreTlsErrors: net.ignoreTlsErrors,
       http2: net.defaultHttp2,
       followRedirects: net.defaultFollowRedirects,
       upstreamProxy: net.upstreamProxy || undefined,
       proxyBypass: net.proxyBypass || undefined,
+      ...(clientTls ? { clientTls } : {}),
+      ...(net.userAgent?.trim() ? { defaultUserAgent: net.userAgent.trim() } : {}),
       customAuthHeaders: this.identityConfig().customAuthHeaders,
       ...extra
     }
@@ -1166,6 +1293,7 @@ export class Controller {
     }
     this.cancelAllReplays()
     this.cancelAllAuthz?.()
+    this.cancelPendingAuth()
     this.traffic.flushNow()
     this.ws.flushNow?.()
     this.tabs.closeAll()
@@ -3054,6 +3182,7 @@ export class Controller {
         this.db.clearResponseBodies(this.workspace.project.id)
         return this.db.responseBodyStats(this.workspace.project.id)
       },
+      'network.pickCertFile': (k) => this.pickNetworkCertFile(k === 'key' ? 'key' : k === 'pfx' ? 'pfx' : 'cert'),
       'sites.get': () => this.db.getSiteStatus(this.workspace.project.id),
       'sites.set': (host, status, inScope) => this.setSiteStatus(str(host, 'host'), status as SiteStatus, inScope === true),
       'intercept.state': () => this.interceptState(),
@@ -3084,6 +3213,8 @@ export class Controller {
 
       'browser.setDetached': (on) => this.tabs.setDetached(!!on),
       'browser.allowCertHost': (host) => this.tabs.allowCertHost(str(host, 'host')),
+      'browser.respondAuth': (id, username, password) =>
+        this.respondAuth(str(id, 'id'), username === null ? null : str(username, 'username'), typeof password === 'string' ? password : ''),
       'sequence.list': () => this.db.listSequences(this.workspace.project.id),
       'sequence.create': (name) => this.db.createSequence(this.workspace.project.id, str(name, 'name')),
       'sequence.update': (id, patch) => this.db.updateSequence(str(id, 'id'), patch ?? {}),
@@ -3157,6 +3288,7 @@ export class Controller {
     if (this.sequenceRun) this.stopSequence(this.sequenceRun.id)
     this.cancelAllReplays()
     this.cancelAllAuthz()
+    this.cancelPendingAuth()
     this.stopOastPoller()
     this.interactsh.reset()
     this.releaseProxyPaused()

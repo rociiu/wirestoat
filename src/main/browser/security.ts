@@ -2,6 +2,7 @@ import { session, type Session } from 'electron'
 import type { BrowserSession } from '@shared/types'
 
 const prepared = new Set<string>()
+const defaultUserAgents = new Map<string, string>()
 
 /** Partition name for a Tracebit session. Ephemeral sessions have no `persist:` prefix. */
 export function partitionFor(s: Pick<BrowserSession, 'id' | 'ephemeral'>): string {
@@ -19,9 +20,27 @@ export function prepareSession(partition: string): Session {
   const ses = session.fromPartition(partition)
   if (prepared.has(partition)) return ses
   prepared.add(partition)
-  ses.setPermissionRequestHandler((_wc, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
-  ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission))
+  if (typeof ses?.setPermissionRequestHandler === 'function') {
+    ses.setPermissionRequestHandler((_wc, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
+  }
+  if (typeof ses?.setPermissionCheckHandler === 'function') {
+    ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission))
+  }
   // Look like the Chrome the user expects; many sites branch on the Electron token.
-  ses.setUserAgent(ses.getUserAgent().replace(/\sElectron\/\S+/, '').replace(/\stracebit\/\S+/i, ''))
+  if (typeof ses?.getUserAgent === 'function' && typeof ses?.setUserAgent === 'function') {
+    const cleanUa = ses.getUserAgent().replace(/\sElectron\/\S+/, '').replace(/\stracebit\/\S+/i, '')
+    defaultUserAgents.set(partition, cleanUa)
+    ses.setUserAgent(cleanUa)
+  }
   return ses
+}
+
+/** Apply an optional custom User-Agent override to a partition, or restore the sanitized default Chrome UA. */
+export function applySessionUserAgent(partition: string, customUserAgent?: string): void {
+  const ses = prepareSession(partition)
+  if (typeof ses?.setUserAgent !== 'function') return
+  const trimmed = customUserAgent?.trim()
+  const fallback = defaultUserAgents.get(partition) ?? (typeof ses.getUserAgent === 'function' ? ses.getUserAgent() : '')
+  const next = trimmed || fallback
+  if (next) ses.setUserAgent(next)
 }

@@ -82,6 +82,21 @@ function AddressBar() {
           }
         }}
       />
+      {tab?.captureError && (
+        <button
+          type="button"
+          className="badge scope-badge out"
+          title={`${tab.captureError} — click to re-attach network capture for this tab`}
+          onClick={() =>
+            void window.tracebit.tab
+              .reattachCapture(tab.id)
+              .then(() => useUi.getState().notify('Re-attached tab capture', 'success'))
+              .catch((err) => useUi.getState().notify(String(err), 'error'))
+          }
+        >
+          Re-attach capture
+        </button>
+      )}
       {tab?.certError && (
         <button
           type="button"
@@ -170,6 +185,15 @@ export function Toolbar() {
         </button>
       )}
       <AddressBar key={id} />
+      <button
+        className="icon-btn no-drag"
+        disabled={!tab || tab.url === 'about:blank'}
+        onClick={() => id && void api.tab.toggleDevTools(id)}
+        aria-label="Inspect Page DevTools"
+        title="Toggle Page DevTools (⌥⌘I) — capture auto-reattaches when DevTools closes"
+      >
+        <Icon name="code" />
+      </button>
       <IdentityChip />
     </div>
   )

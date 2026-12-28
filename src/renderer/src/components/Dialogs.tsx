@@ -1,5 +1,6 @@
 import { modalFocus } from '@/lib/modalFocus'
 import { useEffect, useRef, useState } from 'react'
+import type { BrowserAuthPrompt } from '@shared/types'
 import { useUi } from '@/store'
 import { useOverlay } from './Menu'
 import { changeProject } from '@/lib/snapshot'
@@ -130,6 +131,78 @@ function ImportCurlDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
+function HttpAuthDialog({ prompt, onClose }: { prompt: BrowserAuthPrompt; onClose: () => void }) {
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const answered = useRef(false)
+
+  const cancel = () => {
+    if (!answered.current) {
+      answered.current = true
+      void window.tracebit.browser.respondAuth(prompt.id, null)
+    }
+    onClose()
+  }
+
+  const submit = () => {
+    if (answered.current) return
+    answered.current = true
+    void window.tracebit.browser.respondAuth(prompt.id, username, password)
+    onClose()
+  }
+
+  return (
+    <Modal title={prompt.isProxy ? 'Proxy Authentication Required' : 'HTTP Authentication Required'} onClose={cancel}>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        <strong>{prompt.host}</strong> requested <code>{prompt.scheme.toUpperCase()}</code> credentials
+        {prompt.realm ? (
+          <>
+            {' '}for realm <code>{prompt.realm}</code>
+          </>
+        ) : null}
+        .
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+        style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+      >
+        <label className="field-row">
+          <span>Username</span>
+          <input
+            className="input grow"
+            value={username}
+            spellCheck={false}
+            autoComplete="username"
+            data-initial-focus
+            onChange={(e) => setUsername(e.target.value)}
+          />
+        </label>
+        <label className="field-row">
+          <span>Password</span>
+          <input
+            className="input grow"
+            type="password"
+            value={password}
+            autoComplete="current-password"
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+        <div className="actions">
+          <button type="button" className="btn" onClick={cancel}>
+            Cancel
+          </button>
+          <button type="submit" className="btn primary">
+            Sign in
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 export function Dialogs() {
   const { dialog, openDialog, project, setSessions, notify } = useUi()
   const api = window.tracebit
@@ -187,6 +260,8 @@ export function Dialogs() {
       )
     case 'importCurl':
       return <ImportCurlDialog onClose={close} />
+    case 'httpAuth':
+      return <HttpAuthDialog prompt={dialog.prompt} onClose={close} />
     case 'requestNote':
       return (
         <TextPrompt
