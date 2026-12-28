@@ -938,23 +938,22 @@ function OastSettingsPanel() {
   return (
     <>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Connect your own callback collector (Interactsh-compatible server or custom JSON webhook endpoint). Use <code>{'{{oast}}'}</code> in Repeater
-        or generate correlation payloads in <b>Utilities → OAST</b>.
+        Connect either a native <b>Interactsh v2</b> server (leave Poll URL blank for automatic RSA-2048 registration &amp; AES-CFB decryption, e.g. <code>oast.pro</code> or self-hosted) or a custom JSON webhook polling endpoint. Use <code>{'{{oast}}'}</code> in Repeater or generate payloads in <b>Tools → OAST</b>.
       </p>
       <div className="set-list" style={{ gap: 10 }}>
         <label className="field-row">
           <span>Mode</span>
           <select className="select" value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value as OastConfig['mode'] })}>
+            <option value="interactsh">Interactsh v2 (Native RSA/AES)</option>
             <option value="webhook">Webhook / JSON Poller</option>
-            <option value="interactsh">Interactsh-compatible</option>
           </select>
         </label>
         <label className="field-row">
-          <span>Callback base</span>
+          <span>{draft.mode === 'interactsh' ? 'Server host' : 'Callback base'}</span>
           <input
             className="input mono grow"
             value={draft.baseDomain}
-            placeholder={draft.mode === 'interactsh' ? 'abc123.oast.pro' : 'https://hooks.example.com/in'}
+            placeholder={draft.mode === 'interactsh' ? 'oast.pro  or  https://interactsh.internal' : 'https://hooks.example.com/in'}
             spellCheck={false}
             onChange={(e) => setDraft({ ...draft, baseDomain: e.target.value })}
           />
@@ -964,7 +963,7 @@ function OastSettingsPanel() {
           <input
             className="input mono grow"
             value={draft.pollUrl}
-            placeholder="https://hooks.example.com/api/events"
+            placeholder={draft.mode === 'interactsh' ? 'Optional (leave blank for native /register & /poll)' : 'https://hooks.example.com/api/events'}
             spellCheck={false}
             onChange={(e) => setDraft({ ...draft, pollUrl: e.target.value })}
           />

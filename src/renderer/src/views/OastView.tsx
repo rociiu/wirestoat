@@ -7,12 +7,13 @@ import { Icon } from '@/components/Icon'
 
 /** Utilities → OAST: BYO callback / webhook monitor & correlation inbox. */
 export function OastView() {
-  const { config, payloads, callbacks, lastPollAt, lastError, polling, generate, poll, clear } = useOast()
+  const { config, payloads, callbacks, interactshDomain, lastPollAt, lastError, polling, generate, poll, clear } = useOast()
   const openSettings = useUi((s) => s.openSettings)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [label, setLabel] = useState('')
 
   const selected = callbacks.find((c) => c.id === selectedId) ?? callbacks[0] ?? null
+  const canPoll = !!config.pollUrl || (config.mode === 'interactsh' && !!config.baseDomain)
 
   const createAndCopy = async () => {
     const rec = await generate(label.trim() || 'Manual')
@@ -26,7 +27,9 @@ export function OastView() {
     <div className="authz-view">
       <div className="az-bar">
         <span className="strong">OAST / Callback Inbox</span>
-        {config.baseDomain ? (
+        {interactshDomain ? (
+          <span className="tag mono" title="Registered native Interactsh v2 session">{interactshDomain}</span>
+        ) : config.baseDomain ? (
           <span className="tag mono">{config.baseDomain}</span>
         ) : (
           <span className="muted small">Not configured</span>
@@ -42,7 +45,7 @@ export function OastView() {
         <button className="btn sm primary" disabled={!config.baseDomain} onClick={() => void createAndCopy()} title="Generate a unique correlation payload and copy it">
           <Icon name="plus" size={11} /> Generate &amp; Copy
         </button>
-        <button className="btn sm" disabled={polling || !config.pollUrl} onClick={() => void poll()}>
+        <button className="btn sm" disabled={polling || !canPoll} onClick={() => void poll()}>
           <Icon name="refresh" size={11} /> {polling ? 'Polling…' : 'Poll Now'}
         </button>
         <span className="grow" />

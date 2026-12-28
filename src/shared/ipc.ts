@@ -171,6 +171,10 @@ export interface TracebitApi {
     signJwtHs256(headerJson: string, payloadJson: string, secret: string): Promise<string>
     /** Verify an HS256 JWT signature with a user-supplied secret. */
     verifyJwtHs256(token: string, secret: string): Promise<{ valid: boolean; reason: string }>
+    /** Sign a JWT with HS256/384/512, RS256/384/512, ES256/384/512, PS256/384/512, or unsigned `none`. */
+    signJwt(headerJson: string, payloadJson: string, key: string, alg?: string): Promise<string>
+    /** Verify a JWT using HMAC secret, PEM public key/cert, or JWK/JWKS JSON. */
+    verifyJwt(token: string, keyOrSecret: string): Promise<{ valid: boolean; reason: string; alg?: string }>
   }
   wsClient: {
     list(): Promise<WsClientConnection[]>
@@ -343,7 +347,7 @@ export const INVOKE_METHODS = [
   'oast.state', 'oast.setConfig', 'oast.generate', 'oast.poll', 'oast.clear',
   'replay.create', 'replay.update', 'replay.remove', 'replay.send', 'replay.sendParallel', 'replay.cancel', 'replay.attempts', 'replay.sendAs', 'replay.importOpenApi', 'replay.pickFile',
   'intruder.start', 'intruder.stop', 'intruder.runs', 'intruder.run', 'intruder.deleteRun', 'intruder.loadListFile',
-  'decoder.runStep', 'decoder.signJwtHs256', 'decoder.verifyJwtHs256',
+  'decoder.runStep', 'decoder.signJwtHs256', 'decoder.verifyJwtHs256', 'decoder.signJwt', 'decoder.verifyJwt',
   'wsClient.list', 'wsClient.frames', 'wsClient.connect', 'wsClient.send', 'wsClient.close',
   'env.get', 'env.set',
   'rules.get', 'rules.set',

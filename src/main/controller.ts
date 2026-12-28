@@ -109,7 +109,8 @@ import { TracebitDb } from './db/database'
 import { NodeHttpEngine, type HttpEngine } from './replay/engine'
 import { WsClientManager } from './replay/wsClient'
 import { LocalProxyServer, type ProxyRequestDecision, type ProxyResponseDecision } from './proxy/localProxy'
-import { runDecoderStepAsync, signJwtHs256, verifyJwtHs256 } from './decoder/crypto'
+import { runDecoderStepAsync, signJwt, signJwtHs256, verifyJwt, verifyJwtHs256, type JwtSignAlg } from './decoder/crypto'
+import { InteractshClient } from './oast/interactsh'
 import { ByteLru } from './util/lru'
 import { Workspace } from './workspace'
 
@@ -165,6 +166,7 @@ export class Controller {
   private oastLastError: string | null = null
   private oastTimer: NodeJS.Timeout | null = null
   private oastPollInFlight: Promise<OastState> | null = null
+  private interactsh = new InteractshClient()
   /** Tabs with DOM Monitor enabled (preserved across blank tabs and session switches). */
   private domMonitorTabs = new Set<string>()
 
@@ -1197,6 +1199,7 @@ export class Controller {
       this.oastCallbacks = oastData.callbacks
       this.oastLastPollAt = undefined
       this.oastLastError = null
+      this.interactsh?.reset()
       this.syncOastPoller?.()
       this.broadcastOast?.()
     }
@@ -1423,10 +1426,12 @@ export class Controller {
   }
 
   oastState(): OastState {
+    const sess = this.interactsh?.current()
     return {
       config: this.oastConfig(),
       payloads: this.oastPayloads,
       callbacks: this.oastCallbacks,
+      interactshDomain: sess ? `${sess.correlationId}.${sess.serverHost}` : undefined,
       lastPollAt: this.oastLastPollAt,
       lastError: this.oastLastError
     }
@@ -1443,10 +1448,15 @@ export class Controller {
     }
   }
 
+  private usesNativeInteractsh(cfg: OastConfig): boolean {
+    return cfg.mode === 'interactsh' && !cfg.pollUrl.trim() && !!cfg.baseDomain.trim()
+  }
+
   private syncOastPoller(): void {
     this.stopOastPoller()
     const cfg = this.oastConfig()
-    if (!cfg.enabled || !cfg.pollUrl) return
+    if (!cfg.enabled) return
+    if (!cfg.pollUrl && !this.usesNativeInteractsh(cfg)) return
     this.oastTimer = setInterval(() => {
       void this.pollOast().catch(() => {})
     }, cfg.pollIntervalSec * 1000)
@@ -1455,6 +1465,9 @@ export class Controller {
   setOastConfig(patch: Partial<OastConfig>): OastState {
     const cur = this.oastConfig()
     const next = sanitizeOastConfig({ ...cur, ...patch })
+    if (cur.baseDomain !== next.baseDomain || cur.mode !== next.mode) {
+      void this.interactsh.deregister(cur.authHeader, this.engine, this.transportOptions())
+    }
     this.db.setOastConfig(this.workspace.project.id, next)
     this.oastLastError = null
     this.syncOastPoller()
@@ -1462,11 +1475,17 @@ export class Controller {
     return this.oastState()
   }
 
-  generateOastPayload(label = 'Manual', sourceUrl?: string): OastPayloadRecord {
+  async generateOastPayload(label = 'Manual', sourceUrl?: string): Promise<OastPayloadRecord> {
     const cfg = this.oastConfig()
     if (!cfg.baseDomain) throw new Error('Configure an OAST domain or webhook URL in Settings → OAST first.')
     const tag = `tb${randomUUID().replace(/-/g, '').slice(0, 10)}`
-    const payload = buildOastPayload(cfg, tag)
+    let payload: string
+    if (this.usesNativeInteractsh(cfg)) {
+      await this.interactsh.ensureRegistered(cfg.baseDomain, cfg.authHeader, this.engine, this.transportOptions())
+      payload = this.interactsh.buildHostname(tag)
+    } else {
+      payload = buildOastPayload(cfg, tag)
+    }
     const rec: OastPayloadRecord = { id: randomUUID(), tag, payload, label: label.slice(0, 120), sourceUrl, createdAt: Date.now() }
     this.oastPayloads = [rec, ...this.oastPayloads].slice(0, 200)
     this.db.setOastData(this.workspace.project.id, { payloads: this.oastPayloads, callbacks: this.oastCallbacks })
@@ -1475,14 +1494,14 @@ export class Controller {
   }
 
   /** Env list augmented with an auto-generated `{{oast}}` variable when OAST is configured and the request references it. */
-  private envWithOast(request: ReplayRequestSnapshot, label: string): EnvVar[] {
+  private async envWithOast(request: ReplayRequestSnapshot, label: string): Promise<EnvVar[]> {
     const base = this.env()
     if (base.some((v) => v.enabled && v.name === 'oast')) return base
     const raw = `${request.url}\n${request.headers.map(([k, v]) => `${k}:${v}`).join('\n')}\n${request.body}`
     if (!/\{\{\s*oast\s*\}\}/.test(raw)) return base
     const cfg = this.oastConfig()
     if (!cfg.baseDomain) return base
-    const rec = this.generateOastPayload(label, request.url)
+    const rec = await this.generateOastPayload(label, request.url)
     return [...base, { name: 'oast', value: rec.payload, enabled: true }]
   }
 
@@ -1497,8 +1516,32 @@ export class Controller {
   private async doPollOast(): Promise<OastState> {
     const projectId = this.workspace.project.id
     const cfg = this.oastConfig()
+
+    // Native Interactsh v2 protocol (RSA registration + RSA-OAEP/AES-CFB decryption) when mode=interactsh & no custom pollUrl
+    if (this.usesNativeInteractsh(cfg)) {
+      try {
+        const items = await this.interactsh.poll(cfg.baseDomain, cfg.authHeader, this.engine, this.transportOptions())
+        if (this.workspace.project.id !== projectId) return this.oastState()
+        this.oastLastPollAt = Date.now()
+        const incoming = normalizePolledCallbacks(items, this.oastPayloads)
+        const known = new Set(this.oastCallbacks.map((c) => c.id))
+        const fresh = incoming.filter((c) => !known.has(c.id))
+        if (fresh.length) {
+          this.oastCallbacks = [...fresh, ...this.oastCallbacks].sort((a, b) => b.timestamp - a.timestamp).slice(0, 500)
+          this.db.setOastData(projectId, { payloads: this.oastPayloads, callbacks: this.oastCallbacks })
+        }
+        this.oastLastError = null
+      } catch (e) {
+        if (this.workspace.project.id !== projectId) return this.oastState()
+        this.oastLastPollAt = Date.now()
+        this.oastLastError = e instanceof Error ? e.message : String(e)
+      }
+      this.broadcastOast()
+      return this.oastState()
+    }
+
     if (!cfg.pollUrl) {
-      this.oastLastError = 'Set a Poll URL in Settings → OAST to fetch callbacks.'
+      this.oastLastError = 'Set a Poll URL (or use Interactsh mode with a server host) in Settings → OAST.'
       this.broadcastOast()
       return this.oastState()
     }
@@ -1538,6 +1581,8 @@ export class Controller {
   }
 
   clearOast(): OastState {
+    const cfg = this.oastConfig()
+    void this.interactsh.deregister(cfg.authHeader, this.engine, this.transportOptions())
     this.oastPayloads = []
     this.oastCallbacks = []
     this.oastLastError = null
@@ -1868,7 +1913,7 @@ export class Controller {
       }
 
       // The tab keeps `{{vars}}`; the attempt records what actually went out (after vars and rules).
-      let env = this.envWithOast(request, `Repeater ${request.method}`)
+      let env = await this.envWithOast(request, `Repeater ${request.method}`)
       let { request: resolved, applied } = applyRules(resolveRequest(request, env), this.rules(), { env, strictVars: true })
       applied = [...extraApplied, ...applied]
       const sentAt = Date.now()
@@ -1922,7 +1967,7 @@ export class Controller {
     const scope = this.workspace.scope
     if (!hasScope(scope)) throw new Error('Set a project scope before sending a parallel burst.')
     this.db.updateReplay(id, { request })
-    const env = this.envWithOast(request, `Repeater burst ×${n}`)
+    const env = await this.envWithOast(request, `Repeater burst ×${n}`)
     const { request: resolved, applied } = applyRules(resolveRequest(request, env), this.rules(), { env, strictVars: true })
     const targetUrl = effectiveTargetUrl(resolved)
     if (!isInScope(scope, resolved.url) || !isInScope(scope, targetUrl)) {
@@ -3057,6 +3102,9 @@ export class Controller {
       'decoder.runStep': (op, input, arg) => runDecoderStepAsync(str(op, 'op') as TransformOp, str(input, 'input'), typeof arg === 'string' ? arg : ''),
       'decoder.signJwtHs256': (headerJson, payloadJson, secret) => signJwtHs256(str(headerJson, 'header'), str(payloadJson, 'payload'), str(secret, 'secret')),
       'decoder.verifyJwtHs256': (token, secret) => verifyJwtHs256(str(token, 'token'), str(secret, 'secret')),
+      'decoder.signJwt': (headerJson, payloadJson, key, alg) =>
+        signJwt(str(headerJson, 'header'), str(payloadJson, 'payload'), typeof key === 'string' ? key : '', (typeof alg === 'string' ? alg : 'HS256') as JwtSignAlg),
+      'decoder.verifyJwt': (token, key) => verifyJwt(str(token, 'token'), typeof key === 'string' ? key : ''),
       'wsClient.list': () => this.wsClient.list(),
       'wsClient.frames': (id) => this.wsClient.frames(str(id, 'id')),
       'wsClient.connect': (url, opts) => this.connectWsClient(str(url, 'url'), opts ?? undefined),
@@ -3110,6 +3158,7 @@ export class Controller {
     this.cancelAllReplays()
     this.cancelAllAuthz()
     this.stopOastPoller()
+    this.interactsh.reset()
     this.releaseProxyPaused()
     this.wsClient.closeAll()
     void this.localProxy.stop()

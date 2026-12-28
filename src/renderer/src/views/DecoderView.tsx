@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { base64UrlDecode, decodeJwt, findJwt } from '@shared/jwt'
+import { base64UrlDecode, decodeJwt, encodeJwtParts, findJwt } from '@shared/jwt'
 import { ASYNC_OPS, runSyncTransform, TRANSFORM_GROUPS, type TransformOp, type TransformStep } from '@shared/decode'
 import { prettyJson } from '@shared/pretty'
 import { setHeader } from '@shared/http'
@@ -9,6 +9,8 @@ import { useReplay, ipcMessage } from '@/replayStore'
 import { useUi } from '@/store'
 import { randomId } from '@/lib/id'
 import { Icon } from '@/components/Icon'
+
+const JWT_ALGS = ['HS256', 'HS384', 'HS512', 'RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'PS256', 'none'] as const
 
 function hex(bytes: Uint8Array, max = 48): string {
   const shown = [...bytes.slice(0, max)].map((b) => b.toString(16).padStart(2, '0')).join(' ')
@@ -189,7 +191,7 @@ function PipelineWorkbench({ input, onUseAsInput }: { input: string; onUseAsInpu
   )
 }
 
-/** Standard JWT Inspector & HS256 Sign/Verify Editor. */
+/** JWT Inspector & Multi-Algorithm Sign/Verify Workbench (HS/RS/ES/PS/none + PEM/JWK/JWKS). */
 function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: (next: string) => void }) {
   const notify = useUi((s) => s.notify)
   const activeReplay = useReplay((s) => s.items.find((i) => i.replay.id === s.activeId))
@@ -204,9 +206,11 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
     }
   }, [token])
 
+  const detectedAlg = decoded.ok && typeof (decoded.value.header as { alg?: unknown })?.alg === 'string' ? String((decoded.value.header as { alg?: string }).alg) : 'HS256'
+  const [alg, setAlg] = useState<string>(() => (JWT_ALGS.includes(detectedAlg as (typeof JWT_ALGS)[number]) ? detectedAlg : 'HS256'))
   const [headerText, setHeaderText] = useState('')
   const [payloadText, setPayloadText] = useState('')
-  const [secret, setSecret] = useState('')
+  const [keyMaterial, setKeyMaterial] = useState('')
   const [verifyResult, setVerifyResult] = useState<{ valid: boolean; reason: string } | null>(null)
   const [signError, setSignError] = useState<string | null>(null)
   const selfSignedRef = useRef<string | null>(null)
@@ -215,6 +219,8 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
     if (decoded.ok) {
       setHeaderText(prettyJson(decoded.value.headerRaw))
       setPayloadText(prettyJson(decoded.value.payloadRaw))
+      const hAlg = (decoded.value.header as { alg?: unknown })?.alg
+      if (typeof hAlg === 'string' && JWT_ALGS.includes(hAlg as (typeof JWT_ALGS)[number])) setAlg(hAlg)
       if (selfSignedRef.current === token) {
         selfSignedRef.current = null
       } else {
@@ -227,11 +233,11 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
   const handleSign = async () => {
     setSignError(null)
     try {
-      const signed = await window.tracebit.decoder.signJwtHs256(headerText, payloadText, secret)
+      const signed = await window.tracebit.decoder.signJwt(headerText, payloadText, keyMaterial, alg)
       selfSignedRef.current = signed
       onUpdateToken(signed)
-      setVerifyResult({ valid: true, reason: 'Signed with HS256' })
-      notify('JWT signed with HS256')
+      setVerifyResult({ valid: alg !== 'none', reason: alg === 'none' ? 'Rebuilt as unsigned alg:"none" token' : `Signed with ${alg}` })
+      notify(alg === 'none' ? 'Built unsigned JWT (alg: none)' : `JWT signed with ${alg}`)
     } catch (e) {
       setSignError(ipcMessage(e))
     }
@@ -240,10 +246,25 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
   const handleVerify = async () => {
     setSignError(null)
     try {
-      const res = await window.tracebit.decoder.verifyJwtHs256(token, secret)
+      const res = await window.tracebit.decoder.verifyJwt(token, keyMaterial)
       setVerifyResult(res)
     } catch (e) {
       setVerifyResult({ valid: false, reason: ipcMessage(e) })
+    }
+  }
+
+  const handleRebuildKeepSig = () => {
+    if (!decoded.ok) return
+    setSignError(null)
+    try {
+      const { signingInput } = encodeJwtParts(headerText, payloadText)
+      const rebuilt = `${signingInput}.${decoded.value.signature}`
+      selfSignedRef.current = rebuilt
+      onUpdateToken(rebuilt)
+      setVerifyResult({ valid: false, reason: 'Rebuilt token with original signature preserved (unverified)' })
+      notify('Rebuilt JWT keeping existing signature')
+    } catch (e) {
+      setSignError(ipcMessage(e))
     }
   }
 
@@ -269,23 +290,45 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
   if (!decoded.ok) return <div className="notice err">Not a valid JWT: {decoded.error}</div>
   const d = decoded.value
   const sigBytes = d.signature ? base64UrlDecode(d.signature) : new Uint8Array()
+  const isAsym = !alg.startsWith('HS') && alg !== 'none'
 
   return (
     <div className="jwt-out">
-      <div className="jwt-toolbar">
-        <input
-          className="input sm mono grow"
-          type="password"
-          value={secret}
-          placeholder="HS256 secret (for signing or verifying)"
-          spellCheck={false}
-          onChange={(e) => setSecret(e.target.value)}
-        />
-        <button className="btn sm" disabled={!secret} onClick={() => void handleVerify()}>
-          Verify HS256
+      <div className="jwt-toolbar" style={{ flexWrap: 'wrap' }}>
+        <select className="select sm mono" value={alg} onChange={(e) => setAlg(e.target.value)} aria-label="JWT algorithm">
+          {JWT_ALGS.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+        {isAsym ? (
+          <textarea
+            className="textarea mono grow"
+            rows={2}
+            value={keyMaterial}
+            placeholder="PEM public/private key or JWK / JWKS JSON (for RS/ES/PS verify or sign)"
+            spellCheck={false}
+            onChange={(e) => setKeyMaterial(e.target.value)}
+          />
+        ) : (
+          <input
+            className="input sm mono grow"
+            type="password"
+            value={keyMaterial}
+            placeholder={alg === 'none' ? 'No secret required for alg: none' : `${alg} secret (or paste PEM / JWK JSON to verify asymmetric tokens)`}
+            spellCheck={false}
+            onChange={(e) => setKeyMaterial(e.target.value)}
+          />
+        )}
+        <button className="btn sm" disabled={!keyMaterial.trim()} onClick={() => void handleVerify()} title="Verify signature with HMAC secret, PEM public key, or JWK/JWKS JSON">
+          Verify
         </button>
-        <button className="btn sm primary" disabled={!secret} onClick={() => void handleSign()}>
-          Sign HS256
+        <button className="btn sm primary" disabled={alg !== 'none' && !keyMaterial.trim()} onClick={() => void handleSign()} title={`Sign header & payload using ${alg}`}>
+          {alg === 'none' ? 'Build alg:none' : `Sign ${alg}`}
+        </button>
+        <button className="btn sm" onClick={handleRebuildKeepSig} title="Encode edited header & payload while keeping the original signature unchanged">
+          Keep Sig
         </button>
         <button className="btn sm" disabled={!activeReplay} onClick={applyToRepeater} title={activeReplay ? `Update JWT in Repeater tab "${activeReplay.replay.name}"` : 'Open a Repeater tab first'}>
           <Icon name="repeat" size={11} /> Apply to Repeater

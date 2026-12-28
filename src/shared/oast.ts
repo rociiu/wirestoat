@@ -50,6 +50,8 @@ export interface OastState {
   config: OastConfig
   payloads: OastPayloadRecord[]
   callbacks: OastCallback[]
+  /** Active native Interactsh session domain (when registered with an Interactsh server). */
+  interactshDomain?: string
   lastPollAt?: number
   lastError?: string | null
 }
