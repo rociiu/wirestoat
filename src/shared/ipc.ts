@@ -320,6 +320,7 @@ export interface WirestoatApi {
 }
 
 export type ShortcutName =
+  | 'userGuide'
   | 'focusAddress'
   | 'focusSearch'
   | 'sendToReplay'

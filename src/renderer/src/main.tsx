@@ -13,6 +13,7 @@ import './styles/compare.css'
 import './styles/storage.css'
 import './styles/traffic.css'
 import './styles/notebook.css'
+import './styles/guide.css'
 
 document.documentElement.dataset.platform = isMac ? 'mac' : 'other'
 applyTheme(loadTheme())

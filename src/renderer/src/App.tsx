@@ -78,7 +78,13 @@ export function App() {
       api.on.authPrompt((prompt) => openDialog({ kind: 'httpAuth', prompt })),
       api.on.notice((n) => useUi.getState().notify(n.message, n.tone ?? 'info')),
       api.on.shortcut((name) => {
-        if (useUi.getState().busy) return
+        const ui = useUi.getState()
+        if (ui.busy) return
+        if (ui.dialog?.kind === 'userGuide') {
+          if (name === 'focusSearch' || name === 'userGuide') document.querySelector<HTMLInputElement>('.guide-search input')?.select()
+          return
+        }
+        if (name === 'userGuide' && !ui.dialog && !ui.overlays) openDialog({ kind: 'userGuide' })
         // ⌘L reveals a hidden browser before its address bar takes focus.
         if (name === 'focusAddress' && !useUi.getState().browserShown && useUi.getState().workspaceTab !== 'browser') useUi.getState().toggleBrowser()
         if (name === 'toggleIntercept') void useIntercept.getState().toggle()

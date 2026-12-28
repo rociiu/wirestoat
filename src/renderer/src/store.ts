@@ -52,6 +52,7 @@ export type SettingsSection = 'scope' | 'identities' | 'environment' | 'rules' |
 export type BrowserDock = 'top' | 'left' | 'right'
 
 export type DialogState =
+  | { kind: 'userGuide' }
   | { kind: 'newProject' }
   | { kind: 'deleteProject' }
   | { kind: 'newIdentity' }

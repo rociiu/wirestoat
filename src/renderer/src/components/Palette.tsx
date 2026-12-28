@@ -38,6 +38,7 @@ function commands(): Command[] {
   const api = window.wirestoat
   const out: Command[] = [
     { group: 'Go to', label: 'Dashboard', detail: 'Engagement command center & engines', run: () => ui.showWorkspace('dashboard') },
+    { group: 'Go to', label: 'User Guide', detail: 'Offline help, tutorial & keyboard shortcuts', hint: 'F1', run: () => ui.openDialog({ kind: 'userGuide' }) },
     { group: 'Go to', label: 'Intercept', detail: 'Pause & tamper live requests/responses', run: () => useIntercept.getState().focusWorkspace() },
     {
       group: 'Proxy',

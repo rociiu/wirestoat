@@ -8,6 +8,7 @@ import { parseCurl } from '@shared/importExport'
 import { createReplayFrom } from '@/replayStore'
 import { replayName } from '@shared/replay'
 import { Settings } from './Settings'
+import { UserGuide } from './UserGuide'
 import { ReplayAsDialog } from '../views/replay/ReplayAsDialog'
 import { SaveEvidenceDialog } from '../views/notebook/SaveEvidenceDialog'
 import { AddToNoteDialog } from '../views/notebook/AddToNoteDialog'
@@ -214,12 +215,15 @@ function HttpAuthDialog({ prompt, onClose }: { prompt: BrowserAuthPrompt; onClos
 }
 
 export function Dialogs() {
+  const [chapter, setChapter] = useState(0)
   const { dialog, openDialog, project, setSessions, notify } = useUi()
   const api = window.wirestoat
   const close = () => openDialog(null)
   if (!dialog) return null
 
   switch (dialog.kind) {
+    case 'userGuide':
+      return <UserGuide chapter={chapter} onChapter={setChapter} onClose={close} />
     case 'newProject':
       return (
         <TextPrompt

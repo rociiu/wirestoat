@@ -1,5 +1,5 @@
 // Run against the built desktop app with an isolated, empty profile.
-const { app, nativeTheme } = require('electron')
+const { app, nativeTheme, dialog, Menu } = require('electron')
 const assert = require('node:assert/strict')
 const { mkdtempSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
@@ -176,4 +176,72 @@ async function check(win) {
   await click('[aria-label="Confirm deletion"]')
   await wait("!!q('.notes-empty') && q('.nl-head input').value === ''")
   console.log('PASS note creation, title selection, filter reset, cancellation and deletion')
+
+  await click('.sb-item[aria-label="User Guide"]')
+  await wait("active.matches('.guide-search input') && q('.main').inert")
+  assert.ok(await run("q('.guide-example pre').textContent.includes('printed tickets')"))
+  if (process.env.GUIDE_PREVIEW) {
+    await wait("!q('.toast')")
+    await delay(200)
+    require('node:fs').writeFileSync(process.env.GUIDE_PREVIEW, (await wc.capturePage()).toPNG())
+  }
+  await wc.insertText('no such chapter')
+  await wait("!!q('.guide-empty')")
+  await key('Escape')
+  await wc.insertText('100 MiB')
+  await wait("q('.guide-page mark')?.textContent === '100 MiB'")
+  await key('Enter')
+  await wait("active.matches('.guide-page')")
+  await key('Escape')
+  await key('Escape')
+  await wait("active.matches('.sb-item[aria-label=\"User Guide\"]') && !q('.main').inert")
+
+  const menus = Menu.getApplicationMenu().items.flatMap(m => m.submenu?.items ?? [])
+  const guide = menus.find(item => item.label === 'User Guide')
+  assert.equal(guide.accelerator, 'F1')
+  guide.click()
+  await wait("q('#guide-title')?.textContent === 'Troubleshooting'")
+  await click('.guide-foot button:first-child')
+  await wait("active.matches('.guide-page') && q('#guide-title').textContent === 'Keyboard shortcuts'")
+  menus.find(item => item.label === 'Filter Traffic').click()
+  await wait("active.matches('.guide-search input')")
+  await key('Escape')
+  await click(search)
+  await wc.insertText('User Guide')
+  await wait("q('.pal-item.on')?.textContent.includes('User Guide')")
+  await key('Enter')
+  await wait("active.matches('.guide-search input')")
+  const count = await run("document.querySelectorAll('.guide-nav button').length")
+  for (let i = 1; i <= count; i++) {
+    await click('.guide-nav button:nth-of-type(' + i + ')')
+    assert.ok(await run("q('.guide-page').scrollWidth <= q('.guide-page').clientWidth"))
+    assert.doesNotMatch(await run("q('.guide-page').textContent"), /\*\*|```|###/)
+  }
+  await click('.guide-nav button:nth-of-type(2)')
+  console.log('PASS guide entry points, chapter navigation, search, layout and keyboard focus')
+
+  const file = join(process.env.WIRESTOAT_USER_DATA, 'moonrise.har')
+  const download = new Promise(resolve => wc.session.once('will-download', (_, item) => {
+    item.setSavePath(file)
+    item.once('done', (_, state) => resolve(state))
+  }))
+  await click('.guide-download')
+  assert.equal(await download, 'completed')
+  await key('Escape')
+  const open = dialog.showOpenDialog
+  try {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+    await run("Array.from(document.querySelectorAll('.sb-item')).find(b => b.textContent.includes('HTTP History')).click()")
+    await click('[title="Import HTTP Archive (.har) into this project"]')
+    await wait("document.querySelectorAll('.req-row').length === 2")
+    await run("q('.req-row[title$=\"/draft\"]').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}))")
+    await wait("!!q('.menu button')")
+    await run("Array.from(document.querySelectorAll('.menu button')).find(b => b.textContent.includes('Compare With')).click()")
+    await click('.picker-item')
+    await wait("q('.json-changes')?.textContent.includes('doors')")
+    assert.match(await run("q('.json-changes').textContent"), /19:00.*19:30/)
+  } finally {
+    dialog.showOpenDialog = open
+  }
+  console.log('PASS offline guide sample download, HAR import and schedule comparison')
 }

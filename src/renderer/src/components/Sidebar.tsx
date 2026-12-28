@@ -141,6 +141,7 @@ export function Sidebar() {
     subViews,
     showWorkspace,
     openSettings,
+    openDialog,
     sessions,
     tabs,
     browserShown,
@@ -347,6 +348,15 @@ export function Sidebar() {
             <Icon name="settings" size={14} />
           </span>
           {!sidebarCollapsed && <span className="label">Settings</span>}
+        </button>
+        <button
+          className="sb-item"
+          aria-label="User Guide"
+          onClick={() => openDialog({ kind: 'userGuide' })}
+          title="User Guide (F1)"
+        >
+          <Icon name="book" size={14} />
+          {!sidebarCollapsed && <><span className="label">User Guide</span><span className="count">F1</span></>}
         </button>
       </div>
     </nav>

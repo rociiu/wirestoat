@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 const paths: Record<string, ReactNode> = {
+  book: <path d="M8 4C6 2.5 3.5 2.5 1.5 3v10C3.5 12.5 6 12.5 8 14c2-1.5 4.5-1.5 6.5-1V3C12.5 2.5 10 2.5 8 4v10" />,
   back: <path d="M10 3.5 5.5 8l4.5 4.5" />,
   forward: <path d="M6 3.5 10.5 8 6 12.5" />,
   reload: (

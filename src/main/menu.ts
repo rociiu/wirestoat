@@ -98,6 +98,8 @@ export function installMenu(a: MenuActions): void {
     {
       role: 'help',
       submenu: [
+        { label: 'User Guide', accelerator: 'F1', click: () => a.shortcut('userGuide') },
+        { type: 'separator' },
         { label: 'Wirestoat Documentation', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat#readme') },
         { label: 'Report an Issue…', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat/issues') },
         { label: 'Security Policy', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat/security') },

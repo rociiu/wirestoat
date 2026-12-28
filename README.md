@@ -11,6 +11,12 @@ Dashboard → Intercept → HTTP History → Sitemap → Repeater → Intruder �
 
 > **Authorized testing only:** Wirestoat is a local-first desktop application for authorized web and API security testing. It is **not** a hosted service, an automated active vulnerability scanner, or an exploit framework (see [Notes & boundaries](#notes--boundaries)). Use it only against systems you are authorized to test.
 
+## User guide
+
+Open **Help → User Guide** or press **F1** for searchable offline help. The [Wirestoat user guide](docs/USER-GUIDE.md) walks you through a fictional observatory schedule change, from your first project to a reviewed report and a verified backup. Use the [Moonrise sample archive](docs/samples/moonrise.har) to follow along without a live site.
+
+Jump to [Notes & links](docs/USER-GUIDE.md#notes--links), [Reports & redaction](docs/USER-GUIDE.md#reports--redaction), [Backups & local data](docs/USER-GUIDE.md#backups--local-data) or [Troubleshooting](docs/USER-GUIDE.md#troubleshooting).
+
 ## Download & Install
 
 Prebuilt desktop installers are published on [GitHub Releases](https://github.com/rociiu/wirestoat/releases):
@@ -58,6 +64,7 @@ Set `WIRESTOAT_USER_DATA=/path/to/profile` to launch an isolated profile alongsi
 
 | macOS | Windows / Linux | Action |
 |---|---|---|
+| `F1` | `F1` | Open the offline user guide |
 | `⌘L` | `Ctrl+L` | Focus address bar |
 | `⌘T` / `⌘W` | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
 | `⌘R` (`⌥⌘R`) | `Ctrl+R` (`Ctrl+Alt+R`) | Reload (hard reload) |
