@@ -37,6 +37,13 @@ export default defineConfig({
     root: resolve(__dirname, 'src/renderer'),
     resolve: { alias: { '@shared': shared, '@': resolve(__dirname, 'src/renderer/src') } },
     plugins: [react(), productionCsp()],
-    build: { rollupOptions: { input: { index: resolve(__dirname, 'src/renderer/index.html') } } }
+    build: {
+      minify: 'esbuild',
+      rollupOptions: {
+        input: { index: resolve(__dirname, 'src/renderer/index.html') },
+        // Keep the dependency bundle stable across edits to the app.
+        output: { manualChunks: id => id.includes('/node_modules/') ? 'vendor' : undefined }
+      }
+    }
   }
 })

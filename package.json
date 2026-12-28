@@ -45,6 +45,7 @@
     "test:packaged:mac": "node scripts/test-packaged-mac.cjs",
     "test:daily": "npm run build && node scripts/test-daily.cjs",
     "test:stability": "npm run build && node scripts/test-daily.cjs --soak",
+    "test:performance": "npm run build && node scripts/test-ux.cjs --performance",
     "test:ux": "node scripts/test-ux.cjs",
     "test:integration": "npm run build && node scripts/test-integration.mjs",
     "demo-target": "node scripts/demo-target.mjs"

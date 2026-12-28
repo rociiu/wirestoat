@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { activeTab, useUi } from '@/store'
 import { Icon } from './Icon'
 import { StartScreen } from './StartScreen'
@@ -13,36 +13,38 @@ export function PageArea({ hidden }: { hidden: boolean }) {
   const tab = useUi(activeTab)
   const overlays = useUi((s) => s.overlays)
   // Position can change without a size change (dock side, sidebar), so re-report on layout changes too.
-  const { browserDock, browserFraction, workspaceTab, sidebarCollapsed, browserDetached, toggleBrowserDetached, toggleBrowser } = useUi()
+  const browserDock = useUi(s => s.browserDock)
+  const workspaceTab = useUi(s => s.workspaceTab)
+  const sidebarCollapsed = useUi(s => s.sidebarCollapsed)
+  const browserDetached = useUi(s => s.browserDetached)
+  const { toggleBrowserDetached, toggleBrowser } = useUi.getState()
 
-  useEffect(() => {
-    // While detached, the page lives in its own window; don't claim a rectangle in this one.
-    if (browserDetached) return
+  useLayoutEffect(() => {
+    if (hidden || browserDetached) return
     const el = ref.current
     if (!el) return
-    let raf = 0
+    let previous: DOMRect | undefined
     const report = () => {
-      cancelAnimationFrame(raf)
-      raf = requestAnimationFrame(() => {
-        const r = el.getBoundingClientRect()
-        window.wirestoat.layout.setPageBounds({ x: r.left, y: r.top, width: r.width, height: r.height })
-      })
+      const r = el.getBoundingClientRect()
+      if (previous && previous.left === r.left && previous.top === r.top &&
+          previous.width === r.width && previous.height === r.height) return
+      previous = r
+      window.wirestoat.layout.setPageBounds({ x: r.left, y: r.top, width: r.width, height: r.height })
     }
+    // Establish the current rectangle before revealing the native view. ResizeObserver
+    // then follows the actual pane size during a drag, including the final position.
     report()
     const ro = new ResizeObserver(report)
     ro.observe(el)
-    window.addEventListener('resize', report)
-    return () => {
-      ro.disconnect()
-      window.removeEventListener('resize', report)
-      cancelAnimationFrame(raf)
-    }
-  }, [browserDock, browserFraction, workspaceTab, sidebarCollapsed, hidden, browserDetached])
+    ro.observe(document.documentElement)
+    return () => ro.disconnect()
+  }, [browserDock, workspaceTab, sidebarCollapsed, hidden, browserDetached])
 
   useEffect(() => {
     window.wirestoat.layout.setPageVisible(overlays === 0 && !hidden)
   }, [overlays, hidden])
 
+  if (hidden) return null
   const blank = !tab || tab.url === 'about:blank'
   return (
     <div className="page-area" ref={ref}>

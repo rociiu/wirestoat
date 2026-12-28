@@ -15,7 +15,7 @@ if (!process.versions.electron) {
     delete env.ELECTRON_RUN_AS_NODE
     delete env.ELECTRON_RENDERER_URL
     delete env.WIRESTOAT_START_URL
-    const child = spawnSync(require('electron'), [__filename, profile], { env, stdio: 'inherit', timeout: 50000 })
+    const child = spawnSync(require('electron'), [__filename, profile, ...process.argv.slice(2)], { env, stdio: 'inherit', timeout: 50000 })
     if (child.error) throw child.error
     process.exitCode = child.status ?? 1
   } finally {
@@ -67,6 +67,9 @@ async function check(win) {
   win.focus()
   wc.focus()
   await wait("!!q('.project-switcher')")
+  if (process.argv.includes('--performance')) {
+    return require('./test-renderer-performance.cjs')({ wc, run, wait, click, key })
+  }
   await click('.project-switcher')
   await wait("active.matches('[role=menuitem]')")
   await key('End')

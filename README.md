@@ -134,6 +134,8 @@ npm test                  # unit & loopback tests (vitest)
 npm run test:watch        # vitest in watch mode
 npm run typecheck         # tsc for main/preload/shared and renderer
 npm run build             # compile Electron main/preload/renderer into ./out
+npm run test:ux           # check the built desktop UI with a temporary profile
+npm run test:performance  # build and measure Notes and browser resizing in a fresh profile
 npm run test:integration  # native Electron end-to-end integration tests
 npm run test:daily        # desktop edit/recovery/quit verification
 npm run test:stability    # 30-minute desktop soak test (WIRESTOAT_SOAK_SECONDS to override)
