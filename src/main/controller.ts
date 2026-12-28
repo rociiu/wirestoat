@@ -105,7 +105,7 @@ import { TrafficStore } from './capture/trafficStore'
 import { TracebitDb } from './db/database'
 import { NodeHttpEngine, type HttpEngine } from './replay/engine'
 import { WsClientManager } from './replay/wsClient'
-import { LocalProxyServer } from './proxy/localProxy'
+import { LocalProxyServer, type ProxyRequestDecision, type ProxyResponseDecision } from './proxy/localProxy'
 import { runDecoderStepAsync, signJwtHs256, verifyJwtHs256 } from './decoder/crypto'
 import { ByteLru } from './util/lru'
 import { Workspace } from './workspace'
@@ -135,9 +135,13 @@ export class Controller {
   private intruderRun: { id: string; cancel: boolean; abort: AbortController } | null = null
   private sequenceRun: { id: string; cancel: boolean; abort: AbortController } | null = null
   private replaySends = new Map<string, Set<AbortController>>()
-  /** Intercept is global testing state: it applies to every tab, including ones opened later. */
+  /** Intercept is global testing state: it applies to every tab and to the local proxy. */
   private intercept: { enabled: boolean; onlyInScope: boolean; stage: InterceptStage } = { enabled: false, onlyInScope: true, stage: 'request' }
-  private paused = new Map<string, { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined }>()
+  private paused = new Map<
+    string,
+    | { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined; proxyResolve?: undefined }
+    | { item: InterceptedRequest; cdpId?: undefined; cdpSession?: undefined; proxyResolve: (decision: ProxyRequestDecision | ProxyResponseDecision) => void }
+  >()
   private forwarding = new Set<string>()
   /** Live background Auto-Authz state (entries persisted per project). */
   private authzEntries: AuthzEntry[] = []
@@ -176,8 +180,17 @@ export class Controller {
     this.wsClient = new WsClientManager((ev) => this.send(CH.wsClient, ev))
     this.localProxy = new LocalProxyServer(caDir, {
       defaultSessionId: () => this.workspace.defaultSession().id,
+      resolveSessionId: (configured) =>
+        configured && this.workspace.session(configured) ? configured : this.workspace.defaultSession().id,
       isInScope: this.inScope,
       ignoreTlsErrors: () => this.networkSettings().ignoreTlsErrors,
+      upstreamProxy: () => {
+        const net = this.networkSettings()
+        return { proxy: net.upstreamProxy, bypass: net.proxyBypass }
+      },
+      interceptRequest: (req, meta) => this.onProxyRequest(req, meta),
+      wantsResponseHook: (req, resourceType) => this.proxyWantsResponseHook(req, resourceType),
+      interceptResponse: (req, res, meta) => this.onProxyResponse(req, res, meta),
       onRequest: (req, body) => {
         if (body) {
           this.bodies.set(req.id, body, Buffer.byteLength(body.body))
@@ -187,6 +200,7 @@ export class Controller {
         this.auth.observe(req)
         this.maybeQueueAutoAuthz(req)
       },
+      onWsFrame: (frame) => this.ws.add(frame),
       onStateChange: (state) => this.send(CH.proxy, state)
     })
     this.auth = new AuthTracker(
@@ -256,11 +270,118 @@ export class Controller {
   private onChildDetached(tabId: string, cdpSession: string): void {
     let changed = false
     for (const [id, p] of this.paused) {
-      if (p.item.tabId === tabId && p.cdpSession === cdpSession) {
+      if (!p.proxyResolve && p.item.tabId === tabId && p.cdpSession === cdpSession) {
         changed = this.paused.delete(id) || changed
       }
     }
     if (changed) this.broadcastIntercept()
+  }
+
+  /** Handle an incoming Local Proxy request through Intercept + live Match & Replace rules. */
+  private onProxyRequest(
+    original: ReplayRequestSnapshot,
+    meta: { resourceType: string; sessionId: string }
+  ): Promise<ProxyRequestDecision> {
+    const hold =
+      this.intercept.enabled &&
+      (this.intercept.stage === 'request' || this.intercept.stage === 'both') &&
+      shouldPause({
+        resourceType: meta.resourceType,
+        url: original.url,
+        inScope: this.inScope(original.url),
+        scoped: hasScope(this.workspace.scope),
+        onlyInScope: this.intercept.onlyInScope,
+        queued: this.paused.size
+      })
+    if (!hold) {
+      const live = liveRules(this.rules())
+      const next = live.length ? applyRules(original, live, { env: this.env() }).request : original
+      return Promise.resolve({ action: 'forward', request: next })
+    }
+    return new Promise<ProxyRequestDecision>((resolve) => {
+      const item: InterceptedRequest = {
+        id: randomUUID(),
+        tabId: 'proxy',
+        sessionId: meta.sessionId,
+        resourceType: meta.resourceType,
+        stage: 'request',
+        request: original,
+        pausedAt: Date.now()
+      }
+      this.paused.set(item.id, { item, proxyResolve: resolve as (d: ProxyRequestDecision | ProxyResponseDecision) => void })
+      this.broadcastIntercept()
+    })
+  }
+
+  private proxyWantsResponseHook(req: ReplayRequestSnapshot, resourceType: string): boolean {
+    if (
+      this.intercept.enabled &&
+      (this.intercept.stage === 'response' || this.intercept.stage === 'both') &&
+      shouldPause({
+        resourceType,
+        url: req.url,
+        inScope: this.inScope(req.url),
+        scoped: hasScope(this.workspace.scope),
+        onlyInScope: this.intercept.onlyInScope,
+        queued: this.paused.size
+      })
+    ) {
+      return true
+    }
+    const live = liveRules(this.rules())
+    return live.some(
+      (r) =>
+        r.enabled &&
+        ruleMatches(r, req) &&
+        r.actions.some((a) => a.type === 'setResponseHeader' || a.type === 'removeResponseHeader' || a.type === 'replaceResponseBody')
+    )
+  }
+
+  private onProxyResponse(
+    originalReq: ReplayRequestSnapshot,
+    originalRes: InterceptResponseSnapshot,
+    meta: { resourceType: string; sessionId: string }
+  ): Promise<ProxyResponseDecision> {
+    const hold =
+      this.intercept.enabled &&
+      (this.intercept.stage === 'response' || this.intercept.stage === 'both') &&
+      shouldPause({
+        resourceType: meta.resourceType,
+        url: originalReq.url,
+        inScope: this.inScope(originalReq.url),
+        scoped: hasScope(this.workspace.scope),
+        onlyInScope: this.intercept.onlyInScope,
+        queued: this.paused.size
+      })
+    if (!hold) {
+      const { response: next, changed } = applyResponseRules(originalReq, originalRes, liveRules(this.rules()), { env: this.env() })
+      return Promise.resolve({ action: 'forward', response: next, modified: changed })
+    }
+    return new Promise<ProxyResponseDecision>((resolve) => {
+      const item: InterceptedRequest = {
+        id: randomUUID(),
+        tabId: 'proxy',
+        sessionId: meta.sessionId,
+        resourceType: meta.resourceType,
+        stage: 'response',
+        request: originalReq,
+        response: originalRes,
+        pausedAt: Date.now()
+      }
+      this.paused.set(item.id, { item, proxyResolve: resolve as (d: ProxyRequestDecision | ProxyResponseDecision) => void })
+      this.broadcastIntercept()
+    })
+  }
+
+  private releaseProxyPaused(): void {
+    for (const p of this.paused.values()) {
+      if (!p.proxyResolve) continue
+      if (p.item.stage === 'response') {
+        p.proxyResolve({ action: 'forward', response: p.item.response ?? { status: 200, statusText: 'OK', headers: [], body: '' }, modified: false })
+      } else {
+        p.proxyResolve({ action: 'forward', request: p.item.request })
+      }
+    }
   }
 
   private async onTabAttached(tab: ManagedTab): Promise<void> {
@@ -655,6 +776,23 @@ export class Controller {
     const p = this.paused.get(id)
     if (!p) return
     if (this.forwarding.has(id)) throw new Error('This request is already being forwarded')
+
+    // Local Proxy intercepted item: resolve its awaiting promise directly (applying live rules too).
+    if (p.proxyResolve) {
+      this.paused.delete(id)
+      if (p.item.stage === 'response') {
+        const origRes = p.item.response ?? { status: 200, statusText: 'OK', headers: [], body: '' }
+        const baseRes = editedResponse ? checkResponseSnapshot(editedResponse) : origRes
+        const { response: prepared } = applyResponseRules(p.item.request, baseRes, liveRules(this.rules()), { env: this.env() })
+        p.proxyResolve({ action: 'forward', response: prepared, modified: responseChanged(origRes, prepared) })
+      } else {
+        const prepared = applyRules(edited ? checkSnapshot(edited) : p.item.request, liveRules(this.rules()), { env: this.env() }).request
+        p.proxyResolve({ action: 'forward', request: prepared })
+      }
+      this.broadcastIntercept()
+      return
+    }
+
     const capture = this.captures.get(p.item.tabId)
     if (!capture) {
       this.paused.delete(id)
@@ -707,13 +845,22 @@ export class Controller {
     const p = this.paused.get(id)
     if (!p) return
     if (this.forwarding.has(id)) throw new Error('This request is already being forwarded')
+    const clean = mockResponse ? checkResponseSnapshot(mockResponse) : undefined
+
+    if (p.proxyResolve) {
+      this.paused.delete(id)
+      if (clean && p.item.stage === 'request') p.proxyResolve({ action: 'mock', response: clean })
+      else p.proxyResolve({ action: 'drop' })
+      this.broadcastIntercept()
+      return
+    }
+
     const capture = this.captures.get(p.item.tabId)
     if (!capture) {
       this.paused.delete(id)
       this.broadcastIntercept()
       return
     }
-    const clean = mockResponse ? checkResponseSnapshot(mockResponse) : undefined
     this.forwarding.add(id)
     try {
       if (clean) {
@@ -983,6 +1130,7 @@ export class Controller {
     this.tabs.closeAll()
     this.tabs.clearAllowedCertHosts?.()
     if (this.paused?.size) {
+      this.releaseProxyPaused()
       this.paused.clear()
       this.broadcastIntercept()
     }
@@ -1137,7 +1285,8 @@ export class Controller {
       enabled: patch.enabled ?? cur.enabled,
       host: patch.host ?? cur.host,
       port: patch.port ?? cur.port,
-      mitmTls: patch.mitmTls ?? cur.mitmTls
+      mitmTls: patch.mitmTls ?? cur.mitmTls,
+      sessionId: 'sessionId' in patch ? patch.sessionId : cur.sessionId
     })
   }
 
@@ -2920,6 +3069,7 @@ export class Controller {
     this.cancelAllReplays()
     this.cancelAllAuthz()
     this.stopOastPoller()
+    this.releaseProxyPaused()
     this.wsClient.closeAll()
     void this.localProxy.stop()
     this.traffic.flushNow()

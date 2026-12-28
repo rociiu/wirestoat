@@ -8,11 +8,25 @@ import { promisify } from 'node:util'
 import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
-import type { BodyResult, Header, LocalProxyConfig, LocalProxyState, NetworkRequest } from '@shared/types'
+import type { Duplex } from 'node:stream'
+import type { BodyResult, Header, LocalProxyConfig, LocalProxyState, NetworkRequest, ReplayRequestSnapshot, WsFrame } from '@shared/types'
+import type { InterceptResponseSnapshot } from '@shared/intercept'
+import { openProxyTunnel, shouldBypassProxy } from '../replay/httpClient'
+import { parseServerFrame } from '../replay/wsClient'
 
 const execFileAsync = promisify(execFile)
 const MAX_CAPTURE_BODY = 2 * 1024 * 1024
 const MAX_DECOMPRESSED_BODY = 8 * 1024 * 1024
+const MAX_WS_FRAME_BYTES = 64 * 1024
+
+export type ProxyRequestDecision =
+  | { action: 'forward'; request: ReplayRequestSnapshot }
+  | { action: 'drop' }
+  | { action: 'mock'; response: InterceptResponseSnapshot }
+
+export type ProxyResponseDecision =
+  | { action: 'forward'; response: InterceptResponseSnapshot; modified: boolean }
+  | { action: 'drop' }
 
 function decompressCapture(buf: Buffer, encoding: string | undefined): Promise<Buffer> {
   const enc = (encoding ?? '').toLowerCase().trim()
@@ -56,11 +70,13 @@ export function sanitizeLocalProxyConfig(raw: unknown): LocalProxyConfig {
   const r = raw as Record<string, unknown>
   const port = Number(r.port)
   const host = typeof r.host === 'string' && r.host.trim() ? r.host.trim() : '127.0.0.1'
+  const sessionId = typeof r.sessionId === 'string' && r.sessionId.trim() ? r.sessionId.trim() : undefined
   return {
     enabled: r.enabled === true,
     host,
     port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8080,
-    mitmTls: r.mitmTls !== false
+    mitmTls: r.mitmTls !== false,
+    ...(sessionId ? { sessionId } : {})
   }
 }
 
@@ -68,6 +84,26 @@ function rawHeadersToPairs(raw: string[]): Header[] {
   const out: Header[] = []
   for (let i = 0; i + 1 < raw.length; i += 2) out.push([raw[i], raw[i + 1]])
   return out
+}
+
+function pairsToNodeHeaders(headers: Header[]): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {}
+  for (const [k, v] of headers) {
+    const lower = k.toLowerCase()
+    if (!k || lower === 'proxy-connection') continue
+    const prev = out[k]
+    out[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v]
+  }
+  return out
+}
+
+function inferResourceType(mimeType: string, acceptHeader = ''): NetworkRequest['resourceType'] {
+  if (/json|xml|graphql/i.test(mimeType) || /json|graphql/i.test(acceptHeader)) return 'Fetch'
+  if (/html/i.test(mimeType) || /text\/html/i.test(acceptHeader)) return 'Document'
+  if (/javascript|ecmascript/i.test(mimeType)) return 'Script'
+  if (/text\/css/i.test(mimeType)) return 'Stylesheet'
+  if (/^image\//i.test(mimeType)) return 'Image'
+  return 'Other'
 }
 
 async function exists(p: string): Promise<boolean> {
@@ -79,9 +115,31 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
+export interface LocalProxyDeps {
+  defaultSessionId: () => string
+  resolveSessionId?: (configured?: string) => string
+  isInScope: (url: string) => boolean
+  ignoreTlsErrors: () => boolean
+  upstreamProxy?: () => { proxy: string; bypass: string }
+  interceptRequest?: (
+    req: ReplayRequestSnapshot,
+    meta: { resourceType: string; sessionId: string }
+  ) => Promise<ProxyRequestDecision>
+  wantsResponseHook?: (req: ReplayRequestSnapshot, resourceType: string) => boolean
+  interceptResponse?: (
+    req: ReplayRequestSnapshot,
+    res: InterceptResponseSnapshot,
+    meta: { resourceType: string; sessionId: string }
+  ) => Promise<ProxyResponseDecision>
+  onRequest: (req: NetworkRequest, body?: BodyResult) => void
+  onWsFrame?: (frame: WsFrame) => void
+  onStateChange: (state: LocalProxyState) => void
+}
+
 /**
- * Optional local HTTP/HTTPS developer proxy for capturing external clients (curl, mobile apps, SDKs)
- * into Tracebit's Traffic store. Off by default; generates a local CA on demand via OpenSSL for HTTPS MITM.
+ * Local HTTP/HTTPS/WebSocket developer proxy for capturing & intercepting external clients
+ * (curl, mobile apps, SDKs, external browsers) into Tracebit's Traffic, Intercept, Rules, and WebSockets stores.
+ * Off by default; generates a local CA on demand via OpenSSL for HTTPS MITM.
  */
 export class LocalProxyServer {
   private server: http.Server | null = null
@@ -96,13 +154,7 @@ export class LocalProxyServer {
 
   constructor(
     caDir: string,
-    private deps: {
-      defaultSessionId: () => string
-      isInScope: (url: string) => boolean
-      ignoreTlsErrors: () => boolean
-      onRequest: (req: NetworkRequest, body?: BodyResult) => void
-      onStateChange: (state: LocalProxyState) => void
-    }
+    private deps: LocalProxyDeps
   ) {
     this.caDir = caDir
   }
@@ -113,6 +165,21 @@ export class LocalProxyServer {
 
   private get caKeyPath(): string {
     return join(this.caDir, 'tracebit-local-ca.key')
+  }
+
+  private sessionId(): string {
+    return this.deps.resolveSessionId ? this.deps.resolveSessionId(this.config.sessionId) : this.config.sessionId || this.deps.defaultSessionId()
+  }
+
+  private upstreamFor(destHost: string): URL | undefined {
+    const cfg = this.deps.upstreamProxy?.()
+    if (!cfg?.proxy?.trim()) return undefined
+    if (shouldBypassProxy(destHost, cfg.bypass)) return undefined
+    try {
+      return new URL(cfg.proxy.trim())
+    } catch {
+      return undefined
+    }
   }
 
   state(): LocalProxyState {
@@ -240,9 +307,14 @@ export class LocalProxyServer {
         /* fallback to CONNECT tunnel if openssl is unavailable */
       })
     }
-    const srv = http.createServer((req, res) => this.handleHttp(req, res, false))
+    const srv = http.createServer((req, res) => {
+      void this.handleHttp(req, res, false)
+    })
     srv.on('connect', (req, clientSocket, head) => {
       void this.handleConnect(req, clientSocket as net.Socket, head)
+    })
+    srv.on('upgrade', (req, socket, head) => {
+      void this.handleUpgrade(req, socket, head, false)
     })
     await new Promise<void>((resolve, reject) => {
       const onListenErr = (err: Error) => {
@@ -271,7 +343,13 @@ export class LocalProxyServer {
     this.deps.onStateChange(this.state())
   }
 
-  private handleHttp(clientReq: http.IncomingMessage, clientRes: http.ServerResponse, isTls: boolean, fixedHost?: string, fixedPort?: number): void {
+  private async handleHttp(
+    clientReq: http.IncomingMessage,
+    clientRes: http.ServerResponse,
+    isTls: boolean,
+    fixedHost?: string,
+    fixedPort?: number
+  ): Promise<void> {
     const started = Date.now()
     const rawUrl = clientReq.url || '/'
     let target: URL
@@ -297,67 +375,260 @@ export class LocalProxyServer {
     })
     clientRes.on('error', () => {})
 
+    // Buffer incoming request body (bounded) so Intercept & Match/Replace rules can inspect/edit it cleanly.
     const reqChunks: Buffer[] = []
     let reqCaptured = 0
     let reqTotal = 0
-    const outHeaders: Record<string, string | string[]> = {}
-    for (const [k, v] of Object.entries(clientReq.headers)) {
-      if (v !== undefined && k.toLowerCase() !== 'proxy-connection') outHeaders[k] = v
+    await new Promise<void>((resolve) => {
+      clientReq.on('data', (c: Buffer) => {
+        reqTotal += c.length
+        if (reqCaptured < MAX_CAPTURE_BODY) {
+          const take = c.subarray(0, MAX_CAPTURE_BODY - reqCaptured)
+          reqChunks.push(take)
+          reqCaptured += take.length
+        }
+      })
+      clientReq.on('end', () => resolve())
+      clientReq.on('close', () => resolve())
+    })
+    if (clientRes.destroyed) return
+
+    const reqBufInitial = Buffer.concat(reqChunks)
+    const initialHeaders = rawHeadersToPairs(clientReq.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection')
+    const acceptHdr = String(clientReq.headers.accept ?? '')
+    const reqTypeGuess = inferResourceType(String(clientReq.headers['content-type'] ?? ''), acceptHdr)
+    const sessionId = this.sessionId()
+
+    let effReq: ReplayRequestSnapshot = {
+      method: clientReq.method || 'GET',
+      url: target.href,
+      headers: initialHeaders,
+      body: reqBufInitial.length ? reqBufInitial.toString('utf8') : ''
     }
+    let effReqBuf = reqBufInitial
+
+    if (this.deps.interceptRequest) {
+      let decision: ProxyRequestDecision
+      try {
+        decision = await this.deps.interceptRequest(effReq, { resourceType: reqTypeGuess, sessionId })
+      } catch {
+        decision = { action: 'forward', request: effReq }
+      }
+      if (clientRes.destroyed) return
+      if (decision.action === 'drop') {
+        if (!clientRes.headersSent) clientRes.writeHead(502)
+        if (!clientRes.writableEnded) clientRes.end('Dropped by Tracebit Intercept')
+        return
+      }
+      if (decision.action === 'mock') {
+        const mock = decision.response
+        const mockBuf = mock.base64Encoded ? Buffer.from(mock.body, 'base64') : Buffer.from(mock.body, 'utf8')
+        const mockHeaders: Record<string, string | string[]> = {}
+        for (const [k, v] of mock.headers) {
+          const lower = k.toLowerCase()
+          if (lower === 'content-length' || lower === 'content-encoding' || lower === 'transfer-encoding') continue
+          const prev = mockHeaders[k]
+          mockHeaders[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v]
+        }
+        mockHeaders['Content-Length'] = String(mockBuf.length)
+        if (!clientRes.headersSent) clientRes.writeHead(mock.status, mock.statusText, mockHeaders)
+        if (!clientRes.writableEnded) clientRes.end(mockBuf)
+        const id = randomUUID()
+        const ct = mock.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
+        const mimeType = ct.split(';')[0]?.trim() || 'application/octet-stream'
+        const record: NetworkRequest = {
+          id,
+          cdpId: `proxy:${id}`,
+          tabId: 'proxy',
+          sessionId,
+          method: effReq.method,
+          url: effReq.url,
+          scheme: target.protocol.replace(':', ''),
+          host: target.host,
+          path: target.pathname || '/',
+          query: target.search.replace(/^\?/, ''),
+          headers: effReq.headers,
+          postData: effReq.body || undefined,
+          postDataTruncated: reqTotal > MAX_CAPTURE_BODY || undefined,
+          hasPostData: effReqBuf.length > 0,
+          resourceType: inferResourceType(mimeType, acceptHdr),
+          initiator: { type: 'other' },
+          timestamp: started,
+          duration: Date.now() - started,
+          finished: true,
+          inScope: this.deps.isInScope(effReq.url),
+          source: 'proxy',
+          response: {
+            status: mock.status,
+            statusText: mock.statusText,
+            protocol: 'HTTP/1.1',
+            headers: mock.headers,
+            mimeType,
+            fromCache: false,
+            size: mockBuf.length,
+            bodySize: mockBuf.length
+          }
+        }
+        this.deps.onRequest(record, { body: mock.body, base64Encoded: !!mock.base64Encoded, size: mockBuf.length, truncated: false })
+        return
+      }
+      const nextReq = decision.request
+      if (nextReq.body !== effReq.body || nextReq.bodyBase64) {
+        effReqBuf = nextReq.bodyBase64 ? Buffer.from(nextReq.bodyBase64, 'base64') : Buffer.from(nextReq.body, 'utf8')
+      }
+      effReq = nextReq
+      try {
+        target = new URL(effReq.url)
+      } catch {
+        /* keep original target */
+      }
+    }
+
+    // Build outgoing headers, adjusting Content-Length when body changed.
+    const outHeaders = pairsToNodeHeaders(effReq.headers)
+    for (const k of Object.keys(outHeaders)) {
+      if (k.toLowerCase() === 'content-length') delete outHeaders[k]
+    }
+    if (effReqBuf.length > 0 || !['GET', 'HEAD', 'OPTIONS'].includes(effReq.method.toUpperCase())) {
+      outHeaders['Content-Length'] = String(effReqBuf.length)
+    }
+
+    const destHost = target.hostname.replace(/^\[|\]$/g, '')
+    const destPort = target.port ? Number(target.port) : target.protocol === 'https:' ? 443 : 80
+    const upstreamProxyUrl = this.upstreamFor(destHost)
+    let tunneledSocket: net.Socket | undefined
+    if (upstreamProxyUrl) {
+      try {
+        tunneledSocket = await openProxyTunnel(upstreamProxyUrl, destHost, destPort, 15_000, undefined, this.deps.ignoreTlsErrors())
+      } catch (err) {
+        if (!clientRes.headersSent) clientRes.writeHead(502)
+        if (!clientRes.writableEnded) clientRes.end(`Upstream proxy error: ${err instanceof Error ? err.message : String(err)}`)
+        return
+      }
+    }
+
+    const bufferForResponseHook = !!this.deps.interceptResponse && (this.deps.wantsResponseHook?.(effReq, reqTypeGuess) ?? false)
     const mod = target.protocol === 'https:' ? https : http
     const up = mod.request(
       {
         protocol: target.protocol,
-        hostname: target.hostname.replace(/^\[|\]$/g, ''),
-        port: target.port ? Number(target.port) : target.protocol === 'https:' ? 443 : 80,
+        hostname: destHost,
+        port: destPort,
         path: `${target.pathname}${target.search}`,
-        method: clientReq.method || 'GET',
+        method: effReq.method,
         headers: outHeaders,
-        ...(target.protocol === 'https:' && this.deps.ignoreTlsErrors() ? { rejectUnauthorized: false } : {})
+        ...(target.protocol === 'https:' && this.deps.ignoreTlsErrors() ? { rejectUnauthorized: false } : {}),
+        ...(tunneledSocket
+          ? {
+              createConnection: () =>
+                target.protocol === 'https:'
+                  ? tls.connect({
+                      socket: tunneledSocket!,
+                      servername: net.isIP(destHost) ? undefined : destHost,
+                      rejectUnauthorized: !this.deps.ignoreTlsErrors()
+                    })
+                  : tunneledSocket!
+            }
+          : {})
       },
       (upRes) => {
         const resChunks: Buffer[] = []
         let resSize = 0
-        if (!clientRes.headersSent) clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, upRes.headers)
+        if (!bufferForResponseHook && !clientRes.headersSent) {
+          clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, upRes.headers)
+        }
         upRes.on('data', (chunk: Buffer) => {
-          if (!clientRes.writableEnded) clientRes.write(chunk)
+          if (!bufferForResponseHook && !clientRes.writableEnded) clientRes.write(chunk)
           resSize += chunk.length
           if (resSize <= MAX_CAPTURE_BODY) resChunks.push(chunk)
         })
         upRes.on('end', () => {
-          if (!clientRes.writableEnded) clientRes.end()
           const rawBuf = Buffer.concat(resChunks)
           const truncatedWire = resSize > MAX_CAPTURE_BODY
           const enc = String(upRes.headers['content-encoding'] ?? '')
-          void (truncatedWire ? Promise.resolve(rawBuf) : decompressCapture(rawBuf, enc)).then((buf) => {
+          void (truncatedWire ? Promise.resolve(rawBuf) : decompressCapture(rawBuf, enc)).then(async (buf) => {
             const ct = String(upRes.headers['content-type'] ?? '')
             const mimeType = ct.split(';')[0]?.trim() || 'application/octet-stream'
             const textual = /json|xml|html|text\/|javascript|css|graphql|x-www-form-urlencoded|svg/i.test(mimeType)
             const clipped = buf.length > MAX_CAPTURE_BODY ? buf.subarray(0, MAX_CAPTURE_BODY) : buf
+            let finalStatus = upRes.statusCode ?? 200
+            let finalStatusText = upRes.statusMessage ?? ''
+            let finalHeaders = rawHeadersToPairs(upRes.rawHeaders)
+            let finalBodyText = textual ? clipped.toString('utf8') : clipped.toString('base64')
+            let finalBase64 = !textual
+            let finalBodySize = buf.length
+            let finalWireSize = resSize
+
+            if (bufferForResponseHook && this.deps.interceptResponse) {
+              const snap: InterceptResponseSnapshot = {
+                status: finalStatus,
+                statusText: finalStatusText,
+                headers: finalHeaders,
+                body: finalBodyText,
+                base64Encoded: finalBase64
+              }
+              let resDec: ProxyResponseDecision
+              try {
+                resDec = await this.deps.interceptResponse(effReq, snap, { resourceType: inferResourceType(mimeType, acceptHdr), sessionId })
+              } catch {
+                resDec = { action: 'forward', response: snap, modified: false }
+              }
+              if (resDec.action === 'drop') {
+                if (!clientRes.headersSent) clientRes.writeHead(502)
+                if (!clientRes.writableEnded) clientRes.end('Response dropped by Tracebit Intercept')
+                return
+              }
+              if (resDec.modified) {
+                const modRes = resDec.response
+                finalStatus = modRes.status
+                finalStatusText = modRes.statusText
+                finalHeaders = modRes.headers
+                finalBodyText = modRes.body
+                finalBase64 = !!modRes.base64Encoded
+                const outBuf = finalBase64 ? Buffer.from(finalBodyText, 'base64') : Buffer.from(finalBodyText, 'utf8')
+                finalBodySize = outBuf.length
+                finalWireSize = outBuf.length
+                const sendHeaders: Record<string, string | string[]> = {}
+                for (const [k, v] of finalHeaders) {
+                  const lower = k.toLowerCase()
+                  if (lower === 'content-length' || lower === 'content-encoding' || lower === 'transfer-encoding') continue
+                  const prev = sendHeaders[k]
+                  sendHeaders[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v]
+                }
+                sendHeaders['Content-Length'] = String(outBuf.length)
+                if (!clientRes.headersSent) clientRes.writeHead(finalStatus, finalStatusText, sendHeaders)
+                if (!clientRes.writableEnded) clientRes.end(outBuf)
+              } else {
+                if (!clientRes.headersSent) clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, upRes.headers)
+                if (!clientRes.writableEnded) clientRes.end(rawBuf)
+              }
+            } else {
+              if (!clientRes.writableEnded) clientRes.end()
+            }
+
             const bodyResult: BodyResult = {
-              body: textual ? clipped.toString('utf8') : clipped.toString('base64'),
-              base64Encoded: !textual,
-              size: buf.length,
+              body: finalBodyText,
+              base64Encoded: finalBase64,
+              size: finalBodySize,
               truncated: truncatedWire || buf.length > MAX_CAPTURE_BODY
             }
-            const reqBody = Buffer.concat(reqChunks)
             const id = randomUUID()
             const record: NetworkRequest = {
               id,
               cdpId: `proxy:${id}`,
               tabId: 'proxy',
-              sessionId: this.deps.defaultSessionId(),
-              method: clientReq.method || 'GET',
+              sessionId,
+              method: effReq.method,
               url: target.href,
               scheme: target.protocol.replace(':', ''),
               host: target.host,
               path: target.pathname || '/',
               query: target.search.replace(/^\?/, ''),
-              headers: rawHeadersToPairs(clientReq.rawHeaders),
-              postData: reqBody.length ? reqBody.toString('utf8') : undefined,
+              headers: effReq.headers,
+              postData: effReqBuf.length ? effReqBuf.toString('utf8') : undefined,
               postDataTruncated: reqTotal > MAX_CAPTURE_BODY || undefined,
-              hasPostData: reqTotal > 0,
-              resourceType: /json|xml|graphql/i.test(mimeType) ? 'Fetch' : /html/i.test(mimeType) ? 'Document' : 'Other',
+              hasPostData: effReqBuf.length > 0,
+              resourceType: inferResourceType(mimeType, acceptHdr),
               initiator: { type: 'other' },
               timestamp: started,
               duration: Date.now() - started,
@@ -365,14 +636,14 @@ export class LocalProxyServer {
               inScope: this.deps.isInScope(target.href),
               source: 'proxy',
               response: {
-                status: upRes.statusCode ?? 200,
-                statusText: upRes.statusMessage ?? '',
+                status: finalStatus,
+                statusText: finalStatusText,
                 protocol: `HTTP/${upRes.httpVersion}`,
-                headers: rawHeadersToPairs(upRes.rawHeaders),
+                headers: finalHeaders,
                 mimeType,
                 fromCache: false,
-                size: resSize,
-                bodySize: buf.length
+                size: finalWireSize,
+                bodySize: finalBodySize
               }
             }
             this.deps.onRequest(record, bodyResult)
@@ -384,16 +655,171 @@ export class LocalProxyServer {
       if (!clientRes.headersSent) clientRes.writeHead(502)
       if (!clientRes.writableEnded) clientRes.end(`Proxy upstream error: ${err.message}`)
     })
-    clientReq.on('data', (c: Buffer) => {
-      reqTotal += c.length
-      if (reqCaptured < MAX_CAPTURE_BODY) {
-        const take = c.subarray(0, MAX_CAPTURE_BODY - reqCaptured)
-        reqChunks.push(take)
-        reqCaptured += take.length
+    if (effReqBuf.length) up.write(effReqBuf)
+    up.end()
+  }
+
+  /** Proxy & capture WebSocket upgrades (ws:// and MITM wss://) with bidirectional RFC 6455 frame inspection. */
+  private async handleUpgrade(
+    clientReq: http.IncomingMessage,
+    clientSocket: Duplex,
+    head: Buffer,
+    isTls: boolean,
+    fixedHost?: string,
+    fixedPort?: number
+  ): Promise<void> {
+    clientSocket.on('error', () => {})
+    const started = Date.now()
+    const rawUrl = clientReq.url || '/'
+    const hostHdr = fixedHost ? (fixedPort ? `${fixedHost}:${fixedPort}` : fixedHost) : clientReq.headers.host || 'localhost'
+    let target: URL
+    try {
+      const base = `${isTls ? 'wss' : 'ws'}://${hostHdr}`
+      target = /^wss?:\/\//i.test(rawUrl) ? new URL(rawUrl) : new URL(rawUrl, base)
+    } catch {
+      clientSocket.destroy()
+      return
+    }
+
+    const destHost = target.hostname.replace(/^\[|\]$/g, '')
+    const destPort = target.port ? Number(target.port) : isTls ? 443 : 80
+    const upstreamProxyUrl = this.upstreamFor(destHost)
+    let tunneled: net.Socket | undefined
+    if (upstreamProxyUrl) {
+      try {
+        tunneled = await openProxyTunnel(upstreamProxyUrl, destHost, destPort, 15_000, undefined, this.deps.ignoreTlsErrors())
+      } catch {
+        clientSocket.destroy()
+        return
       }
-      up.write(c)
+    }
+
+    const upstreamSocket: net.Socket | tls.TLSSocket = isTls
+      ? tls.connect({
+          ...(tunneled ? { socket: tunneled } : { host: destHost, port: destPort }),
+          servername: net.isIP(destHost) ? undefined : destHost,
+          rejectUnauthorized: !this.deps.ignoreTlsErrors()
+        })
+      : (tunneled ?? net.connect({ host: destHost, port: destPort }))
+
+    upstreamSocket.on('error', () => clientSocket.destroy())
+    clientSocket.on('close', () => upstreamSocket.destroy())
+
+    const reqId = randomUUID()
+    const sessionId = this.sessionId()
+    const reqHeaders = rawHeadersToPairs(clientReq.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection')
+    const wsRecord: NetworkRequest = {
+      id: reqId,
+      cdpId: `proxy:ws:${reqId}`,
+      tabId: 'proxy',
+      sessionId,
+      method: 'GET',
+      url: target.href,
+      scheme: isTls ? 'wss' : 'ws',
+      host: target.host,
+      path: target.pathname || '/',
+      query: target.search.replace(/^\?/, ''),
+      headers: reqHeaders,
+      hasPostData: false,
+      resourceType: 'WebSocket',
+      initiator: { type: 'other' },
+      timestamp: started,
+      finished: false,
+      inScope: this.deps.isInScope(target.href.replace(/^ws/i, 'http')),
+      source: 'proxy'
+    }
+    this.deps.onRequest({ ...wsRecord })
+
+    const sendHandshake = () => {
+      const lines = [`GET ${target.pathname}${target.search} HTTP/1.1`, ...reqHeaders.map(([k, v]) => `${k}: ${v}`)]
+      upstreamSocket.write(`${lines.join('\r\n')}\r\n\r\n`)
+      if (head.length) upstreamSocket.write(head)
+    }
+    if (isTls) upstreamSocket.once('secureConnect', sendHandshake)
+    else if (tunneled) sendHandshake()
+    else upstreamSocket.once('connect', sendHandshake)
+
+    let seq = 0
+    let handshakeDone = false
+    let hsBuf: Buffer = Buffer.alloc(0)
+    let clientBuf: Buffer = Buffer.alloc(0)
+    let serverBuf: Buffer = Buffer.alloc(0)
+
+    const tapFrames = (buf: Buffer, dir: 'sent' | 'received'): Buffer => {
+      let cur = buf
+      for (;;) {
+        let f: ReturnType<typeof parseServerFrame>
+        try {
+          f = parseServerFrame(cur)
+        } catch {
+          return Buffer.alloc(0)
+        }
+        if (!f) break
+        cur = cur.subarray(f.consumed)
+        if (f.opcode === 0x1 || f.opcode === 0x2) {
+          const truncated = f.payload.length > MAX_WS_FRAME_BYTES
+          const slice = truncated ? f.payload.subarray(0, MAX_WS_FRAME_BYTES) : f.payload
+          this.deps.onWsFrame?.({
+            requestId: reqId,
+            seq: ++seq,
+            direction: dir,
+            opcode: f.opcode,
+            data: f.opcode === 2 ? slice.toString('base64') : slice.toString('utf8'),
+            size: f.payload.length,
+            truncated,
+            timestamp: Date.now()
+          })
+        }
+      }
+      return cur.length > 2 * 1024 * 1024 ? Buffer.alloc(0) : cur
+    }
+
+    upstreamSocket.on('data', (chunk: Buffer) => {
+      if (!clientSocket.destroyed) clientSocket.write(chunk)
+      if (!handshakeDone) {
+        hsBuf = Buffer.concat([hsBuf, chunk])
+        const sep = hsBuf.indexOf('\r\n\r\n')
+        if (sep !== -1) {
+          handshakeDone = true
+          const headText = hsBuf.subarray(0, sep).toString('latin1')
+          const [first = '', ...rest] = headText.split(/\r?\n/)
+          const sm = first.match(/^HTTP\/\S+\s+(\d{3})(?:\s+(.*))?$/i)
+          const respHeaders: Header[] = []
+          for (const line of rest) {
+            const c = line.indexOf(':')
+            if (c > 0) respHeaders.push([line.slice(0, c).trim(), line.slice(c + 1).trim()])
+          }
+          wsRecord.response = {
+            status: sm ? Number(sm[1]) : 101,
+            statusText: sm ? (sm[2] ?? '').trim() : 'Switching Protocols',
+            protocol: 'websocket',
+            headers: respHeaders,
+            mimeType: 'websocket',
+            fromCache: false
+          }
+          this.deps.onRequest({ ...wsRecord })
+          const extra = hsBuf.subarray(sep + 4)
+          hsBuf = Buffer.alloc(0)
+          if (extra.length) serverBuf = tapFrames(extra, 'received')
+        }
+      } else {
+        serverBuf = tapFrames(serverBuf.length ? Buffer.concat([serverBuf, chunk]) : chunk, 'received')
+      }
     })
-    clientReq.on('end', () => up.end())
+
+    clientSocket.on('data', (chunk: Buffer) => {
+      if (!upstreamSocket.destroyed) upstreamSocket.write(chunk)
+      if (handshakeDone) {
+        clientBuf = tapFrames(clientBuf.length ? Buffer.concat([clientBuf, chunk]) : chunk, 'sent')
+      }
+    })
+
+    upstreamSocket.on('close', () => {
+      wsRecord.finished = true
+      wsRecord.duration = Date.now() - started
+      this.deps.onRequest({ ...wsRecord })
+      if (!clientSocket.destroyed) clientSocket.destroy()
+    })
   }
 
   private async handleConnect(req: http.IncomingMessage, clientSocket: net.Socket, head: Buffer): Promise<void> {
@@ -408,7 +834,26 @@ export class LocalProxyServer {
     const pair = this.config.mitmTls ? await this.certForHost(hostname) : null
     if (clientSocket.destroyed) return
     if (!pair) {
-      // Transparent TCP tunnel fallback
+      // Transparent TCP tunnel fallback (honors upstream proxy when configured)
+      const upstreamProxyUrl = this.upstreamFor(hostname)
+      if (upstreamProxyUrl) {
+        try {
+          const tunneled = await openProxyTunnel(upstreamProxyUrl, hostname, port, 15_000, undefined, this.deps.ignoreTlsErrors())
+          if (clientSocket.destroyed) {
+            tunneled.destroy()
+            return
+          }
+          clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+          if (head.length) tunneled.write(head)
+          tunneled.pipe(clientSocket)
+          clientSocket.pipe(tunneled)
+          tunneled.on('error', () => clientSocket.destroy())
+          clientSocket.on('error', () => tunneled.destroy())
+        } catch {
+          clientSocket.destroy()
+        }
+        return
+      }
       const upstream = net.connect(port, hostname, () => {
         if (clientSocket.destroyed) {
           upstream.destroy()
@@ -427,7 +872,12 @@ export class LocalProxyServer {
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
     if (head.length) clientSocket.unshift(head)
     const tlsSocket = new tls.TLSSocket(clientSocket, { isServer: true, key: pair.key, cert: pair.cert })
-    const inner = http.createServer((innerReq, innerRes) => this.handleHttp(innerReq, innerRes, true, hostname, port === 443 ? undefined : port))
+    const inner = http.createServer((innerReq, innerRes) => {
+      void this.handleHttp(innerReq, innerRes, true, hostname, port === 443 ? undefined : port)
+    })
+    inner.on('upgrade', (innerReq, innerSocket, innerHead) => {
+      void this.handleUpgrade(innerReq, innerSocket, innerHead, true, hostname, port === 443 ? undefined : port)
+    })
     inner.emit('connection', tlsSocket)
     tlsSocket.on('error', () => tlsSocket.destroy())
   }

@@ -190,6 +190,8 @@ export interface LocalProxyConfig {
   host: string
   port: number
   mitmTls: boolean
+  /** Optional identity id to attribute proxy-captured traffic to (defaults to project's default session). */
+  sessionId?: string
 }
 
 export interface LocalProxyState extends LocalProxyConfig {

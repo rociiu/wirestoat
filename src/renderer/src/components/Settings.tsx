@@ -650,6 +650,7 @@ function RulesSettings() {
 
 function NetworkSettingsPanel() {
   const notify = useUi((s) => s.notify)
+  const sessions = useUi((s) => s.sessions)
   const proxy = useProxy()
   const [saved, setSaved] = useState<NetworkSettingsModel>(DEFAULT_NETWORK_SETTINGS)
   const [draft, setDraft] = useState<NetworkSettingsModel>(DEFAULT_NETWORK_SETTINGS)
@@ -657,13 +658,15 @@ function NetworkSettingsPanel() {
   const [proxyHost, setProxyHost] = useState(proxy.host)
   const [proxyPort, setProxyPort] = useState(String(proxy.port))
   const [mitmTls, setMitmTls] = useState(proxy.mitmTls)
+  const [proxySessionId, setProxySessionId] = useState(proxy.sessionId ?? '')
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     setProxyHost(proxy.host)
     setProxyPort(String(proxy.port))
     setMitmTls(proxy.mitmTls)
-  }, [proxy.host, proxy.port, proxy.mitmTls])
+    setProxySessionId(proxy.sessionId ?? '')
+  }, [proxy.host, proxy.port, proxy.mitmTls, proxy.sessionId])
 
   useEffect(() => {
     let live = true
@@ -782,17 +785,19 @@ function NetworkSettingsPanel() {
           const cleanHost = proxyHost.trim() || '127.0.0.1'
           const parsedPort = Number(proxyPort)
           const portValid = Number.isInteger(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535
-          const proxyDirty = proxy.running && (cleanHost !== proxy.host || parsedPort !== proxy.port || mitmTls !== proxy.mitmTls)
+          const proxyDirty =
+            proxy.running &&
+            (cleanHost !== proxy.host || parsedPort !== proxy.port || mitmTls !== proxy.mitmTls || (proxySessionId || undefined) !== proxy.sessionId)
           return (
             <>
               <div className="id-subhead" style={{ marginTop: 0, gap: 6 }}>
-                <span className="strong">Local HTTP/HTTPS Developer Proxy</span>
+                <span className="strong">Local HTTP/HTTPS/WebSocket Proxy</span>
                 <span className="grow" />
                 {proxyDirty && (
                   <button
                     className="btn xs primary"
                     disabled={!portValid}
-                    onClick={() => void proxy.setConfig({ enabled: true, host: cleanHost, port: parsedPort, mitmTls })}
+                    onClick={() => void proxy.setConfig({ enabled: true, host: cleanHost, port: parsedPort, mitmTls, sessionId: proxySessionId || undefined })}
                   >
                     Apply &amp; Restart
                   </button>
@@ -805,7 +810,8 @@ function NetworkSettingsPanel() {
                       enabled: !proxy.running,
                       host: cleanHost,
                       port: portValid ? parsedPort : proxy.port,
-                      mitmTls
+                      mitmTls,
+                      sessionId: proxySessionId || undefined
                     })
                   }
                 >
@@ -814,12 +820,27 @@ function NetworkSettingsPanel() {
                 </button>
               </div>
               <p className="muted small">
-                Optional local listener (off by default) to capture external CLI tools (<code>curl -x http://{cleanHost}:{proxyPort || '8080'}</code>) or mobile
-                devices into Traffic tagged with a <code>Proxy</code> pill.
+                Captures external CLI tools (<code>curl -x http://{cleanHost}:{proxyPort || '8080'}</code>), mobile devices, and external browsers into Traffic — now unified with <b>Intercept</b>, <b>Match &amp; Replace</b>, <b>Upstream Proxy</b>, and <b>WebSockets</b>.
               </p>
               <div className="rule-action">
                 <input className="input sm mono" value={proxyHost} onChange={(e) => setProxyHost(e.target.value)} placeholder="127.0.0.1" spellCheck={false} />
                 <input className="input sm mono" style={{ width: 90, flex: 'none' }} type="number" min={1024} max={65535} value={proxyPort} onChange={(e) => setProxyPort(e.target.value)} />
+                <select
+                  className="select sm"
+                  value={proxySessionId}
+                  onChange={(e) => {
+                    setProxySessionId(e.target.value)
+                    if (proxy.running) void proxy.setConfig({ sessionId: e.target.value || undefined })
+                  }}
+                  title="Attribute proxy traffic to this identity"
+                >
+                  <option value="">Identity: Default</option>
+                  {sessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      Identity: {s.name}
+                    </option>
+                  ))}
+                </select>
                 <label className="check-sm" title="Decrypt HTTPS CONNECT traffic using a locally generated Tracebit Dev CA certificate">
                   <input type="checkbox" checked={mitmTls} onChange={(e) => setMitmTls(e.target.checked)} /> HTTPS MITM (Local CA)
                 </label>
