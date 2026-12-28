@@ -841,9 +841,10 @@ async function sendRawHttp1Once(
         }
       }
       if (headerEnd !== -1) {
-        const bodyBytes = combined.length - headerEnd
+        const bodySlice = combined.subarray(headerEnd)
+        const bodyBytes = bodySlice.length
         if (expectedLen !== null && bodyBytes >= expectedLen) void finish()
-        else if (isChunked && combined.subarray(headerEnd).includes('\r\n0\r\n\r\n')) void finish()
+        else if (isChunked && (bodySlice.subarray(0, 5).equals(Buffer.from('0\r\n\r\n')) || bodySlice.includes('\r\n0\r\n\r\n'))) void finish()
       }
     })
 

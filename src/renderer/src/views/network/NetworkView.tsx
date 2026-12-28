@@ -7,6 +7,7 @@ import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
 import { Icon } from '@/components/Icon'
 import { statusText } from '@/lib/requests'
+import { formatShortcut } from '@/lib/theme'
 import * as actions from '@/lib/actions'
 import { hostOf, RequestSplit, useAllRequests } from './RequestSplit'
 
@@ -98,7 +99,7 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
               <Icon name="close" size={11} />
             </button>
           )}
-          <span className="kbd">⌘F</span>
+          <span className="kbd">{formatShortcut('⌘F')}</span>
         </div>
         <button
           className={`btn sm${deepOpen ? ' on' : ''}`}

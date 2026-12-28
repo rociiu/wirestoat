@@ -184,6 +184,13 @@ export class LocalProxyServer {
     }
   }
 
+  /** Drop a stale sessionId after switching projects without stopping the running proxy. */
+  clearSessionIfNotIn(validIds: Set<string>): void {
+    if (!this.config.sessionId || validIds.has(this.config.sessionId)) return
+    this.config = { ...this.config, sessionId: undefined }
+    this.deps.onStateChange(this.state())
+  }
+
   state(): LocalProxyState {
     return {
       ...this.config,
@@ -700,7 +707,11 @@ export class LocalProxyServer {
     clientSocket.on('error', () => {})
     const started = Date.now()
     const rawUrl = clientReq.url || '/'
-    const hostHdr = fixedHost ? (fixedPort ? `${fixedHost}:${fixedPort}` : fixedHost) : clientReq.headers.host || 'localhost'
+    const hostForUrl = (h: string, p?: number) => {
+      const bare = h.includes(':') && !h.startsWith('[') ? `[${h}]` : h
+      return p ? `${bare}:${p}` : bare
+    }
+    const hostHdr = fixedHost ? hostForUrl(fixedHost, fixedPort) : clientReq.headers.host || 'localhost'
     let target: URL
     try {
       const base = `${isTls ? 'wss' : 'ws'}://${hostHdr}`

@@ -4,6 +4,7 @@ import { EXTRACTION_SOURCES, MAX_STEPS, unresolvedVars } from '@shared/sequence'
 import { formatAge, formatBytes, formatDuration } from '@shared/format'
 import { useUi } from '@/store'
 import { useEnv } from '@/envStore'
+import { useOast } from '@/oastStore'
 import { useReplay, createReplayFrom } from '@/replayStore'
 import { useSequences } from '@/sequenceStore'
 import { randomId } from '@/lib/id'
@@ -134,6 +135,7 @@ function SequenceEditor({
   onExportVars: (vars: Record<string, string>) => Promise<void>
 }) {
   const env = useEnv((s) => s.vars)
+  const oastConfigured = useOast((s) => !!s.config.baseDomain)
   const activeReplay = useReplay((s) => s.items.find((i) => i.replay.id === s.activeId))
   const notify = useUi((s) => s.notify)
   const [selResult, setSelResult] = useState<string | null>(null)
@@ -153,7 +155,11 @@ function SequenceEditor({
     onSteps(seq.id, next)
   }
 
-  const defined = useMemo(() => new Set(env.filter((v) => v.enabled && v.name).map((v) => v.name)), [env])
+  const defined = useMemo(() => {
+    const s = new Set(env.filter((v) => v.enabled && v.name).map((v) => v.name))
+    if (oastConfigured) s.add('oast')
+    return s
+  }, [env, oastConfigured])
   const missing = useMemo(() => unresolvedVars(seq, defined), [seq, defined])
   const resultFor = (stepId: string) => results.find((r) => r.stepId === stepId)
   const selected = results.find((r) => r.stepId === selResult)

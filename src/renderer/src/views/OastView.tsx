@@ -65,7 +65,7 @@ export function OastView() {
           <div style={{ maxWidth: 460 }}>
             <p style={{ color: 'var(--text)', margin: '0 0 6px' }}>Bring Your Own OAST / Webhook Collector</p>
             <p className="muted" style={{ margin: '0 0 12px', lineHeight: 1.55 }}>
-              Configure your own Interactsh server (`oast.pro` / self-hosted) or JSON webhook polling endpoint in <b>Settings → OAST</b>. Once set,
+              Configure your own Interactsh server (<code>oast.pro</code> / self-hosted) or JSON webhook polling endpoint in <b>Settings → OAST</b>. Once set,
               use <code>{'{{oast}}'}</code> anywhere in Repeater or click <b>Generate &amp; Copy</b> here — incoming callbacks are polled in the
               background and correlated back to the originating request.
             </p>

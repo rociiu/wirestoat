@@ -7,6 +7,7 @@ import { substitute } from '@shared/env'
 import { formatAge } from '@shared/format'
 import { useUi } from '@/store'
 import { useEnv } from '@/envStore'
+import { useOast } from '@/oastStore'
 import { useReplay } from '@/replayStore'
 import { useTraffic } from '@/traffic'
 import { addToScope } from '@/lib/actions'
@@ -22,6 +23,7 @@ const NONE = '__none__'
 export function ReplayAsDialog({ replayId }: { replayId: string }) {
   const { sessions, scope, openDialog } = useUi()
   const env = useEnv((s) => s.vars)
+  const oastBase = useOast((s) => s.config.baseDomain)
   const item = useReplay((s) => s.items.find((i) => i.replay.id === replayId))
   const sendAs = useReplay((s) => s.sendAs)
   const [preview, setPreview] = useState<IdentityAuthPreview[] | null>(null)
@@ -29,10 +31,13 @@ export function ReplayAsDialog({ replayId }: { replayId: string }) {
   useOverlay(true)
 
   const rawUrl = item?.draft.url ?? ''
-  const url = useMemo(
-    () => substitute(rawUrl, new Map(env.filter((v) => v.enabled && v.name).map((v) => [v.name, v.value])), new Set()),
-    [rawUrl, env]
-  )
+  const url = useMemo(() => {
+    const map = new Map(env.filter((v) => v.enabled && v.name).map((v) => [v.name, v.value]))
+    if (!map.has('oast') && oastBase) {
+      map.set('oast', /^https?:\/\//i.test(oastBase) ? `${oastBase}/preview` : `preview.${oastBase}`)
+    }
+    return substitute(rawUrl, map, new Set())
+  }, [rawUrl, env, oastBase])
   const host = useMemo(() => {
     try {
       return new URL(url).host

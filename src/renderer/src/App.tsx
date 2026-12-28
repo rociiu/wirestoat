@@ -15,7 +15,7 @@ import { applyAppSnapshot } from './lib/snapshot'
 import { sendToDecoder } from './decoderStore'
 import { useNet } from './netStore'
 import { useWs } from './wsStore'
-import { focusTrafficFilter } from './lib/actions'
+import * as actions from './lib/actions'
 import { sendToReplay } from './replayStore'
 import { useIntruder } from './intruderStore'
 import { useSequences } from './sequenceStore'
@@ -88,7 +88,7 @@ export function App() {
         if (name === 'toggleTraffic') useUi.getState().toggleBrowserOnly()
         if (name === 'maximizePanel') useUi.getState().toggleFocus()
         if (name === 'palette') useUi.getState().setPaletteOpen(!useUi.getState().paletteOpen)
-        if (name === 'focusSearch') focusTrafficFilter()
+        if (name === 'focusSearch') actions.triggerFindOrFilter()
         if (name === 'sendToReplay') {
           const id = useNet.getState().selectedId
           if (id) void sendToReplay(id)

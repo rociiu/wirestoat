@@ -1018,6 +1018,7 @@ export class Controller {
     if (p.proxyResolve) {
       this.paused.delete(id)
       if (clean && p.item.stage === 'request') p.proxyResolve({ action: 'mock', response: clean })
+      else if (clean && p.item.stage === 'response') p.proxyResolve({ action: 'forward', response: clean, modified: true })
       else p.proxyResolve({ action: 'drop' })
       this.broadcastIntercept()
       return
@@ -1311,6 +1312,7 @@ export class Controller {
     this.wsClient?.closeAll()
     this.stopOastPoller?.()
     action()
+    this.localProxy?.clearSessionIfNotIn?.(new Set(this.workspace.sessions.map((s) => s.id)))
     this.traffic.reset(restored(this.db.listRequests(this.workspace.project.id, RESTORE_LIMIT)))
     if (this.intercept) {
       this.intercept.filter = this.loadInterceptFilter()
@@ -2236,7 +2238,7 @@ export class Controller {
   async replayAs(id: string, template: ReplayRequestSnapshot, targets: Array<string | null>): Promise<ReplayAttempt[]> {
     const projectId = this.workspace.project.id
     if (!this.db.listReplays(projectId).some((r) => r.id === id)) throw new Error('Replay does not belong to this project')
-    const env = this.env()
+    const env = await this.envWithOast(template, `Replay As ${template.method}`)
     const { request, applied: appliedRules } = applyRules(resolveRequest(template, env), this.rules(), { env, strictVars: true })
     let url: URL
     let targetUrl: URL
@@ -2370,6 +2372,10 @@ export class Controller {
       throw new Error('Request must be in project scope to test in Auto-Authz.')
     }
     const cfg = this.authzConfig()
+    const plan = cfg.testTargets.filter((t) => t === null || (t !== req.sessionId && !!this.workspace.session(t)))
+    if (!plan.length) {
+      throw new Error("Select at least one test identity (other than this request's identity) or No credentials in Auto-Authz.")
+    }
     const projectId = this.workspace.project.id
     this.enqueueAuthz(() => this.runAuthzForRequest(projectId, req, cfg))
     return true
@@ -2382,6 +2388,10 @@ export class Controller {
       throw new Error('Request is outside the current project scope.')
     }
     const cfg = this.authzConfig()
+    const plan = cfg.testTargets.filter((t) => t === null || (t !== entry.baselineSessionId && !!this.workspace.session(t)))
+    if (!plan.length) {
+      throw new Error("Select at least one test identity (other than this entry's baseline identity) or No credentials in Auto-Authz.")
+    }
     const projectId = this.workspace.project.id
     this.enqueueAuthz(() =>
       this.runAuthzSnapshot(
@@ -2585,7 +2595,8 @@ export class Controller {
    * and one run at a time, so the tool cannot be turned into a flood. Results
    * stream back over CH.intruder; nothing is persisted.
    */
-  startIntruder(replayId: string, config: IntruderConfig): string {
+  async startIntruder(replayId: string, config: IntruderConfig): Promise<string> {
+    if (this.intruderRun) throw new Error('An Intruder run is already in progress.')
     const positions = typeof config.rawTemplate === 'string' ? countPositions(config.rawTemplate) : 0
     if (positions < 1) throw new Error(`Mark at least one insertion point (${MARKER}…${MARKER}) in the request.`)
     const mode = config.mode === 'pitchfork' || config.mode === 'clusterbomb' ? config.mode : 'sniper'
@@ -2594,8 +2605,14 @@ export class Controller {
       throw new Error(mode === 'sniper' ? 'Add at least one payload.' : 'Add payloads for every position.')
     }
     const env = this.env()
+    const envMap = new Map(env.filter((v) => v.enabled).map((v) => [v.name, v.value]))
+    const rawBaseUrl = String(config.baseUrl)
+    if (!envMap.has('oast') && /\{\{\s*oast\s*\}\}/.test(rawBaseUrl) && this.oastConfig().baseDomain) {
+      const rec = await this.generateOastPayload('Intruder base URL', rawBaseUrl)
+      envMap.set('oast', rec.payload)
+    }
     const missing = new Set<string>()
-    const baseUrl = substitute(String(config.baseUrl), new Map(env.filter((v) => v.enabled).map((v) => [v.name, v.value])), missing)
+    const baseUrl = substitute(rawBaseUrl, envMap, missing)
     if (missing.size) throw new Error(`Undefined variable: ${[...missing].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
     let url: URL
     try {
@@ -2693,11 +2710,17 @@ export class Controller {
     const emit = (p: { results?: IntruderResult[]; done?: boolean; stopped?: boolean; error?: string }): void => {
       if (this.workspace.project.id === projectId) this.send(CH.intruder, { runId, total, ...p })
     }
+    const templateUsesOast =
+      !envMap.has('oast') &&
+      !!this.oastConfig().baseDomain &&
+      config.rawTemplate
+        .split(/(§[^§]*§)/g)
+        .some((part) => !(part.startsWith(MARKER) && part.endsWith(MARKER) && part.length >= 2) && /\{\{\s*oast\s*\}\}/.test(part))
     // Resolve {{env}} in the static template parts ONCE before splicing payloads, so SSTI payloads like
     // {{config}} or {{token}} are never treated as env variables or leaking secrets.
     let templateError: string | null = null
     let resolvedTemplate = config.rawTemplate
-    {
+    if (!templateUsesOast) {
       const missing = new Set<string>()
       const parts = config.rawTemplate.split(/(§[^§]*§)/g)
       resolvedTemplate = parts
@@ -2742,6 +2765,11 @@ export class Controller {
           if (isCancelled()) return null
           activeEnv = structuredClone(this.env())
           const freshMap = new Map(activeEnv.filter((v) => v.enabled && v.name).map((v) => [v.name, v.value]))
+          if (!freshMap.has('oast') && templateUsesOast) {
+            const rec = await this.generateOastPayload(`Intruder #${i + 1}`, config.baseUrl)
+            freshMap.set('oast', rec.payload)
+            activeEnv = [...activeEnv, { name: 'oast', value: rec.payload, enabled: true }]
+          }
           const missingFresh = new Set<string>()
           activeTemplate = config.rawTemplate
             .split(/(§[^§]*§)/g)
@@ -2749,6 +2777,19 @@ export class Controller {
             .join('')
           if (missingFresh.size) {
             throw new Error(`Undefined variable${missingFresh.size > 1 ? 's' : ''}: ${[...missingFresh].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
+          }
+        } else if (templateUsesOast) {
+          const rec = await this.generateOastPayload(`Intruder #${i + 1}`, config.baseUrl)
+          const perReqMap = new Map(envMap)
+          perReqMap.set('oast', rec.payload)
+          activeEnv = [...env, { name: 'oast', value: rec.payload, enabled: true }]
+          const missingPerReq = new Set<string>()
+          activeTemplate = config.rawTemplate
+            .split(/(§[^§]*§)/g)
+            .map((part) => (part.startsWith(MARKER) && part.endsWith(MARKER) && part.length >= 2 ? part : substitute(part, perReqMap, missingPerReq)))
+            .join('')
+          if (missingPerReq.size) {
+            throw new Error(`Undefined variable${missingPerReq.size > 1 ? 's' : ''}: ${[...missingPerReq].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
           }
         } else if (templateError) {
           throw new Error(templateError)
@@ -2947,6 +2988,11 @@ export class Controller {
         let result: SequenceStepResult
         try {
           const env = [...vars].map(([name, value]) => ({ name, value, enabled: true }))
+          const rawStep = `${step.request.url}\n${step.request.headers.map(([k, v]) => `${k}:${v}`).join('\n')}\n${step.request.body}`
+          if (!vars.has('oast') && /\{\{\s*oast\s*\}\}/.test(rawStep) && this.oastConfig().baseDomain) {
+            const rec = await this.generateOastPayload(`Sequence ${seq.name} · ${step.name}`, step.request.url)
+            env.push({ name: 'oast', value: rec.payload, enabled: true })
+          }
           let request = applyRules(resolveRequest(step.request, env), rules, { env, strictVars: true }).request
           if (useJar) request = applyCookieJar(request, jar)
           const effUrl = effectiveTargetUrl(request)
@@ -3026,6 +3072,11 @@ export class Controller {
     for (const step of seq.steps) {
       if (signal.aborted || this.workspace.project.id !== projectId) return null
       const env = [...vars].map(([name, value]) => ({ name, value, enabled: true }))
+      const rawStep = `${step.request.url}\n${step.request.headers.map(([k, v]) => `${k}:${v}`).join('\n')}\n${step.request.body}`
+      if (!vars.has('oast') && /\{\{\s*oast\s*\}\}/.test(rawStep) && this.oastConfig().baseDomain) {
+        const rec = await this.generateOastPayload(`Macro ${seq.name} · ${step.name}`, step.request.url)
+        env.push({ name: 'oast', value: rec.payload, enabled: true })
+      }
       let req = applyRules(resolveRequest(step.request, env), rules, { env, strictVars: true }).request
       if (useJar) req = applyCookieJar(req, jar)
       const effUrl = effectiveTargetUrl(req)

@@ -31,6 +31,7 @@ import { useUi } from '@/store'
 import { useReplay, createReplayFrom, ipcMessage } from '@/replayStore'
 import { useIntruder } from '@/intruderStore'
 import { useEnv } from '@/envStore'
+import { useOast } from '@/oastStore'
 import { useSequences } from '@/sequenceStore'
 import { addToScope } from '@/lib/actions'
 import { copyText } from '@/lib/clipboard'
@@ -229,6 +230,7 @@ export function IntruderView() {
   const scope = useUi((s) => s.scope)
   const showWorkspace = useUi((s) => s.showWorkspace)
   const env = useEnv((s) => s.vars)
+  const oastBase = useOast((s) => s.config.baseDomain)
   const sequences = useSequences((s) => s.sequences)
   const {
     replayId,
@@ -342,7 +344,13 @@ export function IntruderView() {
     else (setSortBy(key), setSortDir(1))
   }
 
-  const checkUrl = useMemo(() => substitute(baseUrl, new Map(env.filter((v) => v.enabled).map((v) => [v.name, v.value])), new Set()), [baseUrl, env])
+  const checkUrl = useMemo(() => {
+    const map = new Map(env.filter((v) => v.enabled).map((v) => [v.name, v.value]))
+    if (!map.has('oast') && oastBase) {
+      map.set('oast', /^https?:\/\//i.test(oastBase) ? `${oastBase}/preview` : `preview.${oastBase}`)
+    }
+    return substitute(baseUrl, map, new Set())
+  }, [baseUrl, env, oastBase])
   const host = useMemo(() => {
     try {
       return new URL(checkUrl).host

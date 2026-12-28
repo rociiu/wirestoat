@@ -10,7 +10,7 @@ import { useUi } from '@/store'
 import { randomId } from '@/lib/id'
 import { Icon } from '@/components/Icon'
 
-const JWT_ALGS = ['HS256', 'HS384', 'HS512', 'RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'PS256', 'none'] as const
+const JWT_ALGS = ['HS256', 'HS384', 'HS512', 'RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'PS256', 'PS384', 'PS512', 'none'] as const
 
 function hex(bytes: Uint8Array, max = 48): string {
   const shown = [...bytes.slice(0, max)].map((b) => b.toString(16).padStart(2, '0')).join(' ')
@@ -449,7 +449,7 @@ export function DecoderView() {
               onUpdateToken={(next) => setInput(input.includes(jwt) ? input.replace(jwt, next) : next)}
             />
           ) : (
-            <div className="panel-empty">Paste a JWT into the Input box to inspect, verify, or sign it with HS256.</div>
+            <div className="panel-empty">Paste a JWT into the Input box to inspect, verify, or sign it (HS/RS/ES/PS/none).</div>
           )
         ) : (
           <PipelineWorkbench input={input} onUseAsInput={setInput} />

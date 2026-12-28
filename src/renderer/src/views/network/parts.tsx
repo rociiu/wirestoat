@@ -81,6 +81,7 @@ export function BodyView({
   const [findCase, setFindCase] = useState(false)
   const [activeMatch, setActiveMatch] = useState(0)
   const findInputRef = useRef<HTMLInputElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   const matchRes = useMemo(
     () => (findOpen && findQuery && mode !== 'render' ? findTextMatches(shown, findQuery, { regex: findRegex, caseSensitive: findCase }) : { ranges: [] }),
@@ -101,6 +102,19 @@ export function BodyView({
       findInputRef.current?.select()
     })
   }
+
+  const openFindRef = useRef(openFind)
+  openFindRef.current = openFind
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const onOpen = (e: Event) => {
+      e.preventDefault()
+      openFindRef.current()
+    }
+    el.addEventListener('wirestoat:open-find', onOpen)
+    return () => el.removeEventListener('wirestoat:open-find', onOpen)
+  }, [])
 
   const stepMatch = (delta: number) => {
     if (!totalMatches) return
@@ -124,6 +138,7 @@ export function BodyView({
 
   return (
     <div
+      ref={rootRef}
       className="body-view"
       tabIndex={-1}
       onKeyDown={(e) => {

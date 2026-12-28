@@ -136,6 +136,16 @@ function HttpAuthDialog({ prompt, onClose }: { prompt: BrowserAuthPrompt; onClos
   const [password, setPassword] = useState('')
   const answered = useRef(false)
 
+  useEffect(() => {
+    answered.current = false
+    return () => {
+      if (!answered.current) {
+        answered.current = true
+        void window.wirestoat.browser.respondAuth(prompt.id, null)
+      }
+    }
+  }, [prompt.id])
+
   const cancel = () => {
     if (!answered.current) {
       answered.current = true
@@ -242,7 +252,7 @@ export function Dialogs() {
       return (
         <Modal title="Delete project?" onClose={close}>
           <p className="delete-description">
-            <strong>“{project?.name}”</strong> and its captured traffic, scope and Repeater history will be removed from this computer. Identity browser data is not erased.
+            <strong>“{project?.name}”</strong> and its captured traffic, scope, Repeater history, and identity browser data will be removed from this computer.
           </p>
           <div className="actions">
             <button className="btn" data-initial-focus onClick={close}>Cancel</button>

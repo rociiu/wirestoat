@@ -309,7 +309,7 @@ export class TabManager {
     tab.view = this.makeView(session, id)
     tab.sessionId = sessionId
     tab.failedUrl = undefined
-    tab.state = { ...tab.state, sessionId, loading: false, canGoBack: false, canGoForward: false, error: null, favicon: null }
+    tab.state = { ...tab.state, sessionId, loading: false, canGoBack: false, canGoForward: false, error: null, certError: null, captureError: null, favicon: null }
     this.wire(tab)
     tab.ready = undefined
     if (wasActive) this.layout()

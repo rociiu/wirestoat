@@ -8,6 +8,7 @@ import { buildMultipart, extractBoundary, formatHexDump, parseMultipart, type Mu
 import { formatBytes } from '@shared/format'
 import { varsInRequest } from '@shared/env'
 import { useEnv } from '@/envStore'
+import { useOast } from '@/oastStore'
 import { useUi } from '@/store'
 import { ipcMessage } from '@/lib/ipcError'
 import { randomId } from '@/lib/id'
@@ -41,8 +42,12 @@ function parseAuth(value: string | undefined): { kind: 'none' | 'bearer' | 'basi
   return { kind: 'other', a: value, b: '' }
 }
 
-function AuthEditor({ value, onChange }: { value: ReplayRequestSnapshot; onChange: (r: ReplayRequestSnapshot) => void }) {
-  const auth = parseAuth(getHeader(value.headers, 'authorization'))
+function AuthEditor({ value, onChange, resetKey }: { value: ReplayRequestSnapshot; onChange: (r: ReplayRequestSnapshot) => void; resetKey: string }) {
+  const rawAuth = getHeader(value.headers, 'authorization')
+  const parsed = parseAuth(rawAuth)
+  const [rawMode, setRawMode] = useState(false)
+  useEffect(() => setRawMode(false), [resetKey])
+  const auth = rawMode ? { kind: 'other' as const, a: rawAuth ?? '', b: '' } : parsed
   const set = (header: string | null) => onChange({ ...value, headers: setHeader(value.headers, 'Authorization', header) })
   const jwt = auth.kind === 'bearer' && looksLikeJwt(auth.a) ? (() => { try { return decodeJwt(auth.a) } catch { return null } })() : null
   return (
@@ -54,7 +59,13 @@ function AuthEditor({ value, onChange }: { value: ReplayRequestSnapshot; onChang
           value={auth.kind}
           onChange={(e) => {
             const k = e.target.value
-            set(k === 'none' ? null : k === 'bearer' ? `Bearer ${auth.kind === 'bearer' ? auth.a : ''}` : k === 'basic' ? `Basic ${utf8Base64(':')}` : auth.kind === 'none' ? '' : getHeader(value.headers, 'authorization') ?? '')
+            if (k === 'other') {
+              setRawMode(true)
+              if (rawAuth === undefined) set('')
+              return
+            }
+            setRawMode(false)
+            set(k === 'none' ? null : k === 'bearer' ? `Bearer ${parsed.kind === 'bearer' ? parsed.a : ''}` : `Basic ${utf8Base64(':')}`)
           }}
         >
           <option value="none">None</option>
@@ -122,6 +133,7 @@ export function RequestFields({
   const rawLocalEditRef = useRef(false)
   const gqlLocalEditRef = useRef(false)
   const env = useEnv((s) => s.vars)
+  const oastConfigured = useOast((s) => !!s.config.baseDomain)
   const openSettings = useUi((s) => s.openSettings)
   const update = (patch: Partial<ReplayRequestSnapshot>) => onChange({ ...value, ...patch })
 
@@ -165,7 +177,7 @@ export function RequestFields({
   const [mpParts, setMpParts] = useState<MultipartPart[]>(() => (isMultipart ? parseMultipart(value.body, contentType) : []))
   const mpLocalEditRef = useRef(false)
   const used = useMemo(() => varsInRequest(value), [value])
-  const undefinedVars = used.filter((n) => !env.some((v) => v.enabled && v.name === n))
+  const undefinedVars = used.filter((n) => !(n === 'oast' && oastConfigured) && !env.some((v) => v.enabled && v.name === n))
   const showGql = useMemo(() => isGraphqlRequest(value), [value])
   const gqlParsed = useMemo(() => (tab === 'graphql' ? parseGraphqlBody(value.body) : null), [tab, value.body])
 
@@ -226,6 +238,8 @@ export function RequestFields({
   const [findRegex, setFindRegex] = useState(false)
   const [findCase, setFindCase] = useState(false)
   const [findIndex, setFindIndex] = useState(0)
+  const findJumpedRef = useRef(false)
+  const scopeRef = useRef<HTMLDivElement>(null)
   const bodyTaRef = useRef<HTMLTextAreaElement>(null)
   const rawTaRef = useRef<HTMLTextAreaElement>(null)
   const findInputRef = useRef<HTMLInputElement>(null)
@@ -237,15 +251,30 @@ export function RequestFields({
   )
   const findTotal = findRes.ranges.length
 
+  useEffect(() => {
+    findJumpedRef.current = false
+    setFindIndex(0)
+  }, [findQuery, findRegex, findCase, tab])
+
   const focusMatch = (idx: number) => {
     if (!findRes.ranges.length) return
     const safe = ((idx % findRes.ranges.length) + findRes.ranges.length) % findRes.ranges.length
+    findJumpedRef.current = true
     setFindIndex(safe)
     const [start, end] = findRes.ranges[safe]
     const ta = tab === 'raw' ? rawTaRef.current : bodyTaRef.current
     if (ta) {
       ta.focus()
       ta.setSelectionRange(start, end)
+    }
+  }
+
+  const stepMatch = (delta: 1 | -1) => {
+    if (!findRes.ranges.length) return
+    if (!findJumpedRef.current) {
+      focusMatch(delta === 1 ? 0 : findRes.ranges.length - 1)
+    } else {
+      focusMatch(findIndex + delta)
     }
   }
 
@@ -256,6 +285,24 @@ export function RequestFields({
       findInputRef.current?.select()
     })
   }
+
+  const canFindInEditorRef = useRef(false)
+  canFindInEditorRef.current = tab === 'body' || tab === 'raw'
+  useEffect(() => {
+    const el = scopeRef.current
+    if (!el) return
+    const onOpen = (e: Event) => {
+      if (!canFindInEditorRef.current) return
+      e.preventDefault()
+      setFindOpen(true)
+      requestAnimationFrame(() => {
+        findInputRef.current?.focus()
+        findInputRef.current?.select()
+      })
+    }
+    el.addEventListener('wirestoat:open-find', onOpen)
+    return () => el.removeEventListener('wirestoat:open-find', onOpen)
+  }, [])
 
   useEffect(() => {
     if (tab !== 'graphql' || !gqlParsed) return
@@ -279,7 +326,7 @@ export function RequestFields({
   ]
 
   return (
-    <>
+    <div ref={scopeRef} data-find-scope="editor" style={{ display: 'contents' }}>
       <div className="insp-tabs">
         {TABS.map(([t, label, n]) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
@@ -315,7 +362,7 @@ export function RequestFields({
               if (e.key === 'Escape') setFindOpen(false)
               else if (e.key === 'Enter') {
                 e.preventDefault()
-                focusMatch(e.shiftKey ? findIndex - 1 : findIndex + (findIndex === 0 ? 0 : 1))
+                stepMatch(e.shiftKey ? -1 : 1)
               }
             }}
           />
@@ -328,10 +375,10 @@ export function RequestFields({
           <span className="muted small mono find-count">
             {findRes.error ? 'err' : findQuery ? (findTotal ? `${(findIndex % findTotal) + 1}/${findTotal}` : '0') : ''}
           </span>
-          <button className="btn xs ghost" disabled={!findTotal} onClick={() => focusMatch(findIndex - 1)} title="Previous">
+          <button className="btn xs ghost" disabled={!findTotal} onClick={() => stepMatch(-1)} title="Previous">
             ↑
           </button>
-          <button className="btn xs ghost" disabled={!findTotal} onClick={() => focusMatch(findIndex + 1)} title="Next">
+          <button className="btn xs ghost" disabled={!findTotal} onClick={() => stepMatch(1)} title="Next">
             ↓
           </button>
           <button className="icon-btn sm" onClick={() => setFindOpen(false)} aria-label="Close find">
@@ -558,7 +605,7 @@ export function RequestFields({
             </div>
           </div>
         )}
-        {tab === 'auth' && <AuthEditor value={value} onChange={onChange} />}
+        {tab === 'auth' && <AuthEditor value={value} onChange={onChange} resetKey={resetKey} />}
         {tab === 'raw' && (
           <textarea
             ref={rawTaRef}
@@ -586,6 +633,6 @@ export function RequestFields({
           />
         )}
       </div>
-    </>
+    </div>
   )
 }

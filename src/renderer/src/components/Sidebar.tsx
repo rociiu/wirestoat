@@ -129,7 +129,9 @@ function goIntruder(): void {
   if (replayId) openIntruder(replayId)
   else {
     ui.showWorkspace('intruder')
-    ui.notify('Send a request to Repeater first, then open Intruder on it', 'warning')
+    if (!intruder.loadedRunId && intruder.runs.length === 0) {
+      ui.notify('Send a request to Repeater first, then open Intruder on it', 'warning')
+    }
   }
 }
 

@@ -96,6 +96,36 @@ export function focusTrafficFilter(): void {
   }, 0)
 }
 
+/**
+ * Route ⌘F (`focusSearch`): open in-pane Find when the user is inside a BodyView or RequestFields
+ * editor (or on Repeater / Intercept / Intruder / Automate where a findable pane is active),
+ * otherwise jump to the Traffic filter input.
+ */
+export function triggerFindOrFilter(): void {
+  const dispatchFind = (el: Element | null): boolean => {
+    if (!el) return false
+    const ev = new CustomEvent('wirestoat:open-find', { cancelable: true, bubbles: false })
+    el.dispatchEvent(ev)
+    return ev.defaultPrevented
+  }
+  const active = document.activeElement
+  if (active) {
+    const bodyView = active.closest('.body-view')
+    if (dispatchFind(bodyView)) return
+    const editorScope = active.closest('[data-find-scope="editor"]')
+    if (dispatchFind(editorScope)) return
+  }
+  const ws = useUi.getState().workspaceTab
+  if (ws === 'replay' || ws === 'intercept' || ws === 'intruder' || ws === 'automate') {
+    const toolPane = document.querySelector('.tool-pane')
+    if (toolPane) {
+      if (dispatchFind(toolPane.querySelector('[data-find-scope="editor"]'))) return
+      if (dispatchFind(toolPane.querySelector('.body-view'))) return
+    }
+  }
+  focusTrafficFilter()
+}
+
 /** Show a captured request in Traffic, widening the list to every tab if needed. */
 export function revealRequest(req: NetworkRequest): void {
   const ui = useUi.getState()
