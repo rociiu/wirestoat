@@ -1,0 +1,49 @@
+name: Documentation site
+
+on:
+  push:
+    branches: [main]
+    paths: &site-files
+      - 'site/**'
+      - 'docs/USER-GUIDE.md'
+      - 'docs/REFERENCE.md'
+      - 'docs/samples/moonrise.har'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    paths: *site-files
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci --prefix site --ignore-scripts
+      - run: npm --prefix site run build
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: dist/pages
+
+  deploy:
+    if: vars.PAGES_DEPLOY_FROM_ACTIONS == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency: pages
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

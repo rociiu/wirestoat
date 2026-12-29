@@ -13,6 +13,8 @@ Dashboard → Intercept → HTTP History → Sitemap → Repeater → Intruder �
 
 ## User guide
 
+Visit the [Wirestoat documentation website](https://rociiu.github.io/wirestoat/) or go straight to [your first project](https://rociiu.github.io/wirestoat/your-first-project.html). The [desktop reference](docs/REFERENCE.md) covers installation, workspace settings, file formats and report review.
+
 Open **Help → User Guide** or press **F1** for searchable offline help. The [Wirestoat user guide](docs/USER-GUIDE.md) walks you through a fictional observatory schedule change, from your first project to a reviewed report and a verified backup. Use the [Moonrise sample archive](docs/samples/moonrise.har) to follow along without a live site.
 
 Jump to [Notes & links](docs/USER-GUIDE.md#notes--links), [Reports & redaction](docs/USER-GUIDE.md#reports--redaction), [Backups & local data](docs/USER-GUIDE.md#backups--local-data) or [Troubleshooting](docs/USER-GUIDE.md#troubleshooting).
