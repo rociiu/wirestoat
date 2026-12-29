@@ -26,21 +26,69 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: site/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
+      - name: Capture Moonrise in the built desktop app
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          npm ci
+          xvfb-run -a -s "-screen 0 1440x1000x24" npm run docs:screenshots
       - run: npm ci --prefix site --ignore-scripts
       - run: npm --prefix site run build
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: desktop-screenshots
+          path: docs/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           path: dist/pages
 
-  deploy:
+  sync:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      current: ${{ steps.sync.outputs.current }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-screenshots
+          path: docs/screenshots
+      - name: Update the README and desktop guide images
+        id: sync
+        run: |
+          git fetch origin main
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            echo "A newer push will publish its own screenshots."
+            exit 0
+          fi
+          git add -- docs/screenshots/*.png
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Refresh desktop screenshots for ${GITHUB_SHA:0:7}"
+            # Use the built-in workflow token so this push does not trigger another capture.
+            git push origin HEAD:main
+          fi
+          echo "current=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    if: needs.sync.outputs.current == 'true'
+    needs: sync
     runs-on: ubuntu-latest
     permissions:
       pages: write

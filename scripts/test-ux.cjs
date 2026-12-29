@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
+const capture = process.argv.includes('--screenshots')
 
 if (!process.versions.electron) {
   const { spawnSync } = require('node:child_process')
@@ -15,7 +16,8 @@ if (!process.versions.electron) {
     delete env.ELECTRON_RUN_AS_NODE
     delete env.ELECTRON_RENDERER_URL
     delete env.WIRESTOAT_START_URL
-    const child = spawnSync(require('electron'), [__filename, profile, ...process.argv.slice(2)], { env, stdio: 'inherit', timeout: 50000 })
+    if (capture) env.TZ = 'UTC'
+    const child = spawnSync(require('electron'), [__filename, profile, ...process.argv.slice(2)], { env, stdio: 'inherit', timeout: capture ? 125000 : 50000 })
     if (child.error) throw child.error
     process.exitCode = child.status ?? 1
   } finally {
@@ -24,7 +26,8 @@ if (!process.versions.electron) {
   return
 }
 assert.ok(process.env.WIRESTOAT_USER_DATA && process.env.WIRESTOAT_USER_DATA === process.argv[2])
-const timeout = setTimeout(() => { console.error('UI check timed out'); app.exit(1) }, 45000)
+if (capture) app.disableHardwareAcceleration()
+const timeout = setTimeout(() => { console.error('UI check timed out'); app.exit(1) }, capture ? 120000 : 45000)
 app.once('browser-window-created', (_, win) => {
   check(win).then(() => {
     clearTimeout(timeout)
@@ -67,6 +70,9 @@ async function check(win) {
   win.focus()
   wc.focus()
   await wait("!!q('.project-switcher')")
+  if (capture) {
+    return require('./capture-docs.cjs')({ win, wc, run, wait, click, key, appearance })
+  }
   if (process.argv.includes('--performance')) {
     return require('./test-renderer-performance.cjs')({ wc, run, wait, click, key })
   }
