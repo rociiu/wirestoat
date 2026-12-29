@@ -6,6 +6,7 @@ const out = '../dist/pages'
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 cpSync('assets', out, { recursive: true })
+cpSync('../docs/screenshots', out + '/screenshots', { recursive: true })
 cpSync('../docs/samples/moonrise.har', out + '/moonrise.har')
 const save = (name, data) => writeFileSync(out + '/' + name, data)
 save('.nojekyll', '')
@@ -20,6 +21,8 @@ function load(file, group) {
       headings.push({ id, label })
       return '<h3 id="' + id + '">' + label + '</h3>'
     }).replace('href="samples/moonrise.har"', 'href="moonrise.har" class="button" download')
+      .replace(/<p><img src="(screenshots\/[^"]+)" alt="([^"]+)"><\/p>/g,
+        '<figure><a href="$1"><img src="$1" loading="lazy" alt="$2"></a><figcaption>$2 <a href="$1">Full size ↗</a></figcaption></figure>')
     return { title, group, body, headings, url: slug(title) + '.html' }
   })
 }
@@ -48,6 +51,10 @@ save('index.html', shell(`<section class="hero"><div><b>Desktop documentation</b
 <div class="actions"><a class="button" href="${docs[0].url}">Get started →</a><a class="button secondary" href="${guide[0].url}">Read the user guide</a></div></div>
 <a class="feature" href="${guide[1].url}"><img src="moon.svg" width="540" height="350" alt="An observatory under a golden moon">
 <span><small>Offline tutorial</small>Compare two Moonrise schedules <i>↗</i></span></a></section>
+<section class="gallery"><b>Inside Wirestoat</b><h2>Desktop screenshots</h2>
+<div>${[['dashboard','Project dashboard'],['history','HTTP history'],['comparer','Schedule comparison']].map(([name,label]) =>
+  `<a href="screenshots/${name}.png"><img src="screenshots/${name}.png" alt="Wirestoat ${label}">${label} ↗</a>`
+).join('')}</div></section>
 <section class="directory"><div><b>Step by step</b><h2>User guide</h2><p>Follow the Moonrise example with two fictional schedules. No live website or account required.</p>
 <a download href="moonrise.har">Download the practice file (.har) ↓</a></div>
 <div class="listing">${links(guide)}</div></section>

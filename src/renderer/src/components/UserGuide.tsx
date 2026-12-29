@@ -16,6 +16,28 @@ const chapters = guide.replace(/\r\n/g, '\n').split(/^## /m).slice(1).map((sourc
   return { index, title, blocks, text }
 })
 const sampleUrl = 'data:application/json;charset=utf-8,' + encodeURIComponent(sample)
+const screenshots = import.meta.glob<string>('../../../../docs/screenshots/*.png', {
+  eager: true, query: '?url', import: 'default'
+})
+
+function GuideScreenshot({ file, caption }: { file: string; caption: string }) {
+  const preview = useRef<HTMLDialogElement>(null)
+  const src = screenshots['../../../../docs/screenshots/' + file]
+  return (
+    <figure className="guide-shot">
+      <button type="button" onClick={() => preview.current?.showModal()} aria-label={'Enlarge screenshot. ' + caption}>
+        <img src={src} alt={caption} />
+        <span>Enlarge</span>
+      </button>
+      <figcaption>{caption}</figcaption>
+      <dialog ref={preview} aria-label={caption} onKeyDown={e => e.stopPropagation()}
+        onClick={() => preview.current?.close()}>
+        <button type="button" className="btn">Close screenshot</button>
+        <img src={src} alt={caption} />
+      </dialog>
+    </figure>
+  )
+}
 
 function highlight(text: string, term: string) {
   if (!term) return text
@@ -63,6 +85,8 @@ function GuideBlock({ block, term }: { block: string; term: string }) {
       </div>
     )
   }
+  const shot = block.match(/^!\[(.+)\]\(screenshots\/([\w-]+\.png)\)$/)
+  if (shot) return <GuideScreenshot file={shot[2]} caption={shot[1]} />
   const download = block.match(/^\[(.+)\]\(samples\/moonrise\.har\)$/)
   if (download) return (
     <a className="btn guide-download" download="moonrise.har" href={sampleUrl}>

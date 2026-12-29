@@ -45,6 +45,8 @@ The sample is a HAR file, a saved record of two web responses. Both are fictiona
 2. Select `moonrise.har`. Look for the confirmation that two requests were imported. Keep **All tabs** checked because the imported records have their own history separate from the active tab.
 3. In the filter, enter `source:import`. Select the row ending in `/draft` and open **Response**. Look for the fields `doors` and `show`.
 
+![HTTP History shows both imported schedules and the final response with doors set to 19:30.](screenshots/history.png)
+
 ### Read the difference
 
 1. Right-click the draft row, choose **Compare With…**, then choose the row ending in `/final`. In **Comparer**, A should be the draft and B the final schedule. Use the double arrow to swap them if needed.
@@ -53,9 +55,13 @@ The sample is a HAR file, a saved record of two web responses. Both are fictiona
 
 > **Answer key.** Doors moved from **19:00** to **19:30**. The show still starts at **20:00** in the Dome. Equal file sizes can hide a meaningful edit.
 
+![Comparer highlights the change from 19:00 in the draft to 19:30 in the final schedule.](screenshots/comparer.png)
+
 ## Workbench & browser
 
 The sidebar chooses what you work on. The top bar controls what you see beside it. The status bar tells you which project is open and whether your edits have saved.
+
+![The Moonrise Dashboard shows two history records, one finding and one note.](screenshots/dashboard.png)
 
 ### Find your way around
 
@@ -76,6 +82,8 @@ The sidebar chooses what you work on. The top bar controls what you see beside i
 ### Make text easier to read
 
 Open **Settings → Appearance**. Choose **Dark**, **Light** or **Follow System**. **Comfortable** gives rows more space. **Compact** fits more rows on screen. Changes apply immediately on this device.
+
+![Appearance settings with the Light theme and Compact density selected.](screenshots/appearance.png)
 
 ## History & annotations
 
@@ -108,6 +116,8 @@ Use Notes for working text, questions and decisions. A linked object is a shortc
 1. In **HTTP History**, right-click the draft row and choose **Add to Note…**. Select **Box office handoff** from the existing notes and choose **Add to note**.
 2. Return to history and repeat for the final row. Back in **Notes**, **Linked objects** should now show two entries.
 3. Select a linked summary to reopen its record. Use **Remove link** beside a summary to detach just that reference. The source record stays in the project.
+
+![The Box office handoff note links to both versions of the schedule under Linked objects.](screenshots/notes.png)
 
 ### Find or revise a note
 
@@ -164,6 +174,8 @@ Choose the smallest report that answers the reader’s question. For the box off
 2. Read the preview from title to evidence. Look for names, private URLs and free text that should stay local. If you need edits, cancel, correct the record and reopen the preview.
 3. Choose **Copy Markdown** for text, or **Export Bundle Folder (MD + Screenshots)…** to save a folder. Open `report.md` and keep its screenshot files beside it so image links resolve.
 
+![The report preview shows the Moonrise finding and its saved evidence with redaction enabled.](screenshots/report.png)
+
 ### Prepare a full report
 
 Choose **Export All…** above the findings list. By default, **False Positive** and **Resolved** entries are omitted. Select **Include False Positive & Resolved** to include them. Check the preview for the intended titles and project name.
@@ -181,6 +193,8 @@ Wirestoat saves work locally. Use a project export to move work between computer
 1. Wait for **Stored locally**. Open **Settings → Project → Export…**. Save the file with a date, such as `Moonrise-2026-01-10.wirestoat.json`.
 2. Choose **Import…** in the same panel and select the saved file. Wirestoat creates and opens a separate project with **(imported)** appended to its name. Close Settings if it remains open.
 3. Open **Notes** and **Findings** in the imported copy. Check the handoff, the saved snapshot and the report preview. Use the project menu to return to the original.
+
+![Project settings with Export and Import under Project files.](screenshots/backup.png)
 
 ### Know what travels
 

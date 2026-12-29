@@ -214,10 +214,15 @@ async function check(win) {
   const count = await run("document.querySelectorAll('.guide-nav button').length")
   for (let i = 1; i <= count; i++) {
     await click('.guide-nav button:nth-of-type(' + i + ')')
+    await wait("Array.from(document.querySelectorAll('.guide-shot img')).every(img => img.naturalWidth > 0)")
     assert.ok(await run("q('.guide-page').scrollWidth <= q('.guide-page').clientWidth"))
     assert.doesNotMatch(await run("q('.guide-page').textContent"), /\*\*|```|###/)
   }
   await click('.guide-nav button:nth-of-type(2)')
+  await click('.guide-shot > button')
+  await wait("!!q('.guide-shot dialog[open]')")
+  await key('Escape')
+  await wait("!q('.guide-shot dialog[open]') && !!q('.guide-download')")
   console.log('PASS guide entry points, chapter navigation, search, layout and keyboard focus')
 
   const file = join(process.env.WIRESTOAT_USER_DATA, 'moonrise.har')

@@ -9,6 +9,7 @@ on:
       - 'docs/USER-GUIDE.md'
       - 'docs/REFERENCE.md'
       - 'docs/samples/moonrise.har'
+      - 'docs/screenshots/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
