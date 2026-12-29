@@ -19,18 +19,6 @@ Open [the local preview](http://127.0.0.1:8080/). You can also open `dist/pages/
 
 ## Deployment
 
-The [live site](https://rociiu.github.io/wirestoat/) publishes from the root of the separate `gh-pages` branch. After building and previewing the site, update that branch from a temporary worktree. Review the staged file list before committing.
+Every push to `main` triggers the [Documentation site workflow](../.github/workflows/pages.yml). It builds the site, checks links and publishes `dist/pages` to [GitHub Pages](https://rociiu.github.io/wirestoat/). Pull requests that touch site files run the build and checks without publishing.
 
-```sh
-git fetch origin gh-pages
-git worktree add --detach ../wirestoat-pages origin/gh-pages
-git -C ../wirestoat-pages rm -r .
-cp -R dist/pages/. ../wirestoat-pages/
-git -C ../wirestoat-pages add -A
-git -C ../wirestoat-pages diff --cached --stat
-git -C ../wirestoat-pages commit -m "Update Wirestoat documentation"
-git -C ../wirestoat-pages push origin HEAD:gh-pages
-git worktree remove ../wirestoat-pages
-```
-
-The [Documentation site workflow](../.github/workflows/pages.yml) checks links and builds the site on relevant pull requests and pushes. To switch from branch publication to automatic deployment from main, select **GitHub Actions** under **Settings → Pages → Source** and set the Actions repository variable `PAGES_DEPLOY_FROM_ACTIONS` to `true`. Then run **Actions → Documentation site → Run workflow** on main.
+Keep **Settings → Pages → Source** set to **GitHub Actions**. No separate push to `gh-pages` is needed. To retry a deployment manually, open **Actions → Documentation site → Run workflow** and select `main`.
