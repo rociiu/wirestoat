@@ -11,6 +11,25 @@ Dashboard → Intercept → HTTP History → Sitemap → Repeater → Intruder �
 
 > **Authorized testing only:** Wirestoat is a local-first desktop application for authorized web and API security testing. It is **not** a hosted service, an automated active vulnerability scanner, or an exploit framework (see [Notes & boundaries](#notes--boundaries)). Use it only against systems you are authorized to test.
 
+## Screenshots
+
+[![Wirestoat Dashboard showing the Moonrise project with two saved requests, one note and one finding](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png)
+
+<details>
+<summary>See six more desktop screenshots from the Moonrise walkthrough</summary>
+
+Select any screenshot to open it at full size.
+
+| HTTP History | Comparer |
+| --- | --- |
+| [![The final schedule response in HTTP History](docs/screenshots/history.png)](docs/screenshots/history.png) | [![Comparer highlights the door time changing from 19:00 to 19:30](docs/screenshots/comparer.png)](docs/screenshots/comparer.png) |
+| **Notes** | **Report preview** |
+| [![Box office handoff note linked to both schedules](docs/screenshots/notes.png)](docs/screenshots/notes.png) | [![Report preview with saved evidence and redaction enabled](docs/screenshots/report.png)](docs/screenshots/report.png) |
+| **Project backups** | **Appearance** |
+| [![Project settings with export and import controls](docs/screenshots/backup.png)](docs/screenshots/backup.png) | [![Appearance settings with the light theme and compact density selected](docs/screenshots/appearance.png)](docs/screenshots/appearance.png) |
+
+</details>
+
 ## User guide
 
 Visit the [Wirestoat documentation website](https://rociiu.github.io/wirestoat/) or go straight to [your first project](https://rociiu.github.io/wirestoat/your-first-project.html). The [desktop reference](docs/REFERENCE.md) covers installation, workspace settings, file formats and report review.
