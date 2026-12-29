@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>History & annotations · Wirestoat</title>
+<meta name="description" content="Wirestoat desktop documentation and user guide. Learn to organize web activity, compare saved responses, and prepare reports.">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><script defer src="index.js"></script><script defer src="search.js"></script></head>
+<body><a class="skip" href="#main">Skip to content</a><header><div class="bar wrap">
+<a class="brand" href="index.html"><img src="mark.svg" width="33" height="33" alt="">Wirestoat</a>
+<div class="search"><input type="search" aria-label="Search documentation" placeholder="Search docs and guide…" autocomplete="off"><kbd>/</kbd><div id="results" hidden></div></div><nav><a href="installation-first-launch.html" >Documentation</a><a href="your-first-project.html" aria-current="true">User guide</a><a href="https://github.com/rociiu/wirestoat">GitHub ↗</a></nav>
+</div></header><main class="wrap" id="main"><div class="reader"><aside><details open><summary>Browse chapters</summary>
+    <b>Documentation</b><a href="installation-first-launch.html" ><small>01</small>Installation & first launch</a><a href="workspace-reference.html" ><small>02</small>Workspace reference</a><a href="files-portability.html" ><small>03</small>Files & portability</a><a href="report-review-checklist.html" ><small>04</small>Report review checklist</a><b>User guide</b><a href="your-first-project.html" ><small>01</small>Your first project</a><a href="compare-two-schedules.html" ><small>02</small>Compare two schedules</a><a href="workbench-browser.html" ><small>03</small>Workbench & browser</a><a href="history-annotations.html" aria-current="page"><small>04</small>History & annotations</a><a href="notes-links.html" ><small>05</small>Notes & links</a><a href="findings-evidence.html" ><small>06</small>Findings & evidence</a><a href="reports-redaction.html" ><small>07</small>Reports & redaction</a><a href="backups-local-data.html" ><small>08</small>Backups & local data</a><a href="keyboard-shortcuts.html" ><small>09</small>Keyboard shortcuts</a><a href="troubleshooting.html" ><small>10</small>Troubleshooting</a></details></aside>
+    <article><b>User guide</b><h1>History & annotations</h1><p>Use the two saved Moonrise records to practice organizing a busy list. An inline note belongs to one row. A project note can bring several rows together.</p>
+<h3 id="narrow-the-list">Narrow the list</h3>
+<ol>
+<li>Open <strong>HTTP History → Requests</strong>. Select <strong>All</strong> in the row of filters and check <strong>All tabs</strong>. Choose <strong>All Sites</strong> in the top bar. If a scope filter appears, choose <strong>All Traffic</strong> to see the entire practice project.</li>
+<li>Enter <code>source:import path:/schedule</code> to see both saved entries. Append <code>-path:/draft</code> to hide the draft. Clear the filter to bring it back.</li>
+<li>Select the final row. <strong>Request</strong> shows what the client asked for. <strong>Response</strong> shows the schedule the server returned. <strong>Headers</strong> shows metadata such as the content type. <strong>Timing</strong> depends on what the archive recorded.</li>
+</ol>
+<h3 id="mark-the-version-you-used">Mark the version you used</h3>
+<p>Right-click the final row and choose <strong>Highlight Blue</strong>. Right-click again, choose <strong>Add Inline Note…</strong>, enter <code>printed tickets</code> and select <strong>Save</strong>. Filter by <code>color:blue note:tickets</code> to recover the marked row.</p>
+<p>To undo these changes, choose <strong>Clear Highlight</strong> and save an empty <strong>Edit Inline Note…</strong> field. Clear the old filter if the row disappears.</p>
+<h3 id="search-inside-the-schedule">Search inside the schedule</h3>
+<p>Choose <strong>Search Bodies</strong>, enter <code>19:30</code> and select the matching result. It should open the final response. The regular <code>body:</code> filter reads request text. Use <strong>Search Bodies</strong> for saved response text.</p>
+<blockquote>
+<p><strong>Keep the original file.</strong> The trash button clears captured records. To reset the view without removing data, clear the filter field and select <strong>All</strong>.</p>
+</blockquote>
+
+    <nav class="pager"><a href="workbench-browser.html"><small>← Previous</small>Workbench & browser</a><a href="notes-links.html"><small>Next →</small>Notes & links</a></nav></article>
+    <nav class="toc"><b>On this page</b><a href="#narrow-the-list">Narrow the list</a><a href="#mark-the-version-you-used">Mark the version you used</a><a href="#search-inside-the-schedule">Search inside the schedule</a></nav></div></main>
+<footer class="wrap"><span>Wirestoat · MIT License</span><a href="https://github.com/rociiu/wirestoat/issues">Report an issue ↗</a></footer></body></html>

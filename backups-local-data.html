@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Backups & local data · Wirestoat</title>
+<meta name="description" content="Wirestoat desktop documentation and user guide. Learn to organize web activity, compare saved responses, and prepare reports.">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><script defer src="index.js"></script><script defer src="search.js"></script></head>
+<body><a class="skip" href="#main">Skip to content</a><header><div class="bar wrap">
+<a class="brand" href="index.html"><img src="mark.svg" width="33" height="33" alt="">Wirestoat</a>
+<div class="search"><input type="search" aria-label="Search documentation" placeholder="Search docs and guide…" autocomplete="off"><kbd>/</kbd><div id="results" hidden></div></div><nav><a href="installation-first-launch.html" >Documentation</a><a href="your-first-project.html" aria-current="true">User guide</a><a href="https://github.com/rociiu/wirestoat">GitHub ↗</a></nav>
+</div></header><main class="wrap" id="main"><div class="reader"><aside><details open><summary>Browse chapters</summary>
+    <b>Documentation</b><a href="installation-first-launch.html" ><small>01</small>Installation & first launch</a><a href="workspace-reference.html" ><small>02</small>Workspace reference</a><a href="files-portability.html" ><small>03</small>Files & portability</a><a href="report-review-checklist.html" ><small>04</small>Report review checklist</a><b>User guide</b><a href="your-first-project.html" ><small>01</small>Your first project</a><a href="compare-two-schedules.html" ><small>02</small>Compare two schedules</a><a href="workbench-browser.html" ><small>03</small>Workbench & browser</a><a href="history-annotations.html" ><small>04</small>History & annotations</a><a href="notes-links.html" ><small>05</small>Notes & links</a><a href="findings-evidence.html" ><small>06</small>Findings & evidence</a><a href="reports-redaction.html" ><small>07</small>Reports & redaction</a><a href="backups-local-data.html" aria-current="page"><small>08</small>Backups & local data</a><a href="keyboard-shortcuts.html" ><small>09</small>Keyboard shortcuts</a><a href="troubleshooting.html" ><small>10</small>Troubleshooting</a></details></aside>
+    <article><b>User guide</b><h1>Backups & local data</h1><p>Wirestoat saves work locally. Use a project export to move work between computers or make a dated backup. Use a report when someone only needs to read your conclusions.</p>
+<h3 id="make-and-verify-a-backup">Make and verify a backup</h3>
+<ol>
+<li>Wait for <strong>Stored locally</strong>. Open <strong>Settings → Project → Export…</strong>. Save the file with a date, such as <code>Moonrise-2026-01-10.wirestoat.json</code>.</li>
+<li>Choose <strong>Import…</strong> in the same panel and select the saved file. Wirestoat creates and opens a separate project with <strong>(imported)</strong> appended to its name. Close Settings if it remains open.</li>
+<li>Open <strong>Notes</strong> and <strong>Findings</strong> in the imported copy. Check the handoff, the saved snapshot and the report preview. Use the project menu to return to the original.</li>
+</ol>
+<h3 id="know-what-travels">Know what travels</h3>
+<p><strong>Project JSON</strong> includes notes, findings, settings and history records. It can contain private request headers and environment values. Store it privately. Browser profile data and the separate response body cache do not travel with it.</p>
+<p><strong>HAR</strong> is a traffic archive. It can contain private messages and headers. It does not carry your project notes or findings. <strong>Import HAR…</strong> adds records to the current project. Repeating the import creates additional rows.</p>
+<p><strong>Markdown and HTML</strong> are report formats. They are useful for review and printing. They cannot restore an editable project.</p>
+<h3 id="manage-local-storage">Manage local storage</h3>
+<p>In <strong>Settings → Network</strong>, <strong>Disk body cache</strong> defaults to 50 MB per project. Set it to <code>0</code> and choose <strong>Save</strong> to keep new response bodies in memory only. <strong>Clear</strong> removes the disk cache. Saved finding snapshots are separate.</p>
+<blockquote>
+<p><strong>Before deleting a project</strong>, verify a backup by importing it. <strong>Settings → Project → Delete…</strong> removes local project data. Wirestoat keeps at least one project, so the button is disabled when only one remains.</p>
+</blockquote>
+
+    <nav class="pager"><a href="reports-redaction.html"><small>← Previous</small>Reports & redaction</a><a href="keyboard-shortcuts.html"><small>Next →</small>Keyboard shortcuts</a></nav></article>
+    <nav class="toc"><b>On this page</b><a href="#make-and-verify-a-backup">Make and verify a backup</a><a href="#know-what-travels">Know what travels</a><a href="#manage-local-storage">Manage local storage</a></nav></div></main>
+<footer class="wrap"><span>Wirestoat · MIT License</span><a href="https://github.com/rociiu/wirestoat/issues">Report an issue ↗</a></footer></body></html>

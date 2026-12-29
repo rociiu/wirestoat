@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Troubleshooting · Wirestoat</title>
+<meta name="description" content="Wirestoat desktop documentation and user guide. Learn to organize web activity, compare saved responses, and prepare reports.">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><script defer src="index.js"></script><script defer src="search.js"></script></head>
+<body><a class="skip" href="#main">Skip to content</a><header><div class="bar wrap">
+<a class="brand" href="index.html"><img src="mark.svg" width="33" height="33" alt="">Wirestoat</a>
+<div class="search"><input type="search" aria-label="Search documentation" placeholder="Search docs and guide…" autocomplete="off"><kbd>/</kbd><div id="results" hidden></div></div><nav><a href="installation-first-launch.html" >Documentation</a><a href="your-first-project.html" aria-current="true">User guide</a><a href="https://github.com/rociiu/wirestoat">GitHub ↗</a></nav>
+</div></header><main class="wrap" id="main"><div class="reader"><aside><details open><summary>Browse chapters</summary>
+    <b>Documentation</b><a href="installation-first-launch.html" ><small>01</small>Installation & first launch</a><a href="workspace-reference.html" ><small>02</small>Workspace reference</a><a href="files-portability.html" ><small>03</small>Files & portability</a><a href="report-review-checklist.html" ><small>04</small>Report review checklist</a><b>User guide</b><a href="your-first-project.html" ><small>01</small>Your first project</a><a href="compare-two-schedules.html" ><small>02</small>Compare two schedules</a><a href="workbench-browser.html" ><small>03</small>Workbench & browser</a><a href="history-annotations.html" ><small>04</small>History & annotations</a><a href="notes-links.html" ><small>05</small>Notes & links</a><a href="findings-evidence.html" ><small>06</small>Findings & evidence</a><a href="reports-redaction.html" ><small>07</small>Reports & redaction</a><a href="backups-local-data.html" ><small>08</small>Backups & local data</a><a href="keyboard-shortcuts.html" ><small>09</small>Keyboard shortcuts</a><a href="troubleshooting.html" aria-current="page"><small>10</small>Troubleshooting</a></details></aside>
+    <article><b>User guide</b><h1>Troubleshooting</h1><p>Start with the project name and the message on screen. Many apparent gaps come from a filter, a different project or an unavailable cached copy.</p>
+<h3 id="my-edits-say-save-failed-">My edits say “Save failed”</h3>
+<p>Keep the editor open. Copy important unsaved text to a private local file. Check available disk space and whether you can write to your local profile folder. Choose <strong>Save failed · Retry</strong> in the status bar and wait for <strong>Stored locally</strong>. <strong>Discard</strong> abandons pending failed writes.</p>
+<h3 id="my-sample-rows-are-missing">My sample rows are missing</h3>
+<p>Check the project name. In <strong>HTTP History → Requests</strong>, enable <strong>All tabs</strong>, choose <strong>All</strong>, clear the text field and select <strong>All Sites</strong>. If a scope filter is present, choose <strong>All Traffic</strong>. Look for the two schedule paths before importing another copy.</p>
+<h3 id="a-response-is-missing-after-reopening">A response is missing after reopening</h3>
+<p>A history row can outlast its cached body. Check the saved finding snapshot or the original HAR. If necessary, import the sample into a fresh practice project. Increasing the cache limit cannot recover an evicted body.</p>
+<h3 id="my-report-is-missing-a-finding">My report is missing a finding</h3>
+<p>Check that you chose <strong>Export All…</strong> in the correct project. Look at the finding’s status and the <strong>Include False Positive &amp; Resolved</strong> checkbox. Text in the separate <strong>Notes</strong> workspace is outside the report.</p>
+<h3 id="my-backup-will-not-open">My backup will not open</h3>
+<p>Use <strong>Settings → Project → Import…</strong> for a Wirestoat project file. The importer accepts up to <strong>100 MiB</strong>. Check the file size and that the copy finished. Keep the original intact if a file is too large or came from a newer version.</p>
+<h3 id="the-project-will-not-load-at-startup">The project will not load at startup</h3>
+<p>Choose <strong>Try again</strong>. If the error persists, quit and reopen Wirestoat. When asking for help, include your OS, app version and the error wording. Remove private details and keep project files and archives out of public issue reports.</p>
+
+    <nav class="pager"><a href="keyboard-shortcuts.html"><small>← Previous</small>Keyboard shortcuts</a><span></span></nav></article>
+    <nav class="toc"><b>On this page</b><a href="#my-edits-say-save-failed-">My edits say “Save failed”</a><a href="#my-sample-rows-are-missing">My sample rows are missing</a><a href="#a-response-is-missing-after-reopening">A response is missing after reopening</a><a href="#my-report-is-missing-a-finding">My report is missing a finding</a><a href="#my-backup-will-not-open">My backup will not open</a><a href="#the-project-will-not-load-at-startup">The project will not load at startup</a></nav></div></main>
+<footer class="wrap"><span>Wirestoat · MIT License</span><a href="https://github.com/rociiu/wirestoat/issues">Report an issue ↗</a></footer></body></html>

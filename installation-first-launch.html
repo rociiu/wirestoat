@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Installation & first launch · Wirestoat</title>
+<meta name="description" content="Wirestoat desktop documentation and user guide. Learn to organize web activity, compare saved responses, and prepare reports.">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><script defer src="index.js"></script><script defer src="search.js"></script></head>
+<body><a class="skip" href="#main">Skip to content</a><header><div class="bar wrap">
+<a class="brand" href="index.html"><img src="mark.svg" width="33" height="33" alt="">Wirestoat</a>
+<div class="search"><input type="search" aria-label="Search documentation" placeholder="Search docs and guide…" autocomplete="off"><kbd>/</kbd><div id="results" hidden></div></div><nav><a href="installation-first-launch.html" aria-current="true">Documentation</a><a href="your-first-project.html" >User guide</a><a href="https://github.com/rociiu/wirestoat">GitHub ↗</a></nav>
+</div></header><main class="wrap" id="main"><div class="reader"><aside><details open><summary>Browse chapters</summary>
+    <b>Documentation</b><a href="installation-first-launch.html" aria-current="page"><small>01</small>Installation & first launch</a><a href="workspace-reference.html" ><small>02</small>Workspace reference</a><a href="files-portability.html" ><small>03</small>Files & portability</a><a href="report-review-checklist.html" ><small>04</small>Report review checklist</a><b>User guide</b><a href="your-first-project.html" ><small>01</small>Your first project</a><a href="compare-two-schedules.html" ><small>02</small>Compare two schedules</a><a href="workbench-browser.html" ><small>03</small>Workbench & browser</a><a href="history-annotations.html" ><small>04</small>History & annotations</a><a href="notes-links.html" ><small>05</small>Notes & links</a><a href="findings-evidence.html" ><small>06</small>Findings & evidence</a><a href="reports-redaction.html" ><small>07</small>Reports & redaction</a><a href="backups-local-data.html" ><small>08</small>Backups & local data</a><a href="keyboard-shortcuts.html" ><small>09</small>Keyboard shortcuts</a><a href="troubleshooting.html" ><small>10</small>Troubleshooting</a></details></aside>
+    <article><b>Documentation</b><h1>Installation & first launch</h1><p>Wirestoat runs on your computer. This website contains documentation and a fictional practice file. You do not need a web account to read the guide or work on a local project.</p>
+<h3 id="choose-an-installer">Choose an installer</h3>
+<p>Check <a href="https://github.com/rociiu/wirestoat/releases">GitHub Releases</a> for published packages. If no release is available, follow the instructions below to run from source.</p>
+<table>
+<thead>
+<tr>
+<th>Platform</th>
+<th>Package</th>
+<th>First launch</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>macOS</td>
+<td>Apple Silicon or Intel DMG, or ZIP</td>
+<td>Open the disk image or extract the archive. Drag Wirestoat into Applications.</td>
+</tr>
+<tr>
+<td>Windows</td>
+<td>x64 Setup EXE or portable EXE</td>
+<td>Run Setup for an installed copy or open the portable executable directly.</td>
+</tr>
+<tr>
+<td>Linux</td>
+<td>x64 AppImage or DEB</td>
+<td>Allow the AppImage to run as a program in file properties or install the DEB with your package manager.</td>
+</tr>
+</tbody></table>
+<p>Community builds may be unsigned or ad-hoc signed. Check the download source and the release checksum manifest before opening a package. Follow your organization&#39;s software installation rules.</p>
+<h3 id="run-from-source">Run from source</h3>
+<p>Install Git and Node.js 22.13 or newer with npm. In a terminal, run the following commands.</p>
+<pre><code class="language-sh">git clone https://github.com/rociiu/wirestoat.git
+cd wirestoat
+npm ci
+npm run dev
+</code></pre>
+<p>Leave the terminal open while you work. The first install downloads Electron. If you only see a command prompt after installation, check that you ran the last command from the directory containing package.json.</p>
+<h3 id="confirm-the-app-is-ready">Confirm the app is ready</h3>
+<p>The Dashboard should show a project name. Open <strong>Notes</strong> and create a short note, then wait for <strong>Stored locally</strong>. Quit and reopen the app using the same operating system account. Select the same project and confirm your note is there.</p>
+<p>Press <strong>F1</strong> to open the bundled guide. Its version matches your installed app. The web guide follows the repository and may include changes newer than your installation.</p>
+
+    <nav class="pager"><span></span><a href="workspace-reference.html"><small>Next →</small>Workspace reference</a></nav></article>
+    <nav class="toc"><b>On this page</b><a href="#choose-an-installer">Choose an installer</a><a href="#run-from-source">Run from source</a><a href="#confirm-the-app-is-ready">Confirm the app is ready</a></nav></div></main>
+<footer class="wrap"><span>Wirestoat · MIT License</span><a href="https://github.com/rociiu/wirestoat/issues">Report an issue ↗</a></footer></body></html>

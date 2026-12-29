@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compare two schedules · Wirestoat</title>
+<meta name="description" content="Wirestoat desktop documentation and user guide. Learn to organize web activity, compare saved responses, and prepare reports.">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><script defer src="index.js"></script><script defer src="search.js"></script></head>
+<body><a class="skip" href="#main">Skip to content</a><header><div class="bar wrap">
+<a class="brand" href="index.html"><img src="mark.svg" width="33" height="33" alt="">Wirestoat</a>
+<div class="search"><input type="search" aria-label="Search documentation" placeholder="Search docs and guide…" autocomplete="off"><kbd>/</kbd><div id="results" hidden></div></div><nav><a href="installation-first-launch.html" >Documentation</a><a href="your-first-project.html" aria-current="true">User guide</a><a href="https://github.com/rociiu/wirestoat">GitHub ↗</a></nav>
+</div></header><main class="wrap" id="main"><div class="reader"><aside><details open><summary>Browse chapters</summary>
+    <b>Documentation</b><a href="installation-first-launch.html" ><small>01</small>Installation & first launch</a><a href="workspace-reference.html" ><small>02</small>Workspace reference</a><a href="files-portability.html" ><small>03</small>Files & portability</a><a href="report-review-checklist.html" ><small>04</small>Report review checklist</a><b>User guide</b><a href="your-first-project.html" ><small>01</small>Your first project</a><a href="compare-two-schedules.html" aria-current="page"><small>02</small>Compare two schedules</a><a href="workbench-browser.html" ><small>03</small>Workbench & browser</a><a href="history-annotations.html" ><small>04</small>History & annotations</a><a href="notes-links.html" ><small>05</small>Notes & links</a><a href="findings-evidence.html" ><small>06</small>Findings & evidence</a><a href="reports-redaction.html" ><small>07</small>Reports & redaction</a><a href="backups-local-data.html" ><small>08</small>Backups & local data</a><a href="keyboard-shortcuts.html" ><small>09</small>Keyboard shortcuts</a><a href="troubleshooting.html" ><small>10</small>Troubleshooting</a></details></aside>
+    <article><b>User guide</b><h1>Compare two schedules</h1><p>The sample is a HAR file, a saved record of two web responses. Both are fictional. You can complete this exercise without visiting a site or connecting to a server.</p>
+<p><a href="moonrise.har" class="button" download>Save the Moonrise sample</a></p>
+<h3 id="load-the-sample-once">Load the sample once</h3>
+<ol>
+<li>Check that <strong>Moonrise</strong> is the current project. Open <strong>HTTP History → Requests</strong> and choose <strong>Import HAR…</strong>.</li>
+<li>Select <code>moonrise.har</code>. Look for the confirmation that two requests were imported. Keep <strong>All tabs</strong> checked because the imported records have their own history separate from the active tab.</li>
+<li>In the filter, enter <code>source:import</code>. Select the row ending in <code>/draft</code> and open <strong>Response</strong>. Look for the fields <code>doors</code> and <code>show</code>.</li>
+</ol>
+<h3 id="read-the-difference">Read the difference</h3>
+<ol>
+<li>Right-click the draft row, choose <strong>Compare With…</strong>, then choose the row ending in <code>/final</code>. In <strong>Comparer</strong>, A should be the draft and B the final schedule. Use the double arrow to swap them if needed.</li>
+<li>Check <strong>Status</strong> and <strong>Size</strong>. Both responses have status 200 and the same byte count. Under <strong>Body</strong>, choose <strong>JSON structure</strong> to see which field changed. <strong>Text diff</strong> shows the surrounding lines.</li>
+<li>Return to <strong>Notes</strong> and fill in the times in your handoff. Include what stayed the same so the box office knows whether to change the show listing.</li>
+</ol>
+<blockquote>
+<p><strong>Answer key.</strong> Doors moved from <strong>19:00</strong> to <strong>19:30</strong>. The show still starts at <strong>20:00</strong> in the Dome. Equal file sizes can hide a meaningful edit.</p>
+</blockquote>
+
+    <nav class="pager"><a href="your-first-project.html"><small>← Previous</small>Your first project</a><a href="workbench-browser.html"><small>Next →</small>Workbench & browser</a></nav></article>
+    <nav class="toc"><b>On this page</b><a href="#load-the-sample-once">Load the sample once</a><a href="#read-the-difference">Read the difference</a></nav></div></main>
+<footer class="wrap"><span>Wirestoat · MIT License</span><a href="https://github.com/rociiu/wirestoat/issues">Report an issue ↗</a></footer></body></html>
