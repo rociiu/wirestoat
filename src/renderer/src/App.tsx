@@ -1,3 +1,4 @@
+import { Tooltip } from './components/Tooltip'
 import { Notifications } from './components/Notifications'
 import { useEffect, useState } from 'react'
 import { startLoad } from './lib/startup'
@@ -126,19 +127,25 @@ export function App() {
   }
   return (
     <>
-      <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`} inert={!!busy}>
+      <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`} inert={!!busy}
+        onKeyDown={(e) => {
+          // Escape closes the open picker before its containing dialog.
+          if (e.key === 'Escape' && e.target instanceof HTMLOptionElement) e.stopPropagation()
+        }}
+      >
         <Sidebar />
         <div className="main">
           <TopBar />
           <Workspace />
+          <Notifications />
           <StatusBar />
         </div>
         <Dialogs />
         <ComparePicker />
         <DecodePopover />
         <Palette />
-        <Notifications />
       </div>
+      <Tooltip />
       {busy && <BusyOverlay label={busy} />}
     </>
   )

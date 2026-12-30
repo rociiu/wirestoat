@@ -7,12 +7,15 @@
 }
 .storage-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 8px 10px 4px;
 }
 .storage-sub {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 10px;
   padding: 0 10px 6px;
@@ -20,12 +23,6 @@
 }
 .storage-sub .check-sm {
   white-space: nowrap;
-}
-.grid td:not(.val) {
-  white-space: nowrap;
-}
-.grid td.val {
-  white-space: normal;
 }
 .grid {
   width: 100%;
@@ -51,15 +48,25 @@
   padding: 4px 10px;
   vertical-align: top;
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 .grid td.strong {
   color: #9fb4e8;
-  white-space: nowrap;
+  min-width: 12ch;
 }
 .grid td.val {
   min-width: 140px;
-  max-width: 260px;
+}
+.storage-view .grid :is(th, td):last-child,
+.storage-view .grid .compact {
+  width: 1%;
+  white-space: nowrap;
+}
+.storage-view .grid td.mono:not(.compact, .val) {
+  min-width: 12ch;
+}
+.storage-view .grid.items td.strong {
+  width: 28%;
 }
 .grid tr:hover {
   background: var(--bg-hover);
@@ -71,10 +78,7 @@
 .ev:hover {
   color: var(--text-strong);
 }
-.ev-input {
-  width: 100%;
-  height: 22px;
-}
+.ev-input { width: 100% }
 .row-actions {
   display: inline-flex;
   gap: 2px;
@@ -86,12 +90,13 @@ tr:hover .row-actions {
 }
 .add-item {
   display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 8px 10px;
 }
-.add-item .input:first-child {
-  width: 140px;
-}
+.add-item .input { min-width: 0; flex: 2 1 240px }
+.add-item .input:first-child { flex: 1 1 140px }
 .spin svg {
   animation: spin 0.8s linear infinite;
 }

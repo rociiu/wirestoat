@@ -140,7 +140,7 @@ export function DomMonitorView({ lead }: { lead?: ReactNode }) {
                     <td className="small">
                       {e.flag && <span className={`az-pill ${/No \.origin|Matched/i.test(e.flag) ? 'inconclusive' : 'enforced'}`}>{e.flag}</span>}
                     </td>
-                    <td className="mono small muted" style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <td className="mono small muted">
                       {e.detail}
                     </td>
                   </tr>

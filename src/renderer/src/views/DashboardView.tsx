@@ -1,3 +1,4 @@
+import { WrappingInput } from '@/components/WrappingInput'
 import { useMemo, useState } from 'react'
 import { buildEndpoints, isApiRequest } from '@shared/endpoints'
 import { formatAge } from '@shared/format'
@@ -153,11 +154,11 @@ export function DashboardView() {
               {activeIdentity && (
                 <button className="dash-inline-pill" onClick={() => openSettings('identities')}>
                   <span className="dot" style={{ background: activeIdentity.color }} />
-                  <span title={activeIdentity.name}>{activeIdentity.name}</span>
+                  <span aria-description={activeIdentity.name}>{activeIdentity.name}</span>
                 </button>
               )}
             </div>
-            <h1 title={project?.name}>{project?.name || 'Wirestoat Workbench'}</h1>
+            <h1 aria-description={project?.name}>{project?.name || 'Wirestoat Workbench'}</h1>
           </div>
 
           <div className="dash-hero-actions">
@@ -238,11 +239,11 @@ export function DashboardView() {
                 </span>
               </div>
               <form className="de-url-form" onSubmit={launchUrl}>
-                <input
+                <WrappingInput
                   className="input sm mono grow"
                   value={quickUrl}
-                  onChange={(e) => setQuickUrl(e.target.value)}
-                  placeholder={tab && tab.url !== 'about:blank' ? tab.url : 'https://target.example.com'}
+                  onChange={(text) => setQuickUrl(text)}
+                  placeholder={tab && tab.url !== 'about:blank' ? tab.url : 'https://example.com'}
                   spellCheck={false}
                   aria-label="Open URL in embedded browser"
                 />
@@ -348,7 +349,7 @@ export function DashboardView() {
                       actions.openPageAs(s.id)
                       if (!browserDetached) openBrowser('dock')
                     }}
-                    title={`Open a new browser tab as ${s.name}`}
+                    aria-description={`Open a new browser tab as ${s.name}`}
                   >
                     <span className="dot" style={{ background: s.color }} />
                     {s.name}
@@ -485,7 +486,7 @@ export function DashboardView() {
                         setSiteFilter(s.host)
                         showWorkspace('traffic', 'requests')
                       }}
-                      title={`Filter traffic to ${s.host}`}
+                      aria-description={`Filter traffic to ${s.host}`}
                     >
                       {s.host}
                     </button>
@@ -494,7 +495,7 @@ export function DashboardView() {
                     <button
                       className="btn xs ghost"
                       onClick={() => openBrowser('dock', `${s.scheme}://${s.host}`)}
-                      title={`Open ${s.scheme}://${s.host} in the Embedded Browser`}
+                      aria-description={`Open ${s.scheme}://${s.host} in the Embedded Browser`}
                     >
                       Browse
                     </button>
@@ -563,7 +564,7 @@ export function DashboardView() {
                     <span className={`c-method ${methodClass(r.method)}`} style={{ width: 44, flex: 'none' }}>
                       {r.method}
                     </span>
-                    <button className="dp-row-main mono" onClick={() => actions.revealRequest(r)} title={r.url}>
+                    <button className="dp-row-main mono" onClick={() => actions.revealRequest(r)} aria-description={r.url}>
                       <span className="muted">{r.host}</span>
                       {r.path}
                     </button>
@@ -584,7 +585,7 @@ export function DashboardView() {
                         useReplay.getState().setActive(it.replay.id)
                         showWorkspace('replay', 'requests')
                       }}
-                      title={it.draft.url}
+                      aria-description={it.draft.url}
                     >
                       {it.replay.name}
                     </button>

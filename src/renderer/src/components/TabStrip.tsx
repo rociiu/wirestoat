@@ -15,6 +15,8 @@ export function TabStrip() {
     reveal()
     const observer = new ResizeObserver(reveal)
     observer.observe(el)
+    // A renamed background tab can shift the active tab without resizing the strip.
+    for (const tab of el.children) observer.observe(tab)
     return () => observer.disconnect()
   }, [activeTabId, tabs.length])
 
@@ -30,6 +32,8 @@ export function TabStrip() {
         role="tablist"
         aria-label="Browser tabs"
         onWheel={(e) => {
+          const title = (e.target as Element).closest('.title')
+          if (title && title.scrollHeight > title.clientHeight) return
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
         }}
       >

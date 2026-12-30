@@ -23,15 +23,17 @@ export function StatusBar() {
 
   return (
     <footer className="statusbar">
-      <button className="st-item st-project" onClick={() => openSettings('project')} title={`Project — ${project?.name ?? ""}`}>
-        <span>{project?.name}</span>
-      </button>
-      {identity && (
-        <button className="st-item" onClick={() => openSettings('identities')} title="Identity used by the active browser tab">
-          <span className="dot" style={{ background: identity.color }} />
-          <span className="st-name" title={identity.name}>{identity.name}</span>
+      <div className="st-context">
+        <button className="st-item st-project" onClick={() => openSettings('project')} title={`Project — ${project?.name ?? ""}`}>
+          <span>{project?.name}</span>
         </button>
-      )}
+        {identity && (
+          <button className="st-item" onClick={() => openSettings('identities')} title="Identity used by the active browser tab">
+            <span className="dot" style={{ background: identity.color }} />
+            <span className="st-name" aria-description={identity.name}>{identity.name}</span>
+          </button>
+        )}
+      </div>
       <button
         className={`st-item${scoped ? '' : ' warn'}`}
         onClick={() => openSettings('scope')}
@@ -54,8 +56,6 @@ export function StatusBar() {
           Proxy :{proxy.port}
         </button>
       )}
-      <span className="grow" />
-      <div className="notification-slot" />
       <button
         className="st-item"
         onClick={toggleBrowser}

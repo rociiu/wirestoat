@@ -202,7 +202,7 @@ function EntryDetail({ entry }: { entry: AuthzEntry }) {
     <div className="az-detail">
       <div className="az-detail-head">
         <span className={`c-method m-${entry.method.toLowerCase()}`}>{entry.method}</span>
-        <span className="mono small grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={entry.url}>
+        <span className="mono small grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} aria-description={entry.url}>
           {entry.url}
         </span>
         <button className="btn sm" onClick={() => void retest(entry.id)} title="Replay this request again with current Authz targets">
@@ -422,7 +422,7 @@ export function AuthzView() {
                     <td>
                       <span className={`c-method m-${e.method.toLowerCase()}`}>{e.method}</span>
                     </td>
-                    <td className="mono" style={{ maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={e.url}>
+                    <td className="mono" aria-description={e.url}>
                       <span className="muted">{e.host}</span>
                       {e.path}
                     </td>

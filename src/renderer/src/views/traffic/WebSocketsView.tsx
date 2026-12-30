@@ -110,7 +110,7 @@ function WsClientPanel({
         </select>
         <input
           className="input sm mono"
-          style={{ width: 140 }}
+          style={{ flex: '1 1 170px', minWidth: 0 }}
           value={subprotocol}
           placeholder="Subprotocol (opt)"
           spellCheck={false}
@@ -131,7 +131,7 @@ function WsClientPanel({
           {clientConns.map((c) => (
             <button key={c.id} className={`az-chip${c.id === active?.id ? ' on' : ''}`} onClick={() => (setActiveId(c.id), setSelectedSeq(null))}>
               <span className={`dot${c.status === 'open' ? ' live' : c.status === 'error' ? ' hold' : ' off'}`} />
-              <span className="mono">{c.url.replace(/^wss?:\/\//, '').slice(0, 42)}</span>
+              <span className="mono">{c.url.replace(/^wss?:\/\//, '')}</span>
               <span className="muted small">({c.status})</span>
             </button>
           ))}
@@ -358,7 +358,7 @@ export function WebSocketsView({ lead }: { lead?: ReactNode }) {
 function ConnRow({ c, count, selected, identity, onSelect }: { c: NetworkRequest; count: number; selected: boolean; identity?: { color: string; name: string }; onSelect: () => void }) {
   const open = !c.finished
   return (
-    <div className={`mrow${selected ? ' selected' : ''}`} onClick={onSelect} title={c.url}>
+    <div className={`mrow${selected ? ' selected' : ''}`} onClick={onSelect} aria-description={c.url}>
       <span className={`kind-pill ${open ? 'k-open' : 'k-closed'}`}>{open ? 'Open' : 'Closed'}</span>
       {identity && <span className="id-dot" style={{ background: identity.color }} title={`Identity: ${identity.name}`} />}
       <span className="mlabel mono">

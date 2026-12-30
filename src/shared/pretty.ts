@@ -1,12 +1,15 @@
 export type Language = 'json' | 'xml' | 'javascript' | 'css' | 'graphql' | 'plain'
 
 /** Re-indent JSON without re-parsing values, so big integers and key order survive. */
-export function prettyJson(text: string, indent = 2): string {
+export function prettyJson(text: string, indent = 2, maxLength = Infinity): string {
   let out = ''
   let depth = 0
   let inString = false
   let escaped = false
-  const pad = (n: number) => ' '.repeat(n * indent)
+  const pad = (n: number) => {
+    if (out.length + n * indent > maxLength) throw new RangeError('Formatted JSON is too large to display.')
+    return ' '.repeat(n * indent)
+  }
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]
     if (inString) {
@@ -55,6 +58,7 @@ export function prettyJson(text: string, indent = 2): string {
         out += ch
     }
   }
+  if (out.length > maxLength) throw new RangeError('Formatted JSON is too large to display.')
   return out
 }
 

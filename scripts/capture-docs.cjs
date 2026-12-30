@@ -36,14 +36,14 @@ module.exports = async function captureDocs({ win, wc, run, wait, click, key, ap
 
   async function requestAction(row, label) {
     await choose('.sb-item', 'HTTP History')
-    const selector = `.req-row[title$="/${row}"]`
+    const selector = `.req-row[aria-description$="/${row}"]`
     await wait(`!!q('${selector}')`)
     await run(`q('${selector}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
     await choose('.menu button', label)
   }
 
   async function saveAs(title) {
-    await wait("active.matches('.save-evidence input.input')")
+    await wait("active.matches('.save-evidence .input')")
     await run('active.select()')
     await wc.insertText(title)
     await click('.save-evidence .primary')
@@ -62,7 +62,7 @@ module.exports = async function captureDocs({ win, wc, run, wait, click, key, ap
   await wait("document.querySelectorAll('.req-row').length === 2")
   await click('.net-toolbar input')
   await wc.insertText('source:import')
-  await run(`q('.req-row[title$="/final"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
+  await run(`q('.req-row[aria-description$="/final"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
   await wait("q('.net-view').textContent.includes('19:30')")
   await shot('history')
 

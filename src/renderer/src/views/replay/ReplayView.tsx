@@ -1,3 +1,4 @@
+import { WrappingInput } from '@/components/WrappingInput'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ReplayAttempt, ReplayRequestSnapshot, RequestTarget, TransportOptions } from '@shared/types'
 import { attemptSummary } from '@shared/replay'
@@ -84,54 +85,57 @@ function RequestEditor({ item }: { item: ReplayItem }) {
         Request
         <span className="grow" />
         <button
-          className={`btn xs ghost${showTransport || activeBadges.length ? ' active' : ''}`}
+          className={`btn xs ghost rp-transport-btn${showTransport || activeBadges.length ? ' active' : ''}`}
           onClick={() => setShowTransport((v) => !v)}
-          title="Configure connection target (Host-header decoupling), HTTP/2, redirects, and TLS"
+          title={activeBadges.length ? activeBadges.join(' · ') : 'Configure connection target (Host-header decoupling), HTTP/2, redirects, and TLS'}
         >
-          {activeBadges.length ? activeBadges.join(' · ') : 'Target & Transport'}
+          <span className="ellipsis">{activeBadges.length ? activeBadges.join(' · ') : 'Target & Transport'}</span>
         </button>
       </div>
       <div className="rp-line">
-        <input
-          className="select mono method"
-          list="http-methods"
-          value={d.method}
-          onChange={(e) => update({ method: e.target.value.toUpperCase() })}
-          spellCheck={false}
-          aria-label="HTTP method"
-        />
-        <datalist id="http-methods">{METHODS.map((m) => <option key={m} value={m} />)}</datalist>
-        <input className="input mono grow" value={d.url} spellCheck={false} onChange={(e) => update({ url: e.target.value })} aria-label="URL" />
-        {item.sending ? (
-          <button className="btn danger" onClick={() => cancel(id)} title="Abort in-flight request">
-            <Icon name="stop" size={12} /> Stop
-          </button>
-        ) : (
-          <>
+        <div className="rp-target">
+          <input
+            className="select mono method"
+            list="http-methods"
+            value={d.method}
+            onChange={(e) => update({ method: e.target.value.toUpperCase() })}
+            spellCheck={false}
+            aria-label="HTTP method"
+          />
+          <datalist id="http-methods">{METHODS.map((m) => <option key={m} value={m} />)}</datalist>
+          <WrappingInput className="input mono grow" value={d.url} spellCheck={false} onChange={(text) => update({ url: text })} aria-label="URL" />
+        </div>
+        <div className="rp-actions">
+          {item.sending ? (
+            <button className="btn danger" onClick={() => cancel(id)} title="Abort in-flight request">
+              <Icon name="stop" size={12} /> Stop
+            </button>
+          ) : (
             <button className="btn primary" onClick={() => void send(id)} title="Send (⌘↵)">
               Send <Icon name="send" size={12} />
             </button>
-            <button
-              className="btn"
-              onClick={(e) => burstMenu.openBelow(e.currentTarget)}
-              title="Send multiple concurrent copies in parallel (for concurrency / race-condition testing)"
-            >
-              Burst ▾
-            </button>
-            {burstMenu.node([
-              { heading: 'Parallel burst (in-scope)' },
-              { label: 'Send 5× in parallel', onClick: () => void sendParallel(id, 5) },
-              { label: 'Send 10× in parallel', onClick: () => void sendParallel(id, 10) },
-              { label: 'Send 20× in parallel', onClick: () => void sendParallel(id, 20) }
-            ])}
-          </>
-        )}
-        <button className="btn" disabled={item.sending} onClick={() => openReplayAs(id)} title="Send this request once per identity and compare the responses">
-          Replay As…
-        </button>
-        <button className="btn" disabled={item.sending} onClick={() => openIntruder(id)} title="Send this request repeatedly with a list of payloads">
-          Intruder…
-        </button>
+          )}
+          <button
+            className="btn"
+            disabled={item.sending}
+            onClick={(e) => burstMenu.openBelow(e.currentTarget)}
+            title="Send multiple concurrent copies in parallel (for concurrency / race-condition testing)"
+          >
+            Burst ▾
+          </button>
+          {burstMenu.node([
+            { heading: 'Parallel burst (in-scope)' },
+            { label: 'Send 5× in parallel', onClick: () => void sendParallel(id, 5) },
+            { label: 'Send 10× in parallel', onClick: () => void sendParallel(id, 10) },
+            { label: 'Send 20× in parallel', onClick: () => void sendParallel(id, 20) }
+          ])}
+          <button className="btn" disabled={item.sending} onClick={() => openReplayAs(id)} title="Send this request once per identity and compare the responses">
+            Replay As…
+          </button>
+          <button className="btn" disabled={item.sending} onClick={() => openIntruder(id)} title="Send this request repeatedly with a list of payloads">
+            Intruder…
+          </button>
+        </div>
       </div>
       {showTransport && (
         <div className="rp-transport">
@@ -334,20 +338,19 @@ function ResponseViewer({ item, attempt }: { item: ReplayItem; attempt: ReplayAt
         )}
         <span className={`insp-status ${cls}`}>{r.status} {r.statusText}</span>
         <span className="muted mono">{r.httpVersion} · {formatBytes(r.size)} · {formatDuration(attempt.durationMs)}</span>
-        <span className="grow" />
-        <button className="btn sm ghost" onClick={() => saveAttempt(item, attempt)} title="Save this attempt to the Notebook">
+        <button className="btn sm ghost rp-pane-end" onClick={() => saveAttempt(item, attempt)} title="Save this attempt to the Notebook">
           Save…
         </button>
       </div>
       {(r.redirects?.length || attempt.appliedRules?.length) ? (
         <div className="rp-meta-banner">
           {r.redirects?.length ? (
-            <span className="muted small mono" title={r.redirects.map((h) => `${h.status} ${h.url} → ${h.location ?? ''}`).join('\n')}>
+            <span className="muted small mono" aria-description={r.redirects.map((h) => `${h.status} ${h.url} → ${h.location ?? ''}`).join('\n')}>
               Followed {r.redirects.length} redirect{r.redirects.length === 1 ? '' : 's'}: {r.redirects.map((h) => h.status).join(' → ')} → {r.status}
             </span>
           ) : null}
           {attempt.appliedRules?.length ? (
-            <span className="tag" title={attempt.appliedRules.join('\n')}>
+            <span className="tag" aria-description={attempt.appliedRules.join('\n')}>
               Rules: {attempt.appliedRules.join(', ')}
             </span>
           ) : null}
@@ -532,6 +535,7 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
           <div key={i.replay.id} className={`rp-tab${i.replay.id === activeId ? ' on' : ''}`} onClick={() => setActive(i.replay.id)}>
             <input
               className="rp-name"
+              aria-description={i.replay.name}
               value={i.replay.name}
               onChange={(e) => rename(i.replay.id, e.target.value)}
               onFocus={() => setActive(i.replay.id)}

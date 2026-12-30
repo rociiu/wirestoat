@@ -13,6 +13,7 @@ import { openEvidence } from '@/lib/evidence'
 import { copyText } from '@/lib/clipboard'
 import { useOverlay } from '@/components/Menu'
 import { Icon } from '@/components/Icon'
+import { WrappingInput } from '@/components/WrappingInput'
 
 const STATUS_CLASS: Record<FindingStatus, string> = {
   Investigating: 'st-investigating',
@@ -155,14 +156,14 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Export Security Report" style={{ width: 'min(780px, 90vw)', maxHeight: '85vh', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="dialog report-preview" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Export Security Report">
         <div className="set-head">
           <h2>Export Report &amp; Redaction Preview</h2>
           <button className="icon-btn sm" onClick={onClose} aria-label="Close">
             <Icon name="close" size={12} />
           </button>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="report-options">
           <label className="check-sm">
             <input type="checkbox" checked={redact} onChange={(e) => setRedact(e.target.checked)} />
             Redact auth headers, cookies, JWTs, API keys &amp; emails
@@ -171,7 +172,7 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
             {redact ? `${redactedInfo.count} sensitive value${redactedInfo.count === 1 ? '' : 's'} masked` : 'Redaction disabled'}
           </span>
         </div>
-        <pre className="dec-step-out final selectable" style={{ flex: 1, maxHeight: '52vh' }}>
+        <pre className="dec-step-out final selectable">
           {preview}
         </pre>
         <div className="actions" style={{ marginTop: 0 }}>
@@ -238,12 +239,11 @@ function ExportAllReportDialog({ findings, onClose }: { findings: Finding[]; onC
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
-        className="dialog"
+        className="dialog report-preview"
         ref={modalFocus}
         role="dialog"
         aria-modal="true"
         aria-label="Export Full Engagement Report"
-        style={{ width: 'min(820px, 92vw)', maxHeight: '86vh', display: 'flex', flexDirection: 'column', gap: 10 }}
       >
         <div className="set-head">
           <h2>Export Full Engagement Report</h2>
@@ -251,7 +251,7 @@ function ExportAllReportDialog({ findings, onClose }: { findings: Finding[]; onC
             <Icon name="close" size={12} />
           </button>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+        <div className="report-options">
           <label className="check-sm">
             <input type="checkbox" checked={redact} onChange={(e) => setRedact(e.target.checked)} />
             Redact auth headers, cookies, JWTs, API keys &amp; emails
@@ -264,7 +264,7 @@ function ExportAllReportDialog({ findings, onClose }: { findings: Finding[]; onC
             {redact ? `${redactedInfo.count} sensitive value${redactedInfo.count === 1 ? '' : 's'} masked` : 'Redaction disabled'}
           </span>
         </div>
-        <pre className="dec-step-out final selectable" style={{ flex: 1, maxHeight: '50vh' }}>
+        <pre className="dec-step-out final selectable">
           {preview}
         </pre>
         <div className="actions" style={{ marginTop: 0 }}>
@@ -383,7 +383,7 @@ function FindingDetail({ f }: { f: Finding }) {
   return (
     <div className="nb-detail">
       <div className="nb-head">
-        <input className="nb-title" value={f.title} onChange={(e) => update(f.id, { title: e.target.value })} spellCheck={false} aria-label="Finding title" />
+        <WrappingInput className="nb-title" value={f.title} onChange={(title) => update(f.id, { title })} spellCheck={false} aria-label="Finding title" />
         <select
           className="select sm"
           value={f.severity ?? ''}
@@ -419,26 +419,28 @@ function FindingDetail({ f }: { f: Finding }) {
           className="input sm mono"
           style={{ width: 130 }}
           value={f.cwe ?? ''}
-          placeholder="CWE-639"
+          aria-label="CWE identifier" placeholder="CWE-639"
           spellCheck={false}
           onChange={(e) => update(f.id, { cwe: e.target.value })}
         />
-        <input
+        <WrappingInput
           className="input sm mono grow"
           value={f.asset ?? ''}
-          placeholder="Affected asset / endpoint (e.g. api.example.com/v1/orders/:id)"
+          aria-label="Affected asset or endpoint"
+          placeholder="Affected asset or endpoint"
+          title="Example: api.example.com/v1/orders/:id"
           spellCheck={false}
-          onChange={(e) => update(f.id, { asset: e.target.value })}
+          onChange={(text) => update(f.id, { asset: text })}
         />
-        <input
+        <WrappingInput
           className="input sm"
-          style={{ width: 170 }}
+          aria-label="Tags"
           value={tags}
           placeholder="Tags: idor, authz"
           spellCheck={false}
-          onChange={(e) => {
-            setTags(e.target.value)
-            update(f.id, { tags: e.target.value.split(',').map(t => t.trim()).filter(Boolean) })
+          onChange={(text) => {
+            setTags(text)
+            update(f.id, { tags: text.split(',').map(t => t.trim()).filter(Boolean) })
           }}
         />
         <button className={`btn xs ghost${showReportSections ? ' active' : ''}`} onClick={() => setShowReportSections((v) => !v)}>
@@ -564,7 +566,7 @@ function SavedEvidence({ evidence, onClose }: { evidence: Evidence; onClose: () 
   const text = evidenceSnapshotText(evidence.snapshot!)
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Saved evidence" style={{ width: 'min(1000px, 90vw)', maxHeight: '85vh', overflow: 'auto' }}>
+      <div className="dialog evidence-preview" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Saved evidence">
         <h2>{evidence.summary}</h2>
         <button className="btn" onClick={() => copyText(text, 'Saved evidence copied')}>
           Copy evidence

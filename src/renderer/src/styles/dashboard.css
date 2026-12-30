@@ -38,10 +38,6 @@
 .dash-hero-info h1 {
   margin: 0;
   font-size: var(--font-page);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   overflow-wrap: anywhere;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -63,7 +59,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 20px;
+  min-height: 20px;
   padding: 0 8px;
   border-radius: 10px;
   border: 1px solid var(--border);
@@ -72,9 +68,7 @@
   font-size: 11px;
 }
 .dash-inline-pill span:not(.dot) {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .dash-inline-pill:hover {
   border-color: var(--border-strong);
@@ -179,6 +173,7 @@
 }
 .de-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 10px;
   min-width: 0;
@@ -206,7 +201,7 @@
   color: var(--warn);
 }
 .de-title-wrap {
-  flex: 1;
+  flex: 1 1 96px;
   min-width: 0;
 }
 .de-title {
@@ -218,9 +213,7 @@
 .de-sub {
   font-size: 11px;
   color: var(--text-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   margin-top: 1px;
 }
 .dash-badge {
@@ -255,7 +248,11 @@
 }
 .de-url-form {
   display: flex;
+  align-items: flex-start;
   gap: 6px;
+}
+.de-url-form .input {
+  min-width: 0;
 }
 .de-identities {
   display: flex;
@@ -268,8 +265,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
-  padding: 0 8px;
+  min-height: 22px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 1px 8px;
   border-radius: 11px;
   border: 1px solid var(--border-strong);
   background: var(--bg-input);
@@ -329,6 +328,7 @@
   border-color: var(--border-strong);
   background: var(--bg-hover);
 }
+.dm-label, .dm-val { max-width: 100%; overflow-wrap: anywhere }
 .dm-label {
   font-size: 10.5px;
   font-weight: 600;
@@ -421,9 +421,7 @@
   border: 0;
   padding: 0;
   color: var(--text-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .dp-row-main:hover {

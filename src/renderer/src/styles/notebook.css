@@ -3,14 +3,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(180px, 34%) minmax(0, 1fr);
-  container-type: inline-size;
-}
-@container (max-width: 520px) {
-  .notebook {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(90px, 30%) 1fr;
-  }
+  grid-template-columns: clamp(210px, 27%, 380px) minmax(0, 1fr);
 }
 .nb-list {
   display: flex;
@@ -42,12 +35,11 @@
 }
 .nb-item-title {
   color: var(--text-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .nb-item-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 3px;
@@ -78,11 +70,12 @@
 }
 .nb-head {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
 .nb-title {
-  flex: 1;
+  flex: 1 1 320px;
   min-width: 0;
   background: transparent;
   border: 1px solid transparent;
@@ -94,6 +87,18 @@
   color: var(--text-strong);
   outline: 0;
   user-select: text;
+}
+.nb-title, .note-title {
+  field-sizing: content;
+  resize: none;
+  max-height: 5lh;
+}
+.nb-detail > * {
+  flex-shrink: 0;
+}
+.nb-meta-row .input.grow {
+  flex-basis: 240px;
+  min-width: 0;
 }
 .nb-title:hover {
   border-color: var(--border);
@@ -149,9 +154,7 @@
 .ev-summary {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font: 11.5px var(--mono);
   color: var(--text);
   text-align: left;
@@ -184,6 +187,7 @@
 }
 .nb-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding-top: 4px;
@@ -196,19 +200,45 @@
   flex-direction: column;
   gap: 6px;
   align-items: center;
+  overflow-wrap: anywhere;
+}
+.lightbox figcaption {
+  max-width: 100%;
+  overflow: auto;
 }
 .lightbox img {
+  flex: none;
   max-width: 90vw;
   max-height: 82vh;
   border-radius: 6px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
 }
 
-/* save dialog */
-.dialog.save-evidence {
-  width: 520px;
-  max-width: calc(100vw - 48px);
+.dialog.report-preview, .dialog.evidence-preview {
+  width: min(1080px, 90vw);
+  max-height: 88vh;
 }
+.report-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.report-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.report-preview .dec-step-out.final {
+  max-height: none;
+  min-height: 0;
+  word-break: normal;
+}
+.report-preview > :not(pre) {
+  flex-shrink: 0;
+}
+
+/* save dialog */
 .ev-preview {
   display: flex;
   gap: 8px;
@@ -218,17 +248,12 @@
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  overflow: hidden;
+  max-height: 22vh;
+  overflow: auto;
 }
 .ev-preview .mono {
   font: 11.5px var(--mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
-}
-.se-list {
-  max-height: 260px;
 }
 .se-list input[type='radio'] {
   margin: 0;
@@ -242,7 +267,7 @@
   flex: 1;
 }
 .notes-list {
-  width: 240px;
+  width: clamp(220px, 27%, 380px);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -284,9 +309,7 @@
 }
 .nl-title {
   font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .note-body {
   flex: 1;
@@ -297,6 +320,7 @@
 }
 .note-head {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
@@ -361,9 +385,7 @@
   border: 0;
   color: var(--accent-strong);
   font: 11.5px var(--mono);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .nlk-open:hover {
@@ -402,11 +424,27 @@
 }
 .note-confirm { display: flex; gap: 6px }
 .note-head, .nl-head { min-height: 46px }
-.note-title { padding: 4px 6px; border-radius: 4px; text-overflow: ellipsis }
-.note-title:focus { text-overflow: clip }
+.note-title { padding: 4px 6px; border-radius: 4px }
 .note-body .note-text {
   font: 1em/1.7 var(--font);
   background: var(--bg-panel);
   padding: 16px 18px;
 }
 .notes-view :is(input,textarea)::placeholder { color: var(--text-faint) }
+
+@container tool (max-width: 650px) {
+  .notebook, .notes-view {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(110px, 28%) minmax(0, 1fr);
+  }
+  .notes-list, .nb-list {
+    width: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .note-body { overflow: auto }
+  .note-text { min-height: 100px }
+  .ev-row, .nlk-row { flex-wrap: wrap }
+  .ev-kind, .nlk-kind { width: auto }
+}

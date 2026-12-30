@@ -157,16 +157,20 @@ export function CompareView({ lead }: { lead?: ReactNode }) {
   const selectFor = (which: 'a' | 'b') => {
     const current = which === 'a' ? a : b
     const opts = optionsFor(current)
+    const key = srcKey(current)
+    const side = which.toUpperCase()
+    const placeholder = `Choose ${side}…`
     return (
       <select
-        className="select grow"
-        value={srcKey(current)}
+        className="select cmp-source"
+        aria-label={`Response ${side}`}
+        value={key}
         onChange={(e) => {
           const src = opts.find((s) => srcKey(s.src) === e.target.value)?.src ?? null
           setPair(which === 'a' ? src : a, which === 'b' ? src : b)
         }}
       >
-        <option value="">Choose {which.toUpperCase()}…</option>
+        <option value="">{placeholder}</option>
         {opts.map((s) => <option key={srcKey(s.src)} value={srcKey(s.src)}>{s.label}</option>)}
       </select>
     )

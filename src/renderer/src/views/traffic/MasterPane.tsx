@@ -7,7 +7,7 @@ export function MasterPane({ storageKey, initial = 220, children }: { storageKey
   const startDrag = (e: React.PointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId)
     const startY = e.clientY
-    const startH = height
+    const startH = e.currentTarget.previousElementSibling!.getBoundingClientRect().height
     const move = (ev: PointerEvent) => setHeight(Math.max(80, Math.min(window.innerHeight - 240, startH + ev.clientY - startY)))
     const up = () => {
       window.removeEventListener('pointermove', move)

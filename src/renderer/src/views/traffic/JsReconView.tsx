@@ -165,7 +165,7 @@ export function JsReconView({ lead }: { lead?: ReactNode }) {
                     key={f.path}
                     className={`mrow${activeSource?.path === f.path ? ' selected' : ''}`}
                     onClick={() => setSelectedFile(f.path)}
-                    title={f.path}
+                    aria-description={f.path}
                   >
                     <span className="mlabel mono small">{f.path}</span>
                     <span className="muted small">{f.content.length} chars</span>
@@ -206,11 +206,11 @@ export function JsReconView({ lead }: { lead?: ReactNode }) {
                   <td>
                     <span className={`js-kind k-${f.kind}`}>{f.label || KIND_LABEL[f.kind]}</span>
                   </td>
-                  <td className="mono" title={f.value} style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <td className="mono" aria-description={f.value}>
                     {f.value}
                   </td>
                   <td className="mono small muted">{f.host}</td>
-                  <td className="mono small muted" style={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.snippet ?? f.sourceUrl}>
+                  <td className="mono small muted" aria-description={f.snippet ?? f.sourceUrl}>
                     {f.snippet ?? f.sourceUrl}
                   </td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>

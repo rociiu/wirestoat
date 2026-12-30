@@ -9,8 +9,8 @@
   min-width: 0;
 }
 .master {
-  flex: none;
-  min-height: 0;
+  flex: 0 1 auto;
+  min-height: 80px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -27,8 +27,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 26px;
-  padding: 0 10px;
+  min-height: 26px;
+  padding: 3px 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);
   min-width: 0;
 }
@@ -42,9 +42,7 @@
 .mlabel {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--text-strong);
 }
 .mlabel.mono {
@@ -69,7 +67,7 @@
 
 .kind-pill {
   flex: none;
-  width: 48px;
+  min-width: 48px;
   text-align: center;
   font-size: 10px;
   font-weight: 600;
@@ -89,6 +87,7 @@
 
 .detail-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   flex: none;
@@ -101,9 +100,7 @@
 .detail-title {
   color: var(--text-strong);
   font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
@@ -112,7 +109,8 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 26px;
+  min-height: 26px;
+  overflow-wrap: anywhere;
   padding: 0 10px;
   background: var(--bg-elev);
   border-bottom: 1px solid var(--border);
@@ -143,12 +141,16 @@
   letter-spacing: 0.06em;
   color: var(--text-faint);
 }
+.ep-row, .sm-leaf { flex-wrap: wrap }
+:is(.ep-row, .sm-leaf) .mlabel { flex-basis: 90px }
 .ep-row {
   padding-left: 28px;
 }
 .ep-method {
   flex: none;
-  width: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font: 600 10.5px var(--mono);
 }
 .ep-method.gql {
@@ -159,6 +161,9 @@
 }
 .ep-ids {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 35%;
+  overflow-wrap: anywhere;
   gap: 8px;
   flex: none;
 }
@@ -175,7 +180,7 @@
 }
 .ep-count {
   flex: none;
-  width: 34px;
+  min-width: 34px;
   text-align: right;
 }
 
@@ -195,8 +200,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 24px;
-  padding: 0 10px;
+  min-height: 24px;
+  padding: 3px 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);
 }
 .ws-msg:hover {
@@ -215,9 +220,7 @@
 .ws-preview {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-size: 11.5px;
   color: var(--text);
 }
@@ -268,6 +271,7 @@
 }
 .ov-page {
   padding: 10px 2px 12px;
+  overflow-wrap: anywhere;
 }
 .ov-title {
   font-size: 15px;
@@ -276,9 +280,6 @@
 }
 .ov-url {
   margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ov-grid {
   display: grid;
@@ -332,9 +333,7 @@
   font-size: 11.5px;
   color: var(--text-muted);
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---- sitemap tree ------------------------------------------------------ */
@@ -342,7 +341,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  min-height: 24px;
+  overflow-wrap: anywhere;
   padding-right: 10px;
   cursor: default;
   color: var(--text-muted);

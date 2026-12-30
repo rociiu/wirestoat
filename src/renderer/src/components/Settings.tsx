@@ -1,3 +1,4 @@
+import { WrappingInput } from '@/components/WrappingInput'
 import { modalFocus } from '@/lib/modalFocus'
 import { useEnv } from '@/envStore'
 import { VAR_NAME_RE, type EnvVar } from '@shared/env'
@@ -79,10 +80,10 @@ function ScopeSettings() {
           <option value="include">Include</option>
           <option value="exclude">Exclude</option>
         </select>
-        <input className="input grow" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="*.example.com  or  *.example.com/logout*  or  re:^https://..." spellCheck={false} data-initial-focus />
+        <WrappingInput className="input grow" aria-label="Scope pattern" value={pattern} onChange={(text) => setPattern(text)} placeholder="*.example.com  or  *.example.com/logout*  or  re:^https://..." spellCheck={false} data-initial-focus />
         <button className="btn primary sm" type="submit" disabled={!pattern.trim()}>Add rule</button>
       </form>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+      <div className="site-suggestions">
         {suggest && (
           <button className="btn sm suggest" style={{ marginTop: 0 }} onClick={() => add(suggest, 'include')}>
             <Icon name="plus" size={11} /> Include current site <span className="mono">{suggest}</span>
@@ -197,7 +198,7 @@ function IdentityCredentialsEditor({
             <div className="set-row" key={`${rec.host}|${k}`} style={{ padding: '4px 6px' }}>
               <span className="mono small muted">{rec.host}</span>
               <span className="mono small strong">{k}</span>
-              <span className="mono small grow ellipsis" title={v}>
+              <span className="mono small grow" aria-description={v}>
                 {v.length > 48 ? `${v.slice(0, 24)}…${v.slice(-12)}` : v}
               </span>
               <button className="icon-btn sm" title="Remove header" onClick={() => void removeHeader(rec.host, k)}>
@@ -224,7 +225,7 @@ function IdentityCredentialsEditor({
         <div className="set-row" key={`${c.domain}|${c.path}|${c.name}`} style={{ padding: '4px 6px' }}>
           <span className="mono small muted">{c.domain}</span>
           <span className="mono small strong">{c.name}</span>
-          <span className="mono small grow ellipsis" title={c.value}>
+          <span className="mono small grow" aria-description={c.value}>
             {c.value.length > 40 ? `${c.value.slice(0, 20)}…${c.value.slice(-10)}` : c.value}
           </span>
           <button className="icon-btn sm" title="Delete cookie" onClick={() => void deleteCookie(c)}>
@@ -345,12 +346,13 @@ function IdentitySettings() {
               <div className="set-row">
                 <span className="dot" style={{ background: s.color }} />
                 {editingId === s.id ? (
-                  <input
+                  <WrappingInput
                     className="input sm grow"
+                    aria-label="Rename identity"
                     value={renameDraft}
                     autoFocus
                     spellCheck={false}
-                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onChange={setRenameDraft}
                     onBlur={() => void commitRename(s.id)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void commitRename(s.id)
@@ -428,7 +430,7 @@ function IdentitySettings() {
           setName('')
         }}
       >
-        <input className="input grow" value={name} onChange={(e) => setName(e.target.value)} placeholder="New identity, e.g. Alice, Admin, Anonymous" spellCheck={false} />
+        <WrappingInput className="input grow" value={name} onChange={(text) => setName(text)} aria-label="New identity name" placeholder="New identity, e.g. Alice, Admin, Anonymous" spellCheck={false} />
         <label className="check-sm" title="Wiped when Wirestoat quits">
           <input type="checkbox" checked={ephemeral} onChange={(e) => setEphemeral(e.target.checked)} /> Ephemeral
         </label>
@@ -566,7 +568,7 @@ function ProjectSettings() {
       }}>
         <label htmlFor="project-name">Project name</label>
         <div className="set-add">
-          <input id="project-name" className="input grow" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
+          <WrappingInput id="project-name" className="input grow" value={name} onChange={(text) => setName(text)} spellCheck={false} />
           <button className="btn" type="submit" disabled={!name.trim() || name.trim() === project.name}>Rename</button>
         </div>
       </form>
@@ -624,8 +626,8 @@ function EnvironmentSettings() {
         {rows.map((r, i) => (
           <div className="env-row" key={i}>
             <input type="checkbox" checked={r.enabled} onChange={(e) => set(i, { enabled: e.target.checked })} aria-label="Enabled" />
-            <input className={`input mono${bad.includes(r) ? ' invalid' : ''}`} value={r.name} placeholder="base_url" spellCheck={false} onChange={(e) => set(i, { name: e.target.value })} />
-            <input className="input mono" value={r.value} placeholder="https://api.example.com" spellCheck={false} onChange={(e) => set(i, { value: e.target.value })} />
+            <WrappingInput className={`input mono${bad.includes(r) ? ' invalid' : ''}`} value={r.name} aria-label="Variable name" placeholder="base_url" spellCheck={false} onChange={(text) => set(i, { name: text })} />
+            <WrappingInput className="input mono" value={r.value} aria-label="Variable value" placeholder="https://api.example.com" spellCheck={false} onChange={(text) => set(i, { value: text })} />
             <button className="icon-btn sm" aria-label="Remove variable" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
               <Icon name="close" size={11} />
             </button>
@@ -710,7 +712,7 @@ function NetworkSettingsPanel() {
         Configure upstream proxy chaining (HTTP, HTTPS, or SOCKS5 — applied to both the built-in browser and Repeater/Intruder) and project-wide
         transport defaults. Per-request overrides in Repeater take priority.
       </p>
-      <div className="set-list" style={{ gap: 10 }}>
+      <div className="set-fields">
         <label className="field-row">
           <span>Upstream Proxy</span>
           <input
@@ -723,22 +725,22 @@ function NetworkSettingsPanel() {
         </label>
         <label className="field-row">
           <span>Proxy Bypass</span>
-          <input
+          <WrappingInput
             className="input mono grow"
             value={draft.proxyBypass}
             placeholder="localhost,127.0.0.1,::1"
             spellCheck={false}
-            onChange={(e) => setDraft({ ...draft, proxyBypass: e.target.value })}
+            onChange={(text) => setDraft({ ...draft, proxyBypass: text })}
           />
         </label>
         <label className="field-row">
           <span>User-Agent</span>
-          <input
+          <WrappingInput
             className="input mono grow"
             value={draft.userAgent ?? ''}
             placeholder="Default Chrome User-Agent (blank = automatic)"
             spellCheck={false}
-            onChange={(e) => setDraft({ ...draft, userAgent: e.target.value })}
+            onChange={(text) => setDraft({ ...draft, userAgent: text })}
           />
         </label>
         <label className="check-sm" title="Allow self-signed, expired, or mismatched TLS certificates for staging and internal targets">
@@ -766,20 +768,21 @@ function NetworkSettingsPanel() {
           Follow redirects by default
         </label>
         <div className="field-row">
-          <span>Disk body cache</span>
-          <input
-            className="input sm mono"
-            style={{ width: 78, flex: 'none' }}
-            type="number"
-            min={0}
-            max={500}
-            value={draft.bodyCacheMaxMb}
-            onChange={(e) => setDraft({ ...draft, bodyCacheMaxMb: Math.max(0, Math.min(500, Number(e.target.value) || 0)) })}
-          />
-          <span className="muted small">
-            MB per project (0 = memory only) · {cacheStats.count} cached ({formatBytes(cacheStats.bytes)})
-          </span>
-          <span className="grow" />
+          <label htmlFor="body-cache-size">Disk body cache</label>
+          <div className="cache-size">
+            <input
+              id="body-cache-size"
+              className="input sm mono"
+              type="number"
+              min={0}
+              max={500}
+              value={draft.bodyCacheMaxMb}
+              onChange={(e) => setDraft({ ...draft, bodyCacheMaxMb: Math.max(0, Math.min(500, Number(e.target.value) || 0)) })}
+            />
+            <span className="muted small">
+              MB per project (0 = memory only) · {cacheStats.count} cached ({formatBytes(cacheStats.bytes)})
+            </span>
+          </div>
           <button className="btn xs ghost" disabled={cacheStats.count === 0} onClick={() => void clearCache()}>
             Clear
           </button>
@@ -791,12 +794,12 @@ function NetworkSettingsPanel() {
           </div>
           <div className="field-row">
             <span>Cert (.pem)</span>
-            <input
+            <WrappingInput
               className="input sm mono grow"
               value={draft.clientCertPath ?? ''}
               placeholder="/path/to/client.pem (or use PKCS#12 below)"
               spellCheck={false}
-              onChange={(e) => setDraft({ ...draft, clientCertPath: e.target.value })}
+              onChange={(text) => setDraft({ ...draft, clientCertPath: text })}
             />
             <button
               className="btn xs ghost"
@@ -809,12 +812,12 @@ function NetworkSettingsPanel() {
           </div>
           <div className="field-row">
             <span>Key (.key)</span>
-            <input
+            <WrappingInput
               className="input sm mono grow"
               value={draft.clientKeyPath ?? ''}
               placeholder="/path/to/client.key"
               spellCheck={false}
-              onChange={(e) => setDraft({ ...draft, clientKeyPath: e.target.value })}
+              onChange={(text) => setDraft({ ...draft, clientKeyPath: text })}
             />
             <button
               className="btn xs ghost"
@@ -827,12 +830,12 @@ function NetworkSettingsPanel() {
           </div>
           <div className="field-row">
             <span>PKCS#12</span>
-            <input
+            <WrappingInput
               className="input sm mono grow"
               value={draft.clientPfxPath ?? ''}
               placeholder="/path/to/client.p12 or .pfx (overrides PEM cert + key)"
               spellCheck={false}
-              onChange={(e) => setDraft({ ...draft, clientPfxPath: e.target.value })}
+              onChange={(text) => setDraft({ ...draft, clientPfxPath: text })}
             />
             <button
               className="btn xs ghost"
@@ -1028,7 +1031,7 @@ function OastSettingsPanel() {
       <p className="muted small" style={{ marginTop: 0 }}>
         Connect either a native <b>Interactsh v2</b> server (leave Poll URL blank for automatic RSA-2048 registration &amp; AES-CFB decryption, e.g. <code>oast.pro</code> or self-hosted) or a custom JSON webhook polling endpoint. Use <code>{'{{oast}}'}</code> in Repeater or generate payloads in <b>Tools → OAST</b>.
       </p>
-      <div className="set-list" style={{ gap: 10 }}>
+      <div className="set-fields">
         <label className="field-row">
           <span>Mode</span>
           <select className="select" value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value as OastConfig['mode'] })}>

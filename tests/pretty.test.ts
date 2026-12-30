@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { detectLanguage, extractGraphql, prettify, prettyJson, prettyXml } from '@shared/pretty'
 
 describe('prettyJson', () => {
+  it('stops before deeply nested input expands past the editor preview budget', () => {
+    const nested = '['.repeat(3000) + '0' + ']'.repeat(3000)
+    expect(() => prettyJson(nested, 2, 8 * 1024 * 1024)).toThrow(RangeError)
+    expect(prettyJson('[1]', 2, 7)).toBe('[\n  1\n]')
+  })
   it('indents without touching values', () => {
     expect(prettyJson('{"a":1,"b":[1,2],"c":{},"d":"x, y: {z}"}')).toBe(
       '{\n  "a": 1,\n  "b": [\n    1,\n    2\n  ],\n  "c": {},\n  "d": "x, y: {z}"\n}'

@@ -1,3 +1,4 @@
+import { WrappingInput } from '@/components/WrappingInput'
 import { useMemo, useState } from 'react'
 import type { Extraction, Sequence, SequenceOptions, SequenceRunRecord, SequenceStep } from '@shared/types'
 import { EXTRACTION_SOURCES, MAX_STEPS, unresolvedVars } from '@shared/sequence'
@@ -235,7 +236,7 @@ function SequenceEditor({
             <div className={`seq-step${res?.error && !res.error.startsWith('Skipped') ? ' failed' : res?.response ? ' ok' : ''}`} key={step.id}>
               <div className="seq-step-head">
                 <span className="seq-num">{i + 1}</span>
-                <input className="input sm grow" value={step.name} spellCheck={false} onChange={(e) => setStep(i, (s) => ({ ...s, name: e.target.value }))} aria-label="Step name" />
+                <WrappingInput className="input sm grow" value={step.name} spellCheck={false} onChange={(text) => setStep(i, (s) => ({ ...s, name: text }))} aria-label="Step name" />
                 {res && (
                   <button className={`seq-status ${methodClass(step.request.method)}`} onClick={() => setSelResult(step.id)} title="Show response">
                     {res.error ? (res.error.startsWith('Skipped') ? 'skip' : 'ERR') : res.response?.status}
@@ -270,13 +271,13 @@ function SequenceEditor({
                     </option>
                   ))}
                 </select>
-                <input
+                <WrappingInput
                   className="input sm mono grow"
                   value={step.request.url}
                   spellCheck={false}
                   placeholder="https://api.example.com/login or {{baseUrl}}/path"
                   aria-label="Step URL"
-                  onChange={(e) => setStep(i, (s) => ({ ...s, request: { ...s.request, url: e.target.value } }))}
+                  onChange={(text) => setStep(i, (s) => ({ ...s, request: { ...s.request, url: text } }))}
                 />
               </div>
               <RequestFields value={step.request} resetKey={step.id} onChange={(request) => setStep(i, (s) => ({ ...s, request }))} initialTab="headers" />

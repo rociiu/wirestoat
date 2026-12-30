@@ -41,7 +41,24 @@ export function PageArea({ hidden }: { hidden: boolean }) {
   }, [browserDock, workspaceTab, sidebarCollapsed, hidden, browserDetached])
 
   useEffect(() => {
-    window.wirestoat.layout.setPageVisible(overlays === 0 && !hidden)
+    // Customizable select options are rendered in Chromium's top layer, below a native page.
+    const sync = () => window.wirestoat.layout.setPageVisible(!document.querySelector('select:open'))
+    if (hidden || overlays) {
+      window.wirestoat.layout.setPageVisible(false)
+      return
+    }
+    sync()
+    const onFocus = (event: FocusEvent) => {
+      if (event.target instanceof HTMLOptionElement && !(event.relatedTarget instanceof HTMLOptionElement)) {
+        queueMicrotask(sync)
+      }
+    }
+    document.addEventListener('focusin', onFocus)
+    document.addEventListener('focusout', onFocus)
+    return () => {
+      document.removeEventListener('focusin', onFocus)
+      document.removeEventListener('focusout', onFocus)
+    }
   }, [overlays, hidden])
 
   if (hidden) return null

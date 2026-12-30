@@ -1,9 +1,9 @@
 .dialog.guide {
-  width: min(940px, 94vw);
-  height: min(730px, 92vh);
+  width: min(1080px, 94vw);
+  height: min(860px, 92vh);
   display: grid;
   grid-template-columns: 238px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   padding: 0;
   overflow: hidden;
 }
@@ -127,7 +127,7 @@
   color: var(--text-strong);
   border-radius: 2px;
 }
-.guide-foot { border-top: 1px solid var(--border) }
+.guide-foot { border-top: 1px solid var(--border); flex-wrap: wrap }
 .guide-foot .btn, .guide-page .guide-download { height: 30px }
 .guide-empty { align-self: center; text-align: center; color: var(--text-muted) }
 .guide-empty h2 { margin-top: 12px }

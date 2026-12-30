@@ -5,6 +5,7 @@
   flex: 1;
   container-type: inline-size;
   container-name: net;
+  overflow: auto;
 }
 .grow {
   flex: 1;
@@ -34,9 +35,17 @@
 /* toolbar */
 .net-toolbar {
   display: flex;
+  flex-wrap: wrap;
+  flex: none;
   gap: 8px;
   padding: 8px 10px 6px;
   align-items: center;
+}
+.net-toolbar .search {
+  flex-basis: 300px;
+}
+.net-toolbar .search:has(.kbd) {
+  flex-basis: 410px;
 }
 .search {
   flex: 1;
@@ -74,6 +83,7 @@
 }
 .chips {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 .chip {
@@ -128,7 +138,7 @@
 }
 .req-head > span {
   position: relative;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .req-head > .right,
 .c-num {
@@ -162,7 +172,8 @@
   font-size: 11.5px;
 }
 .req-head {
-  height: 22px;
+  min-height: 22px;
+  flex: none;
   color: var(--text-faint);
   font-size: 10.5px;
   text-transform: uppercase;
@@ -176,10 +187,11 @@
   position: relative;
 }
 .req-row {
-  height: 24px;
+  min-height: 24px;
+  padding-block: 2px;
   font-size: 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.025);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .req-row:hover {
   background: var(--bg-hover);
@@ -192,8 +204,9 @@
   opacity: 0.6;
 }
 .req-row > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  max-height: 10lh;
+  overflow: auto;
 }
 .c-method {
   font: 600 11px var(--mono);
@@ -206,33 +219,11 @@
 .c-method.m-delete { color: var(--m-delete); }
 .c-method.m-other { color: var(--m-other); }
 .c-path {
-  display: flex;
-  min-width: 0;
-  gap: 0;
-  font-family: var(--mono);
-  font-size: 11.5px;
+  font: 11.5px/1.45 var(--mono);
 }
-.c-path .p {
-  color: var(--text-strong);
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.c-path .q {
-  color: var(--text-faint);
-  flex: 0 100 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.c-path .h {
-  color: var(--text-faint);
-  margin-left: auto;
-  padding-left: 12px;
-  flex: none;
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.c-path .p { color: var(--text-strong) }
+.c-path .q, .c-path .h { color: var(--text-faint) }
+.c-path .h { margin-left: 8px }
 .req-head > span {
   font: inherit;
   letter-spacing: inherit;
@@ -298,18 +289,23 @@
 /* list + inspector split: stacked on the right dock, side by side at the bottom */
 .net-split {
   flex: 1;
-  min-height: 0;
+  min-height: 240px;
   display: flex;
   flex-direction: column;
 }
 .net-split.row {
+  min-height: 160px;
   flex-direction: row;
 }
 .net-split.row .req-list {
   min-width: 0;
 }
 .net-split.row .insp-wrap {
+  max-width: calc(100% - 400px);
   border-left: 1px solid var(--border);
+}
+.net-split:not(.row) .insp-wrap {
+  max-height: calc(100% - 90px);
 }
 .v-resizer {
   width: 5px;
@@ -361,16 +357,25 @@
 .insp-status.s-5xx,
 .insp-status.s-err { color: var(--err); }
 .insp-url {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  max-height: 4.5em;
+  overflow: auto;
   color: var(--text-muted);
 }
 .insp-tabs {
   display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  align-items: center;
   gap: 2px;
   padding: 4px 8px 0;
   border-bottom: 1px solid var(--border);
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.insp-tabs::-webkit-scrollbar {
+  height: 3px;
 }
 .insp-tabs button {
   height: 26px;
@@ -379,6 +384,12 @@
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-muted);
+  white-space: nowrap;
+  flex: none;
+}
+.insp-tabs button.icon-btn {
+  padding: 0;
+  border-bottom: 0;
 }
 .insp-tabs button:hover {
   color: var(--text-strong);
@@ -426,6 +437,7 @@
 }
 .body-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 5px 10px 0;
@@ -443,6 +455,11 @@
   border: 1px solid var(--border-strong);
   border-radius: 5px;
   overflow: hidden;
+}
+.tool-pane .seg {
+  flex: none;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 .seg button {
   white-space: nowrap;
@@ -536,10 +553,10 @@
 .kv td {
   padding: 3px 12px;
   vertical-align: top;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 .kv .k {
-  width: 34%;
+  width: min(34%, 24ch);
   color: #9fb4e8;
   font-family: var(--mono);
   font-size: 11.5px;
@@ -668,12 +685,14 @@
 /* In-pane Find & Deep Body Search */
 .find-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 5px 8px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
 }
+.find-bar .input.grow { flex-basis: 155px; min-width: 0 }
 .find-count {
   min-width: 42px;
   text-align: right;
@@ -697,9 +716,14 @@ mark.find-hit.active {
 }
 .deep-search-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
+}
+.deep-search-bar .input {
+  flex-basis: 300px;
+  min-width: 0;
 }
 .deep-search-list {
   max-height: 200px;
@@ -723,15 +747,11 @@ mark.find-hit.active {
   background: var(--bg-hover);
 }
 .deep-url {
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 35%;
+  overflow-wrap: anywhere;
 }
 .deep-snip {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .deep-where.w-request { color: var(--m-post); }
 .deep-where.w-response { color: var(--ok); }
@@ -774,7 +794,9 @@ mark.find-hit.active {
   border-radius: var(--radius);
   background: var(--bg-panel);
 }
+.mp-part .rule-action .input { flex-basis: 165px }
 .mp-actions {
+  flex-wrap: wrap;
   display: flex;
   gap: 8px;
 }

@@ -1,3 +1,4 @@
+import { WrappingInput } from '@/components/WrappingInput'
 import { Icon } from '@/components/Icon'
 
 /** Editable name/value rows (headers, query params, cookies). */
@@ -17,8 +18,8 @@ export function PairTable({
     <div className="pairs">
       {rows.map(([k, v], i) => (
         <div className="pair" key={i}>
-          <input className="input mono" value={k} placeholder={namePlaceholder} spellCheck={false} onChange={(e) => set(i, 0, e.target.value)} />
-          <input className="input mono" value={v} placeholder={valuePlaceholder} spellCheck={false} onChange={(e) => set(i, 1, e.target.value)} />
+          <WrappingInput className="input mono" value={k} aria-label={namePlaceholder} placeholder={namePlaceholder} spellCheck={false} onChange={(text) => set(i, 0, text)} />
+          <WrappingInput className="input mono" value={v} aria-label={valuePlaceholder} placeholder={valuePlaceholder} spellCheck={false} onChange={(text) => set(i, 1, text)} />
           <button className="icon-btn sm" aria-label="Remove row" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
             <Icon name="close" size={11} />
           </button>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { detectLanguage, extractGraphql, prettify, type Language } from '@shared/pretty'
 import { parseQueryString } from '@shared/http'
 import { formatHexDump, sandboxHtmlPreview } from '@shared/multipart'
@@ -97,11 +97,12 @@ export function BodyView({
   const openFind = () => {
     if (mode === 'render') setExtraMode(null)
     setFindOpen(true)
-    requestAnimationFrame(() => {
-      findInputRef.current?.focus()
-      findInputRef.current?.select()
-    })
+    findInputRef.current?.select()
   }
+
+  useLayoutEffect(() => {
+    if (findOpen) findInputRef.current?.select()
+  }, [findOpen])
 
   const openFindRef = useRef(openFind)
   openFindRef.current = openFind
@@ -175,7 +176,8 @@ export function BodyView({
             ref={findInputRef}
             className="input xs mono grow"
             value={findQuery}
-            placeholder="Find in body… (Enter next, ⇧Enter prev)"
+            placeholder="Find in body…"
+            title="Enter for the next match, Shift+Enter for the previous match"
             spellCheck={false}
             onChange={(e) => setFindQuery(e.target.value)}
             onKeyDown={(e) => {

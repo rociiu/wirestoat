@@ -79,9 +79,9 @@ function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
     <>
       <button
         className="project-switcher no-drag"
-        aria-haspopup="menu" aria-expanded={menu.isOpen}
+        aria-label={collapsed ? 'Switch project' : undefined} aria-haspopup="menu" aria-expanded={menu.isOpen}
         onClick={(e) => menu.openBelow(e.currentTarget)}
-        title={project ? `${project.name} — Switch project` : 'Switch project'}
+        aria-description={project ? `${project.name} — Switch project` : 'Switch project'}
       >
         <span className="ps-icon">
           <Icon name="globe" size={14} />
@@ -309,7 +309,8 @@ export function Sidebar() {
                 <button
                   key={item.label}
                   className={`sb-item${active ? ' on' : ''}`}
-                  title={collapsedTitle(sidebarCollapsed, item.label, item.hint)}
+                  aria-label={sidebarCollapsed ? item.label : undefined}
+                  aria-description={collapsedTitle(sidebarCollapsed, item.label, item.hint)}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => (item.run ? item.run() : item.to && showWorkspace(item.to.tab, item.to.sub as never))}
                 >
@@ -331,7 +332,8 @@ export function Sidebar() {
         <button
           className="sb-item"
           onClick={() => openSettings('identities')}
-          title={collapsedTitle(sidebarCollapsed, 'Identities', 'Isolated browser identities & auth rules')}
+          aria-label={sidebarCollapsed ? 'Identities' : undefined}
+          aria-description={collapsedTitle(sidebarCollapsed, 'Identities', 'Isolated browser identities & auth rules')}
         >
           <span className="sb-icon-wrap">
             <Icon name="users" size={14} />
@@ -342,7 +344,8 @@ export function Sidebar() {
         <button
           className="sb-item"
           onClick={() => openSettings('scope')}
-          title={collapsedTitle(sidebarCollapsed, 'Settings', 'Scope, identities, environment, network & appearance')}
+          aria-label={sidebarCollapsed ? 'Settings' : undefined}
+          aria-description={collapsedTitle(sidebarCollapsed, 'Settings', 'Scope, identities, environment, network & appearance')}
         >
           <span className="sb-icon-wrap">
             <Icon name="settings" size={14} />

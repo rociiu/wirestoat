@@ -90,7 +90,8 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
             ref={search}
             value={net.query}
             onChange={(e) => net.setQuery(e.target.value)}
-            placeholder="Filter…  method:POST  status:4xx  body:accountId  color:red  source:proxy"
+            placeholder="Filter…  method:POST  status:4xx"
+            title="Filter examples: method:POST  status:4xx  body:accountId  color:red  source:proxy"
             spellCheck={false}
             onKeyDown={(e) => e.key === 'Escape' && (net.setQuery(''), search.current?.blur())}
           />
@@ -117,7 +118,8 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
               autoFocus
               value={deepQuery}
               onChange={(e) => setDeepQuery(e.target.value)}
-              placeholder="Search request & response bodies + headers (text or /regex/i)…"
+              placeholder="Bodies & headers (text or /regex/i)…"
+              title="Search request & response bodies + headers (text or /regex/i)"
               spellCheck={false}
               onKeyDown={(e) => e.key === 'Escape' && setDeepOpen(false)}
             />
@@ -138,7 +140,7 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
                   <button key={`${h.requestId}:${h.where ?? ''}:${i}`} className="deep-hit" onClick={() => jumpToHit(h)}>
                     <span className={`tag mono deep-where w-${h.where ?? 'response'}`}>{whereLabel}</span>
                     <span className="mono strong">{req.method}</span>
-                    <span className="mono deep-url" title={req.url}>{req.host}{req.path}</span>
+                    <span className="mono deep-url" aria-description={req.url}>{req.host}{req.path}</span>
                     <span className="muted small mono">{statusText(req)}</span>
                     <span className="muted small mono deep-snip grow">{h.snippet}</span>
                   </button>

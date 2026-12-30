@@ -30,7 +30,7 @@ module.exports = async function checkPerformance({ wc, run, wait, click, key }) 
     await frame()
     const firstContentfulPaintMs = performance.getEntriesByName('first-contentful-paint')[0]?.startTime
     const start = performance.now()
-    q('[title="Linked investigation notes"]').click()
+    q('[aria-description="Linked investigation notes"]').click()
     await Promise.resolve()
     const rows = document.querySelectorAll('.nl-item').length
     void q('.nl-scroll').scrollHeight
@@ -141,7 +141,7 @@ module.exports = async function checkPerformance({ wc, run, wait, click, key }) 
   wc.reload()
   await reload
   await wait("!!q('.dock-top .page-area') && q('.browser-pane').offsetHeight === " + height)
-  await click('[title="Linked investigation notes"]')
+  await click('[aria-description="Linked investigation notes"]')
   await wait("q('.note-title')?.value === 'Entry 0' && q('.note-text').value === 'Revised line-0'")
   console.log('PASS hide, show, and restore layout and edits after reload')
 }

@@ -265,7 +265,7 @@ export function Inspector({ req, all }: { req: NetworkRequest | undefined; all: 
     <div className="inspector">
       <div className="insp-head">
         <span className={`insp-status ${statusClass(req)}`}>{req.failed ? 'ERR' : (req.response?.status ?? '…')}</span>
-        <span className="insp-url mono" title={req.url}>{req.method} {req.url}</span>
+        <span className="insp-url mono" aria-description={req.url}>{req.method} {req.url}</span>
       </div>
       <div className="insp-tabs">
         {TABS.map((t) => (

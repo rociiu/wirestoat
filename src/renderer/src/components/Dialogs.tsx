@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { BrowserAuthPrompt } from '@shared/types'
 import { useUi } from '@/store'
 import { useOverlay } from './Menu'
+import { WrappingInput } from './WrappingInput'
 import { changeProject } from '@/lib/snapshot'
 import { parseCurl } from '@shared/importExport'
 import { createReplayFrom } from '@/replayStore'
@@ -51,7 +52,7 @@ function TextPrompt({
 }) {
   const [value, setValue] = useState(initial)
   const [flag, setFlag] = useState(false)
-  const ref = useRef<HTMLInputElement>(null)
+  const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => ref.current?.select(), [])
   const canSubmit = allowEmpty || !!value.trim()
   return (
@@ -66,7 +67,7 @@ function TextPrompt({
         }}
       >
         <label htmlFor="prompt-value" style={{ color: 'var(--text-muted)' }}>{label}</label>
-        <input id="prompt-value" ref={ref} className="input full" style={{ marginTop: 6 }} value={value} onChange={(e) => setValue(e.target.value)} data-initial-focus />
+        <WrappingInput data-initial-focus id="prompt-value" ref={ref} className="input full" style={{ marginTop: 6 }} value={value} onChange={setValue} />
         {extra && (
           <label className="check">
             <input type="checkbox" checked={flag} onChange={(e) => setFlag(e.target.checked)} />

@@ -209,7 +209,7 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
                   <div className="muted small" style={{ marginBottom: 4 }}>Queries</div>
                   {schema.queries.map((q) => (
                     <div className="gql-field-row" key={q.name}>
-                      <span className="mono small grow" title={q.description ?? ''}>
+                      <span className="mono small grow" aria-description={q.description ?? ''}>
                         <b>{q.name}</b>
                         {q.args.length ? `(${q.args.map((a) => `${a.name}: ${formatTypeRef(a.type)}`).join(', ')})` : ''}:{' '}
                         <span className="muted">{formatTypeRef(q.type)}</span>
@@ -222,7 +222,7 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
                   <div className="muted small" style={{ marginBottom: 4 }}>Mutations</div>
                   {schema.mutations.map((m) => (
                     <div className="gql-field-row" key={m.name}>
-                      <span className="mono small grow" title={m.description ?? ''}>
+                      <span className="mono small grow" aria-description={m.description ?? ''}>
                         <b>{m.name}</b>
                         {m.args.length ? `(${m.args.map((a) => `${a.name}: ${formatTypeRef(a.type)}`).join(', ')})` : ''}:{' '}
                         <span className="muted">{formatTypeRef(m.type)}</span>

@@ -26,6 +26,7 @@ if (!process.versions.electron) {
   return
 }
 assert.ok(process.env.WIRESTOAT_USER_DATA && process.env.WIRESTOAT_USER_DATA === process.argv[2])
+app.commandLine.appendSwitch("disable-backgrounding-occluded-windows")
 if (capture) app.disableHardwareAcceleration()
 const timeout = setTimeout(() => { console.error('UI check timed out'); app.exit(1) }, capture ? 120000 : 45000)
 app.once('browser-window-created', (_, win) => {
@@ -121,6 +122,7 @@ async function check(win) {
     assert.ok(content <= width + 1, `${selector} needs ${content}px but has ${width}px`)
   }
   assert.ok(await run("q('.set-nav').scrollHeight <= q('.set-nav').clientHeight"), 'Settings navigation should fit at 960x600')
+  await checkSettingsLayout({ win, wc, run, wait, click, key })
   await click('[aria-label="Close settings"]')
   await wait("active.matches('.tb-search')")
   console.log('PASS minimum window layout and close button focus')
@@ -151,6 +153,7 @@ async function check(win) {
   await click('#project-name')
   await run('active.select()')
   await wc.insertText(longName)
+  await checkField(run, '#project-name', longName)
   await key('Enter')
   await wait(`q('.ps-name').textContent === '${longName}' && !!q('.settings .toast.success')`)
   assert.ok(await run("q('.set-danger').getBoundingClientRect().bottom <= q('.settings .toast').getBoundingClientRect().top"))
@@ -158,14 +161,38 @@ async function check(win) {
   for (const selector of ['.dash-scroll', '.dash-hero', '.statusbar']) {
     assert.ok(await run(`q('${selector}').scrollWidth <= q('${selector}').clientWidth + 1`), selector + ' overflow')
   }
+  await run("q('.project-switcher').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))")
+  await wait("!!q('.tooltip:popover-open')")
+  assert.ok(await run(`{
+    const tip = q('.tooltip')
+    const r = tip.getBoundingClientRect()
+    return tip.textContent.includes('${longName}') && tip.scrollWidth <= tip.clientWidth + 1 &&
+      tip.scrollHeight <= tip.clientHeight + 1 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight
+  }`), 'Long project tooltips should wrap inside the window')
+  await run("q('.project-switcher').dispatchEvent(new PointerEvent('pointerout', { bubbles: true }))")
+  await wait("!q('.tooltip:popover-open')")
   await click('.project-switcher')
   assert.ok(await run("q('.menu .hint').offsetHeight < 25"))
+  assert.ok(await run("Array.from(document.querySelectorAll('.menu-label')).every(el => el.scrollWidth <= el.clientWidth + 1)"), 'Full project names must wrap')
   await key('Escape')
   console.log('PASS long project name, status bar and menu layout')
 
-  await click('[title="Linked investigation notes"]')
+  await click('[aria-description="Linked investigation notes"]')
   await click('.notes-empty .btn')
   await wait("active.matches('.note-title') && active.selectionEnd === active.value.length")
+  const noteTitle = 'Design review '.repeat(7).trim()
+  await wc.insertText(noteTitle)
+  await wait(`q('.nl-title').textContent === '${noteTitle}'`)
+  for (const selector of ['.nl-title', '.note-title']) {
+    await wait(`q('${selector}').clientHeight > 30`)
+    const metrics = await run(`{
+      const el = q('${selector}')
+      return [el.clientWidth, el.scrollWidth, el.clientHeight, el.scrollHeight]
+    }`)
+    assert.ok(metrics[1] <= metrics[0] + 1 && metrics[3] <= metrics[2] + 1,
+      selector + ' should wrap the long note title: ' + metrics.join(', '))
+  }
+  await run('active.select()')
   await wc.insertText('Design review')
   await wait("q('.nl-title').textContent === 'Design review'")
   await click('.nl-head input')
@@ -245,7 +272,7 @@ async function check(win) {
     await run("Array.from(document.querySelectorAll('.sb-item')).find(b => b.textContent.includes('HTTP History')).click()")
     await click('[title="Import HTTP Archive (.har) into this project"]')
     await wait("document.querySelectorAll('.req-row').length === 2")
-    await run("q('.req-row[title$=\"/draft\"]').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}))")
+    await run("q('.req-row[aria-description$=\"/draft\"]').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}))")
     await wait("!!q('.menu button')")
     await run("Array.from(document.querySelectorAll('.menu button')).find(b => b.textContent.includes('Compare With')).click()")
     await click('.picker-item')
@@ -255,4 +282,195 @@ async function check(win) {
     dialog.showOpenDialog = open
   }
   console.log('PASS offline guide sample download, HAR import and schedule comparison')
+  await require('./test-dialog-layout.cjs')({ win, wc, run, wait, click, key })
+  await require('./test-panel-layout.cjs')({ win, wc, run, wait, click, key })
+  await checkBodyFormats({ win, wc, run, wait, click, key })
+  await require('./test-notification-layout.cjs')({ win, wc, run, wait, click, key })
+}
+
+// A visually wrapped value must remain one editable line in the saved data.
+async function checkField(run, selector, expected) {
+  const layout = await run(`{
+    const el = q(${JSON.stringify(selector)})
+    const r = el.getBoundingClientRect()
+    const overlaps = Array.from(el.parentElement.children).some(other => {
+      if (other === el || !other.clientWidth) return false
+      const b = other.getBoundingClientRect()
+      return Math.min(b.bottom, r.bottom) > Math.max(b.top, r.top) + 1 &&
+        Math.min(b.right, r.right) > Math.max(b.left, r.left) + 1
+    })
+    return { value: el.value, overlaps, fits: el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1 &&
+      el.scrollHeight <= el.clientHeight + 1 }
+  }`)
+  assert.deepEqual(layout, { value: expected, overlaps: false, fits: true }, selector)
+}
+
+async function checkSettingsLayout({ win, wc, run, wait, click, key }) {
+  const sections = await run("Array.from(document.querySelectorAll('.set-nav-item'), b => b.firstElementChild.textContent)")
+  for (const [width, height] of [[1440, 960], [960, 600]]) {
+    win.setSize(width, height)
+    await delay(200)
+    for (const [index, section] of sections.entries()) {
+      await click('.set-nav-item:nth-of-type(' + (index + 1) + ')')
+      await wait(`q('.set-head h2').textContent === ${JSON.stringify(section)} && !q('.set-body .muted.pad')?.textContent.startsWith('Loading')`)
+      if (section === 'Scope') {
+        await run("q('.set-add select').focus()")
+        await wc.executeJavaScript('document.activeElement.showPicker()', true)
+        await wait("!!q('.settings select:open')")
+        await key('Escape')
+        await wait("!q('select:open') && active.matches('.set-add select')")
+      }
+      if (section === 'Identities') {
+        await click('.id-adv-toggle button')
+        await click('.set-row .btn')
+      }
+      if (section === 'Environment') {
+        await click('.env-actions button')
+        for (const [label, value] of [['Variable name', 'summer_programme_'.repeat(4)],
+          ['Variable value', 'https://observatory.invalid/' + 'programme'.repeat(10)]]) {
+          const field = '.env-row [aria-label="' + label + '"]'
+          await click(field)
+          await wc.insertText(value)
+          await checkField(run, field, value)
+        }
+      }
+      const clipped = await run(`{
+        const ctx = document.createElement('canvas').getContext('2d')
+        const issues = []
+        for (const el of q('.settings').querySelectorAll('*')) {
+          if (!(el instanceof HTMLElement) || !el.clientWidth) continue
+          if (el.scrollWidth > el.clientWidth + 1) issues.push(el.className || el.tagName)
+          if (el.matches('textarea.input') && el.scrollHeight > el.clientHeight + 1) issues.push(el.placeholder || el.id)
+          // Chromium doesn't include placeholder text in an empty input's scrollWidth.
+          if (el.matches('input:placeholder-shown')) {
+            const css = getComputedStyle(el)
+            ctx.font = css.font
+            const available = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+            if (ctx.measureText(el.placeholder).width > available + 1) issues.push(el.placeholder)
+          }
+        }
+        return issues
+      }`)
+      assert.deepEqual(clipped, [], `${section} at ${width}×${height} clips ${clipped.join(', ')}`)
+    }
+  }
+  console.log('PASS settings sections and placeholders at large and minimum window sizes')
+}
+
+async function checkBodyFormats({ win, wc, run, wait, click, key }) {
+  await run("Array.from(document.querySelectorAll('.sb-item')).find(b => b.textContent.includes('Repeater')).click()")
+  await click('.replay-view .panel-empty button')
+  await wait("!!q('.rp-body .rp-left') && !!q('.rp-body > .rp-pane')")
+  for (const [w, h] of [[960, 600], [1120, 680]]) {
+    win.setSize(w, h)
+    await delay(150)
+    const layout = await run(`(() => {
+      const left = q('.rp-body .rp-left').getBoundingClientRect()
+      const right = q('.rp-body > .rp-pane').getBoundingClientRect()
+      const line = q('.rp-left .rp-line')
+      const url = q('.rp-left .rp-target [aria-label="URL"]').getBoundingClientRect()
+      const controls = Array.from(q('.rp-left').querySelectorAll('.pane-title button, .rp-line button, .rp-line input, .rp-line textarea')).map(el => {
+        const r = el.getBoundingClientRect()
+        return { text: el.textContent?.trim() || el.getAttribute('aria-label') || '', left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      })
+      const overflow = controls.filter(c => c.right > left.right + 1 || (right.left >= left.right - 1 && c.right > right.left + 1))
+      return { leftRight: left.right, rightLeft: right.left, lineScroll: line.scrollWidth, lineClient: line.clientWidth, urlWidth: url.width, overflow }
+    })()`)
+    assert.ok(layout.lineScroll <= layout.lineClient + 1, `Repeater request bar overflows at ${w}x${h}: ${layout.lineScroll} > ${layout.lineClient}`)
+    assert.deepEqual(layout.overflow, [], `Repeater left pane header overlaps right pane at ${w}x${h}`)
+    assert.ok(layout.urlWidth >= 120, `Repeater URL input too narrow at ${w}x${h}: ${layout.urlWidth}px`)
+  }
+  console.log('PASS Repeater request/response header layout without pane overlap')
+  win.setSize(960, 600)
+  await delay(150)
+  const tab = async name => {
+    await wait("!!q('.rp-editor')")
+    await run(`Array.from(document.querySelectorAll('[data-find-scope="editor"] .insp-tabs button')).find(b => b.textContent.startsWith('${name}')).click()`)
+  }
+  const editor = '.rp-editor textarea.textarea'
+  const text = () => run(`q('${editor}').value`)
+  const replace = async value => {
+    await click(editor)
+    await run('active.select()')
+    await wc.insertText(value)
+    await wait(`q('${editor}').value === ${JSON.stringify(value)}`)
+  }
+  const format = async name => {
+    await run(`Array.from(document.querySelectorAll('.body-format button')).find(b => b.textContent === '${name}').click()`)
+    await wait(`q('.body-format .on').textContent === '${name}' || !!q('.body-format [role="alert"]')`)
+  }
+
+  await tab('Body')
+  const json = '{"id":12345678901234567890,"id":"second"}'
+  const pretty = '{\n  "id": 12345678901234567890,\n  "id": "second"\n}'
+  await replace(json)
+  await format('JSON')
+  assert.equal(await text(), pretty)
+  await click('[aria-label="Find in editor"]')
+  await wait("active.matches('.find-bar input')")
+  await wc.insertText('second')
+  await key('Enter')
+  assert.equal(await run('active.value.slice(active.selectionStart,active.selectionEnd)'), 'second')
+  await click('[aria-label="Close find"]')
+  await format('Raw')
+  assert.equal(await text(), json)
+  await format('JSON')
+  await click('[aria-label="New replay tab"]')
+  await tab('Body')
+  await wait("q('.rp-editor textarea')?.value === '' && q('.body-format .on')?.textContent === 'Raw'")
+  await click('.rp-tab.on [aria-label="Close replay tab"]')
+  await tab('Body')
+  await wait(`q('.rp-editor textarea')?.value === ${JSON.stringify(json)}`)
+
+  await tab('Raw')
+  await wait("q('.rp-editor textarea').value.includes('HTTP/1.1')")
+  const head = 'POST / HTTP/1.1\nHost: example.test\n\n'
+  await replace(head + json)
+  await format('JSON')
+  assert.equal(await text(), head + pretty)
+  const changed = head.replace('POST', 'PUT')
+  await replace(changed + pretty)
+  await format('Raw')
+  assert.equal(await text(), changed + json)
+
+  await tab('Body')
+  const mixed = '<p title="a > b"> x <b/> &amp; <![CDATA[<c/>]]></p>'
+  const xml = '<doc>' + mixed + '<item>42</item></doc>'
+  await replace(xml)
+  await format('XML')
+  const indented = '<doc>\n  ' + mixed + '\n  <item>42</item>\n</doc>'
+  assert.equal(await text(), indented)
+  await replace(indented.replace('42', '43'))
+  await format('Raw')
+  assert.equal(await text(), indented.replace('42', '43'))
+  for (const [name, invalid] of [['XML', '<doc>'], ['JSON', '{"a":']]) {
+    await replace(invalid)
+    await format(name)
+    assert.ok(await run("!!q('.body-format [role=alert]')"))
+    assert.equal(await text(), invalid)
+    assert.ok(await run(`{
+      const alert = q('.body-format [role=alert]')
+      const original = alert.textContent
+      alert.textContent = 'Invalid input at ' + 'Moonrise'.repeat(25)
+      const fits = alert.scrollWidth <= alert.clientWidth + 1 && alert.scrollHeight <= alert.clientHeight + 1 &&
+        alert.getBoundingClientRect().bottom <= q('.rp-editor textarea.textarea').getBoundingClientRect().top + 1
+      alert.textContent = original
+      return fits
+    }`), 'Long inline errors should wrap above the editor')
+  }
+  await click('[title="Open multipart/form-data builder"]')
+  await checkField(run, '.mp-part [aria-label="Filename"]', 'upload.txt')
+  await checkField(run, '.mp-part [aria-label="Content type"]', 'text/plain')
+  await replace(json)
+  await format('JSON')
+  assert.equal(await text(), pretty)
+  console.log('PASS body formats, search, header-only edits, mixed XML, invalid input and multipart text')
+  const urlField = '.rp-target [aria-label="URL"]'
+  const longUrl = 'https://observatory.invalid/' + 'programme'.repeat(12)
+  await click(urlField)
+  await run('active.select()')
+  await wc.insertText(longUrl)
+  await checkField(run, urlField, longUrl)
+  assert.ok(await run("q('.rp-editor').clientHeight >= 100"), 'Editor should stay usable under a long URL')
+  console.log('PASS long form values, multipart fields and editor height')
 }

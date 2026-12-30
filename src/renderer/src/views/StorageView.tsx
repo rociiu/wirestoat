@@ -1,3 +1,4 @@
+import { WrappingInput } from '@/components/WrappingInput'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CookieInfo, DomStorageSnapshot, ExtendedStorageSnapshot, StorageItem } from '@shared/types'
 import { findJwt } from '@shared/jwt'
@@ -27,12 +28,13 @@ function EditableValue({ value, onCommit }: { value: string; onCommit: (v: strin
     else setDraft(value)
   }
   return (
-    <input
+    <WrappingInput
       className="input mono ev-input"
+      aria-label="Edit value"
       value={draft}
       autoFocus
       spellCheck={false}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={setDraft}
       onBlur={() => done(true)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') done(true)
@@ -80,7 +82,7 @@ function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId:
             <td>{c.secure ? '✓' : ''}</td>
             <td>{c.httpOnly ? '✓' : ''}</td>
             <td>{c.sameSite || '—'}</td>
-            <td className="mono">{c.expires ? new Date(c.expires).toISOString().replace('T', ' ').slice(0, 19) : 'Session'}</td>
+            <td className="mono compact">{c.expires ? new Date(c.expires).toISOString().replace('T', ' ').slice(0, 19) : 'Session'}</td>
             <td>
               <ValueActions
                 value={c.value}
@@ -104,7 +106,7 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
       {items.length === 0 ? (
         <div className="panel-empty" style={{ minHeight: 100 }}>{kind === 'local' ? 'Local' : 'Session'} storage has no matching items.</div>
       ) : (
-        <table className="grid selectable">
+        <table className="grid selectable items">
           <thead><tr><th>Key</th><th>Value</th><th /></tr></thead>
           <tbody>
             {items.map((it) => (
@@ -137,8 +139,8 @@ function ItemTable({ items, kind, tabId, reload }: { items: StorageItem[]; kind:
             .then(() => (setKey(''), setValue(''), reload()), (err) => notify(ipcMessage(err), 'error'))
         }}
       >
-        <input className="input mono" placeholder="key" value={key} onChange={(e) => setKey(e.target.value)} spellCheck={false} />
-        <input className="input mono grow" placeholder="value" value={value} onChange={(e) => setValue(e.target.value)} spellCheck={false} />
+        <WrappingInput className="input mono" aria-label="Storage key" placeholder="key" value={key} onChange={(text) => setKey(text)} spellCheck={false} />
+        <WrappingInput className="input mono grow" aria-label="Storage value" placeholder="value" value={value} onChange={(text) => setValue(text)} spellCheck={false} />
         <button className="btn sm" type="submit" disabled={!key}>Add</button>
       </form>
     </>
@@ -288,7 +290,7 @@ export function StorageView({ lead }: { lead?: ReactNode }) {
                   <div className="mlist">
                     {c.urls.map((u) => (
                       <div className="mrow" key={u}>
-                        <span className="mono small grow ellipsis">{u}</span>
+                        <span className="mlabel mono">{u}</span>
                         <button className="btn xs ghost" onClick={() => copyText(u, 'URL copied')}>Copy</button>
                       </div>
                     ))}

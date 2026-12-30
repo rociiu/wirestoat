@@ -6,6 +6,7 @@ import { useUi } from '@/store'
 import { useNotes } from '@/notesStore'
 import { ipcMessage } from '@/replayStore'
 import { useOverlay } from '@/components/Menu'
+import { WrappingInput } from '@/components/WrappingInput'
 
 const NEW = '__new__'
 
@@ -57,12 +58,12 @@ export function AddToNoteDialog({ link, suggestedTitle }: { link: NoteLinkInput;
           <label className="set-row">
             <input type="radio" name="note-target" checked={target === NEW} onChange={() => setTarget(NEW)} />
             <span className="nowrap">New note</span>
-            <input className="input grow" value={title} onChange={(e) => setTitle(e.target.value)} onFocus={() => setTarget(NEW)} spellCheck={false} data-initial-focus aria-label="Note title" />
+            <WrappingInput data-initial-focus className="input grow" value={title} onChange={setTitle} onFocus={() => setTarget(NEW)} spellCheck={false} aria-label="Note title" />
           </label>
           {notes.map((n) => (
             <label key={n.id} className="set-row">
               <input type="radio" name="note-target" checked={target === n.id} onChange={() => setTarget(n.id)} />
-              <span className="grow ellipsis">{n.title}</span>
+              <span className="grow">{n.title}</span>
               <span className="muted small">{n.links.length}</span>
             </label>
           ))}

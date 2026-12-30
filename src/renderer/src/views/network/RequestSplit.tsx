@@ -121,8 +121,11 @@ export function RequestSplit({ requests, pageHost, all, emptyText }: { requests:
   const startDrag = (e: React.PointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId)
     const start = sideBySide ? e.clientX : e.clientY
-    const startSize = inspectorSize
-    const max = sideBySide ? window.innerWidth - 320 : window.innerHeight - 260
+    // A saved size may be clamped after resizing the window or docking the browser.
+    const drawer = e.currentTarget.nextElementSibling!.getBoundingClientRect()
+    const split = e.currentTarget.parentElement!.getBoundingClientRect()
+    const startSize = sideBySide ? drawer.width : drawer.height
+    const max = sideBySide ? split.width - 400 : split.height - 90
     const move = (ev: PointerEvent) => setInspectorSize(Math.max(sideBySide ? 280 : 120, Math.min(max, startSize + (start - (sideBySide ? ev.clientX : ev.clientY)))))
     const up = () => {
       window.removeEventListener('pointermove', move)

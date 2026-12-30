@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Note } from '@shared/types'
 import { noteLinkLabel } from '@shared/notebook'
@@ -6,6 +6,7 @@ import { useNotes } from '@/notesStore'
 import { openNoteLink } from '@/lib/noteLinks'
 import { useUi } from '@/store'
 import { Icon } from '@/components/Icon'
+import { WrappingInput } from '@/components/WrappingInput'
 
 /** Notes: free-form investigation notes, each linking the objects it refers to. */
 export function NotesView() {
@@ -16,9 +17,23 @@ export function NotesView() {
 function ProjectNotes() {
   const { notes, selectedId, create, update, removeLink } = useNotes()
   const [filter, setFilter] = useState('')
-  const title = useRef<HTMLInputElement>(null)
+  const title = useRef<HTMLTextAreaElement>(null)
+  const [newTitleId, setNewTitleId] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
   const note = notes.find((n) => n.id === selectedId)
+
+  // Keep the original single-line editor's caret position on keyboard focus.
+  useLayoutEffect(() => {
+    const field = title.current
+    if (field) field.setSelectionRange(field.value.length, field.value.length)
+  }, [selectedId])
+
+  // Wait for the created note's editor to mount before selecting its title.
+  useLayoutEffect(() => {
+    if (!newTitleId) return
+    if (newTitleId === selectedId) title.current?.select()
+    setNewTitleId(null)
+  }, [newTitleId, selectedId])
 
   useLayoutEffect(() => {
     if (!notes.length) setFilter('')
@@ -28,9 +43,7 @@ function ProjectNotes() {
     try {
       const created = await create('Untitled note')
       setFilter('')
-      requestAnimationFrame(() => {
-        if (useNotes.getState().selectedId === created.id) title.current?.select()
-      })
+      setNewTitleId(created.id)
     } catch {
       useUi.getState().notify('Could not create the note. Try again.', 'error')
     }
@@ -64,7 +77,7 @@ function ProjectNotes() {
         {note ? (
           <>
             <div className="note-head">
-              <input ref={title} className="note-title" placeholder="Untitled note" value={note.title} spellCheck={false} onChange={(e) => update(note.id, { title: e.target.value })} aria-label="Note title" />
+              <WrappingInput ref={title} className="note-title" placeholder="Untitled note" value={note.title} spellCheck={false} onChange={(title) => update(note.id, { title })} aria-label="Note title" />
               <DeleteNote key={note.id} id={note.id} />
             </div>
             <textarea
@@ -104,8 +117,8 @@ function ProjectNotes() {
   )
 }
 
-// Both densities fit a single title and metadata line in this height.
-const ROW_HEIGHT = 57
+// Estimate until the virtualizer measures the wrapped title.
+const ESTIMATED_ROW_HEIGHT = 57
 
 function NoteList({ notes, selectedId, filter, clear }: {
   notes: Note[]
@@ -132,8 +145,9 @@ function NoteList({ notes, selectedId, filter, clear }: {
   const selectedIndex = shown.findIndex(n => n.id === selectedId)
   const rows = useVirtualizer({
     count: shown.length,
+    getItemKey: useCallback((index: number) => shown[index].id, [shown]),
     getScrollElement: () => list.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: () => ESTIMATED_ROW_HEIGHT,
     overscan: 5
   })
 
@@ -157,9 +171,11 @@ function NoteList({ notes, selectedId, filter, clear }: {
           return (
             <button key={n.id} aria-current={n.id === selectedId || undefined}
               className={`nl-item${n.id === selectedId ? ' on' : ''}`}
-              style={{ position: 'absolute', top: row.start, height: row.size }}
+              data-index={row.index}
+              ref={rows.measureElement}
+              style={{ position: 'absolute', top: row.start }}
               onClick={() => select(n.id)}>
-              <span className="nl-title" title={n.title}>{n.title || 'Untitled note'}</span>
+              <span className="nl-title" aria-description={n.title}>{n.title || 'Untitled note'}</span>
               <span className="nl-meta muted small">{n.links.length ? `${n.links.length} linked` : 'no links'} · {new Date(n.updatedAt).toLocaleDateString()}</span>
             </button>
           )

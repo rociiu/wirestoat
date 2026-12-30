@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { usePopupPosition } from '@/lib/usePopupPosition'
 import { decodings, isDecodable, type DecodeResult } from '@shared/decode'
 import { useUi } from '@/store'
 import { useNet } from '@/netStore'
@@ -72,19 +73,8 @@ export function DecodePopover() {
 }
 
 function Popover({ pop, result, setResult, close }: { pop: Pop; result: DecodeResult | null; setResult: (r: DecodeResult | null) => void; close: () => void }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState({ left: pop.x, top: pop.y })
+  const ref = usePopupPosition(pop.x, pop.y, 'center')
   useOverlay(true)
-
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const r = el.getBoundingClientRect()
-    setPos({
-      left: Math.max(8, Math.min(pop.x - r.width / 2, window.innerWidth - r.width - 8)),
-      top: Math.max(8, Math.min(pop.y, window.innerHeight - r.height - 8))
-    })
-  }, [pop, result])
 
   const pick = (o: DecodeResult) => {
     if (o.kind === 'jwt') return close(), sendToDecoder(pop.text)
@@ -97,7 +87,7 @@ function Popover({ pop, result, setResult, close }: { pop: Pop; result: DecodeRe
   }
 
   return createPortal(
-    <div className="decode-pop" ref={ref} style={{ left: pos.left, top: pos.top }} role="dialog" aria-label="Decode selection">
+    <div className="decode-pop" ref={ref} role="dialog" aria-label="Decode selection">
       <div className="dp-actions">
         {pop.options.map((o) => (
           <button key={o.kind} className={`dp-btn${result?.kind === o.kind ? ' on' : ''}`} onClick={() => pick(o)}>

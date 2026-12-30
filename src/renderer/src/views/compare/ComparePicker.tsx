@@ -31,7 +31,7 @@ export function ComparePicker() {
   if (!from) return null
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="dialog" style={{ width: 460 }} ref={modalFocus} role="dialog" aria-modal="true" aria-label="Compare with">
+      <div className="dialog compare-picker" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Compare with">
         <h2>Compare with…</h2>
         <p className="muted small" style={{ margin: '0 0 8px' }}>A: {describeSource(from)}</p>
         <input className="input full" placeholder="Filter responses…" value={filter} onChange={(e) => setFilter(e.target.value)} data-initial-focus onKeyDown={(e) => e.key === 'Escape' && close()} />

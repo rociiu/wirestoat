@@ -6,6 +6,7 @@ import { useUi } from '@/store'
 import { useNotebook } from '@/notebookStore'
 import { ipcMessage } from '@/replayStore'
 import { useOverlay } from '@/components/Menu'
+import { WrappingInput } from '@/components/WrappingInput'
 import { StatusPill } from './NotebookView'
 
 const NEW = '__new__'
@@ -65,20 +66,19 @@ export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: Evi
           <label className="set-row">
             <input type="radio" name="target" checked={target === NEW} onChange={() => setTarget(NEW)} />
             <span className="nowrap">New finding</span>
-            <input
+            <WrappingInput data-initial-focus
               className="input grow"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={setTitle}
               onFocus={() => setTarget(NEW)}
               spellCheck={false}
-              data-initial-focus
               aria-label="Finding title"
             />
           </label>
           {findings.map((f) => (
             <label key={f.id} className="set-row">
               <input type="radio" name="target" checked={target === f.id} onChange={() => setTarget(f.id)} />
-              <span className="grow ellipsis">{f.title}</span>
+              <span className="grow">{f.title}</span>
               <StatusPill status={f.status} />
               <span className="muted small">{f.evidence.length}</span>
             </label>

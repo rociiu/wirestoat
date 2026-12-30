@@ -1,3 +1,4 @@
+import { WrappingInput } from '@/components/WrappingInput'
 import { useEffect, useState } from 'react'
 import { useRules } from '@/rulesStore'
 import { randomId } from '@/lib/id'
@@ -69,7 +70,7 @@ export function RulesEditor() {
                   onChange={(e) => patch(i, (x) => ({ ...x, enabled: e.target.checked }))}
                   aria-label="Enabled"
                 />
-                <input className="input" value={r.name} spellCheck={false} onChange={(e) => patch(i, (x) => ({ ...x, name: e.target.value }))} />
+                <WrappingInput className="input" value={r.name} spellCheck={false} onChange={(text) => patch(i, (x) => ({ ...x, name: text }))} />
                 <label
                   className="check-sm"
                   title={
@@ -92,19 +93,19 @@ export function RulesEditor() {
               </div>
               <div className="rule-match">
                 <span className="muted small">If</span>
-                <input
+                <WrappingInput
                   className="input mono"
                   placeholder="host  *.example.com"
                   value={r.match.host}
                   spellCheck={false}
-                  onChange={(e) => patch(i, (x) => ({ ...x, match: { ...x.match, host: e.target.value } }))}
+                  onChange={(text) => patch(i, (x) => ({ ...x, match: { ...x.match, host: text } }))}
                 />
-                <input
+                <WrappingInput
                   className="input mono"
                   placeholder="path contains  /api/"
                   value={r.match.pathContains}
                   spellCheck={false}
-                  onChange={(e) => patch(i, (x) => ({ ...x, match: { ...x.match, pathContains: e.target.value } }))}
+                  onChange={(text) => patch(i, (x) => ({ ...x, match: { ...x.match, pathContains: text } }))}
                 />
                 <select
                   className="select sm"

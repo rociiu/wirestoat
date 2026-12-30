@@ -62,7 +62,7 @@ export function StartScreen() {
                   key={s.id}
                   className={`btn sm${s.id === activeIdentity?.id ? ' active' : ''}`}
                   onClick={() => actions.setTabIdentity(s.id)}
-                  title={`Switch this tab to ${s.name}`}
+                  aria-description={`Switch this tab to ${s.name}`}
                 >
                   <span className="dot" style={{ background: s.color, width: 7, height: 7 }} />
                   {s.name}

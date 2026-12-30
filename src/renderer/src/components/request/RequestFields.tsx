@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { WrappingInput } from '@/components/WrappingInput'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Header, ReplayRequestSnapshot } from '@shared/types'
 import { buildCookieHeader, buildQueryString, formatRawRequest, getHeader, getHeaders, paramsOf, parseCookieHeader, parseRawRequest, setHeader, withParams } from '@shared/http'
 import { utf8Base64 } from '@shared/intercept'
@@ -15,6 +16,7 @@ import { randomId } from '@/lib/id'
 import { findTextMatches } from '@/lib/highlight'
 import { Icon } from '@/components/Icon'
 import { PairTable } from '../../views/replay/PairTable'
+import { PartTextEditor, useBodyFormat } from './useBodyFormat'
 
 export type RequestTab = 'params' | 'headers' | 'cookies' | 'body' | 'multipart' | 'graphql' | 'auth' | 'raw'
 
@@ -244,7 +246,9 @@ export function RequestFields({
   const rawTaRef = useRef<HTMLTextAreaElement>(null)
   const findInputRef = useRef<HTMLInputElement>(null)
 
-  const searchableText = tab === 'raw' ? raw : tab === 'body' ? value.body : ''
+  const editor = useBodyFormat(tab === 'raw' ? raw : tab === 'body' ? value.body : '', `${resetKey}:${tab}`, tab === 'raw')
+  // Textarea selection offsets count CRLF as a single newline.
+  const searchableText = findOpen ? editor.text.replace(/\r\n?/g, '\n') : ''
   const findRes = useMemo(
     () => (findOpen && findQuery && (tab === 'raw' || tab === 'body') ? findTextMatches(searchableText, findQuery, { regex: findRegex, caseSensitive: findCase }) : { ranges: [] }),
     [findOpen, findQuery, findRegex, findCase, searchableText, tab]
@@ -280,11 +284,12 @@ export function RequestFields({
 
   const openEditorFind = () => {
     setFindOpen(true)
-    requestAnimationFrame(() => {
-      findInputRef.current?.focus()
-      findInputRef.current?.select()
-    })
+    findInputRef.current?.select()
   }
+
+  useLayoutEffect(() => {
+    if (findOpen) findInputRef.current?.select()
+  }, [findOpen])
 
   const canFindInEditorRef = useRef(false)
   canFindInEditorRef.current = tab === 'body' || tab === 'raw'
@@ -294,11 +299,7 @@ export function RequestFields({
     const onOpen = (e: Event) => {
       if (!canFindInEditorRef.current) return
       e.preventDefault()
-      setFindOpen(true)
-      requestAnimationFrame(() => {
-        findInputRef.current?.focus()
-        findInputRef.current?.select()
-      })
+      openEditorFind()
     }
     el.addEventListener('wirestoat:open-find', onOpen)
     return () => el.removeEventListener('wirestoat:open-find', onOpen)
@@ -355,7 +356,8 @@ export function RequestFields({
             ref={findInputRef}
             className="input xs mono grow"
             value={findQuery}
-            placeholder={`Find in ${tab}… (Enter to select match)`}
+            placeholder={`Find in ${tab}…`}
+            title="Enter to select the next match, Shift+Enter for the previous match"
             spellCheck={false}
             onChange={(e) => (setFindQuery(e.target.value), setFindIndex(0))}
             onKeyDown={(e) => {
@@ -400,6 +402,7 @@ export function RequestFields({
         </div>
       )}
       <div className="rp-editor">
+        {(tab === 'body' || tab === 'raw') && !value.bodyBase64 && editor.controls}
         {tab === 'params' && (
           <PairTable
             rows={paramRows}
@@ -447,7 +450,7 @@ export function RequestFields({
               <textarea
                 ref={bodyTaRef}
                 className="textarea full-area"
-                value={value.body}
+                value={editor.text}
                 spellCheck={false}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
@@ -456,7 +459,7 @@ export function RequestFields({
                     openEditorFind()
                   }
                 }}
-                onChange={(e) => update({ body: e.target.value, bodyBase64: undefined })}
+                onChange={(e) => update({ body: editor.edit(e.target.value), bodyBase64: undefined })}
                 placeholder="Request body"
               />
             )}
@@ -487,29 +490,29 @@ export function RequestFields({
               {mpParts.map((p, idx) => (
                 <div className="mp-part" key={p.id}>
                   <div className="rule-action">
-                    <input
+                    <WrappingInput
                       className="input sm mono"
-                      style={{ width: 120 }}
+                      aria-label="Field name"
                       value={p.name}
                       placeholder="field name"
                       spellCheck={false}
-                      onChange={(e) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, name: e.target.value } : x)))}
+                      onChange={(text) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, name: text } : x)))}
                     />
-                    <input
+                    <WrappingInput
                       className="input sm mono"
-                      style={{ width: 130 }}
+                      aria-label="Filename"
                       value={p.filename ?? ''}
                       placeholder="filename (opt)"
                       spellCheck={false}
-                      onChange={(e) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, filename: e.target.value || undefined } : x)))}
+                      onChange={(text) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, filename: text || undefined } : x)))}
                     />
-                    <input
+                    <WrappingInput
                       className="input sm mono"
-                      style={{ width: 145 }}
+                      aria-label="Content type"
                       value={p.contentType ?? ''}
                       placeholder="Content-Type (opt)"
                       spellCheck={false}
-                      onChange={(e) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, contentType: e.target.value || undefined } : x)))}
+                      onChange={(text) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, contentType: text || undefined } : x)))}
                     />
                     <button className="btn xs" onClick={() => void attachMultipartFile(idx)} title="Attach local file bytes to this part">
                       File…
@@ -529,13 +532,9 @@ export function RequestFields({
                       </button>
                     </div>
                   ) : (
-                    <textarea
-                      className="textarea mono"
-                      rows={2}
+                    <PartTextEditor
                       value={p.value}
-                      placeholder="Part content…"
-                      spellCheck={false}
-                      onChange={(e) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, value: e.target.value, base64: undefined } : x)))}
+                      onChange={(text) => commitMultipart(mpParts.map((x, j) => (j === idx ? { ...x, value: text, base64: undefined } : x)))}
                     />
                   )}
                 </div>
@@ -610,7 +609,7 @@ export function RequestFields({
           <textarea
             ref={rawTaRef}
             className="textarea full-area"
-            value={raw}
+            value={editor.text}
             spellCheck={false}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
@@ -621,8 +620,9 @@ export function RequestFields({
             }}
             onChange={(e) => {
               rawLocalEditRef.current = true
-              setRaw(e.target.value)
-              const parsed = parseRawRequest(e.target.value, value.url, value.target ? { preserveTarget: value.target } : undefined)
+              const text = editor.edit(e.target.value)
+              setRaw(text)
+              const parsed = parseRawRequest(text, value.url, value.target ? { preserveTarget: value.target } : undefined)
               onChange({
                 ...parsed,
                 ...(value.target ? { target: value.target } : {}),

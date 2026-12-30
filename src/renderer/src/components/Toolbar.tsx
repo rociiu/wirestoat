@@ -154,7 +154,7 @@ function IdentityChip() {
         title="Identity: an isolated browser profile with its own cookies, storage and cache"
       >
         <span className="dot" style={{ background: identity.color }} />
-        <span>{identity.name}</span>
+        <span title={identity.name}>{identity.name}</span>
         <Icon name="chevron" size={12} />
       </button>
       {menu.node(items)}

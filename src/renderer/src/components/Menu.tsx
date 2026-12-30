@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { usePopupPosition } from '@/lib/usePopupPosition'
 import { useUi } from '@/store'
 
 export type MenuItem =
@@ -29,19 +30,8 @@ export function Menu({
   onClose: () => void
   overlay?: boolean
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState({ left: x, top: y })
+  const ref = usePopupPosition(x, y, 'left')
   useOverlay(overlay)
-
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const r = el.getBoundingClientRect()
-    setPos({
-      left: Math.max(6, Math.min(x, window.innerWidth - r.width - 6)),
-      top: Math.max(6, Math.min(y, window.innerHeight - r.height - 6))
-    })
-  }, [x, y, items.length])
 
   useLayoutEffect(() => {
     const opener = document.activeElement
@@ -92,7 +82,7 @@ export function Menu({
   return createPortal(
     <>
       <div className="overlay-backdrop" onMouseDown={onClose} onContextMenu={(e) => (e.preventDefault(), onClose())} />
-      <div className="menu" ref={ref} style={pos} role="menu" tabIndex={-1}>
+      <div className="menu" ref={ref} role="menu" tabIndex={-1}>
         {items.map((it, i) => {
           if ('separator' in it && it.separator) return <div className="sep" key={i} />
           if ('heading' in it && it.heading) return <div className="heading" key={i}>{it.heading}</div>
@@ -109,7 +99,7 @@ export function Menu({
                 item.onClick()
               }}
             >
-              <span className="menu-label" title={item.label.trim()}>{item.label}</span>
+              <span className="menu-label" aria-description={item.label.trim()}>{item.label}</span>
               {item.hint && <span className="hint">{item.hint}</span>}
             </button>
           )
