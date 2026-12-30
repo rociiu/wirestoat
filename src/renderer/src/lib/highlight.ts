@@ -13,7 +13,7 @@ hljs.registerLanguage('css', css)
 hljs.registerLanguage('graphql', graphql)
 
 /** Beyond this size highlighting is skipped: it costs more than it is worth. */
-const MAX_HIGHLIGHT = 300_000
+export const MAX_HIGHLIGHT = 300_000
 
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)

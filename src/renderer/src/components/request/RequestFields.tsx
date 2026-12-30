@@ -14,6 +14,7 @@ import { useUi } from '@/store'
 import { ipcMessage } from '@/lib/ipcError'
 import { randomId } from '@/lib/id'
 import { findTextMatches } from '@/lib/highlight'
+import { StructuredView } from '@/components/StructuredView'
 import { Icon } from '@/components/Icon'
 import { PairTable } from '../../views/replay/PairTable'
 import { PartTextEditor, useBodyFormat } from './useBodyFormat'
@@ -106,7 +107,7 @@ function AuthEditor({ value, onChange, resetKey }: { value: ReplayRequestSnapsho
             JWT · alg {String((jwt.header as { alg?: unknown } | null)?.alg ?? '?')}
             {jwt.times.find((t) => t.claim === 'exp') ? ` · expires ${jwt.times.find((t) => t.claim === 'exp')!.relative}` : ''}
           </div>
-          <pre className="code selectable">{JSON.stringify(jwt.payload, null, 2)}</pre>
+          <StructuredView lang="json" text={JSON.stringify(jwt.payload, null, 2)} />
         </div>
       )}
       <div className="muted small">Edits the Authorization header. Cookies are on the Cookies tab.</div>

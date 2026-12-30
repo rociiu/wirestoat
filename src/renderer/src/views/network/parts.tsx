@@ -3,6 +3,8 @@ import { detectLanguage, extractGraphql, prettify, type Language } from '@shared
 import { parseQueryString } from '@shared/http'
 import { formatHexDump, sandboxHtmlPreview } from '@shared/multipart'
 import { findTextMatches } from '@/lib/highlight'
+import { formatBodyText } from '@/components/request/bodyFormat'
+import { StructuredView } from '@/components/StructuredView'
 import { CodeView } from '@/components/CodeView'
 import { copyText } from '@/lib/clipboard'
 import { Icon } from '@/components/Icon'
@@ -63,6 +65,16 @@ export function BodyView({
   const [extraMode, setExtraMode] = useState<'hex' | 'render' | null>(null)
   const mode: BodyViewMode = extraMode === 'render' && !isHtml ? (pretty ? 'pretty' : 'raw') : (extraMode ?? (pretty ? 'pretty' : 'raw'))
 
+  const xml = useMemo(() => {
+    if (mode !== 'pretty' || lang !== 'xml' || isHtml || isForm) return null
+    try {
+      return formatBodyText(text, 'xml')
+    } catch {
+      // Incomplete captures and unsupported XML remain readable as source.
+      return null
+    }
+  }, [mode, lang, isHtml, isForm, text])
+
   const shown = useMemo(() => {
     if (mode === 'hex') {
       const hexRes = bodyBase64 ? formatHexDump(bodyBase64, { base64: true }) : formatHexDump(text)
@@ -70,8 +82,9 @@ export function BodyView({
     }
     if (!pretty || mode === 'raw') return text
     if (isForm) return parseQueryString(text).map(([k, v]) => `${k}: ${v}`).join('\n')
+    if (lang === 'xml' && !isHtml) return xml ?? text
     return prettify(text, lang)
-  }, [text, bodyBase64, pretty, mode, lang, isForm])
+  }, [text, bodyBase64, pretty, mode, lang, isForm, isHtml, xml])
   const gql = useMemo(() => (mode === 'pretty' && lang === 'json' ? extractGraphql(text) : null), [mode, lang, text])
   const previewDoc = useMemo(() => (mode === 'render' && isHtml ? sandboxHtmlPreview(text) : ''), [mode, isHtml, text])
 
@@ -220,14 +233,18 @@ export function BodyView({
         />
       ) : (
         <>
-          <CodeView text={shown} lang={mode === 'hex' || (isForm && pretty) ? 'plain' : lang} matchRanges={findOpen ? matchRes.ranges : undefined} activeMatch={safeIdx} />
+          {mode === 'pretty' && !isForm && (lang === 'json' || xml !== null) ? (
+            <StructuredView lang={lang === 'json' ? 'json' : 'xml'} text={shown} matchRanges={matchRes.ranges} activeMatch={safeIdx} />
+          ) : (
+            <CodeView text={shown} lang={mode === 'hex' || (isForm && pretty) ? 'plain' : lang} matchRanges={findOpen ? matchRes.ranges : undefined} activeMatch={safeIdx} />
+          )}
           {gql && (
             <div className="gql">
               <div className="body-bar">
                 <span className="muted">GraphQL{gql.operationName ? ` · ${gql.operationName}` : ''}</span>
               </div>
               <CodeView text={gql.query} lang="graphql" />
-              {gql.variables && <CodeView text={gql.variables} lang="json" />}
+              {gql.variables && <StructuredView lang="json" text={gql.variables} />}
             </div>
           )}
         </>

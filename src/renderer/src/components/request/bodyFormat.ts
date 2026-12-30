@@ -13,6 +13,8 @@ export function splitEditorText(text: string, fullRequest: boolean) {
   return { head: text.slice(0, start), body: text.slice(start) }
 }
 
+export const XML_TOKENS = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(?:[^"'>]|"[^"]*"|'[^']*')*>|[^<]+/g
+
 // Validate with the browser, but indent the original tokens. Serializing the DOM would
 // rewrite entities, namespace declarations, quotes, and empty elements.
 function indentXml(text: string): string {
@@ -22,11 +24,10 @@ function indentXml(text: string): string {
     throw new Error('Invalid XML. Check the body and try again.')
   }
 
-  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(?:[^"'>]|"[^"]*"|'[^']*')*>|[^<]+/g
   const stack: Array<{ start: number; line: number; inline: boolean }> = []
   const lines: string[] = []
   let size = text.length
-  for (const match of text.matchAll(tokens)) {
+  for (const match of text.matchAll(XML_TOKENS)) {
     const token = match[0]
     const parent = stack.at(-1)
     if (!token.startsWith('<') || token.startsWith('<![CDATA[')) {
