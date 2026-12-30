@@ -24,6 +24,7 @@
   overflow: auto;
 }
 .mrow {
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -37,7 +38,6 @@
 }
 .mrow.selected {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .mlabel {
   flex: 1;
@@ -106,6 +106,7 @@
 
 /* endpoints */
 .ep-host {
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -197,6 +198,7 @@
   overflow: auto;
 }
 .ws-msg {
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -209,7 +211,6 @@
 }
 .ws-msg.selected {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .ws-dir {
   font-weight: 700;
@@ -344,11 +345,10 @@
   min-height: 24px;
   overflow-wrap: anywhere;
   padding-right: 10px;
-  cursor: default;
   color: var(--text-muted);
   font-size: 12px;
 }
-.mlist.sitemap .sm-branch:hover {
+.mlist.sitemap .sm-branch.clickable:hover {
   background: var(--bg-hover);
 }
 .mlist.sitemap .chev-spacer {

@@ -115,7 +115,16 @@ textarea {
   color: inherit;
 }
 
-button {
+button:enabled,
+select:enabled,
+input:is([type="checkbox"], [type="radio"]):enabled,
+label:has(input:is([type="checkbox"], [type="radio"]):enabled),
+.clickable {
+  cursor: pointer;
+}
+
+/* Disabled controls can sit inside a clickable row. */
+:is(button, input, select, textarea):disabled {
   cursor: default;
 }
 

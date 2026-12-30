@@ -71,9 +71,12 @@
 .grid tr:hover {
   background: var(--bg-hover);
 }
+.storage-view .mrow {
+  cursor: default;
+}
 .ev {
   display: block;
-  cursor: text;
+  cursor: pointer;
 }
 .ev:hover {
   color: var(--text-strong);

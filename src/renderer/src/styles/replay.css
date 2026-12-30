@@ -24,6 +24,7 @@
   flex: none;
 }
 .rp-tab {
+  cursor: pointer;
   display: flex;
   max-width: 100%;
   align-items: center;
@@ -35,6 +36,9 @@
   border-bottom: 0;
   color: var(--text-muted);
   flex: none;
+}
+.rp-tab:not(.on) .rp-name {
+  cursor: pointer;
 }
 .rp-tab.on {
   background: var(--bg-elev);
@@ -223,6 +227,7 @@
   overflow: auto;
 }
 .attempt {
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -237,7 +242,6 @@
 }
 .attempt.selected {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .attempt input {
   margin: 0;
@@ -301,9 +305,6 @@
   margin: 0 0 12px;
   line-height: 1.55;
 }
-.ra-row {
-  cursor: default;
-}
 .ra-name {
   color: var(--text-strong);
   max-width: 35%;
@@ -345,15 +346,14 @@
 .id-matrix td {
   padding: 3px 10px;
 }
-.id-matrix tr {
-  cursor: default;
+.id-matrix tbody tr {
+  cursor: pointer;
 }
-.id-matrix tr:hover {
+.id-matrix tbody tr:hover {
   background: var(--bg-hover);
 }
 .id-matrix tr.selected {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .id-matrix .im-who {
   display: flex;
@@ -608,6 +608,9 @@
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
+}
+.in-table tbody td:has(> input[type="checkbox"]) {
+  cursor: default;
 }
 .in-table tbody tr {
   cursor: pointer;

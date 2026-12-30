@@ -82,7 +82,7 @@ export function SitesView() {
         <div className="empty">No sites yet. Browse a target and every host it talks to appears here.</div>
       ) : (
         <div className="table-wrap">
-          <table className="data-table">
+          <table className="data-table clickable-rows">
             <thead>
               <tr>
                 <th>Site</th>

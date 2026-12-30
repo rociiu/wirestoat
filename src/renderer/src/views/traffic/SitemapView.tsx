@@ -55,7 +55,7 @@ function TreeNode({ siteHost, node, depth, selectedKey, onSelect, collapsed, tog
   return (
     <>
       {node.path !== '' && (hasChildren || node.endpoints.length !== 1) && (
-        <div className="sm-branch" style={{ paddingLeft: 6 + depth * 14 }} onClick={() => hasChildren && toggle(nodeKey)}>
+        <div className={hasChildren ? 'sm-branch clickable' : 'sm-branch'} style={{ paddingLeft: 6 + depth * 14 }} onClick={() => hasChildren && toggle(nodeKey)}>
           {hasChildren ? (
             <span className={`chev${open ? '' : ' closed'}`}><Icon name="chevron" size={11} /></span>
           ) : (

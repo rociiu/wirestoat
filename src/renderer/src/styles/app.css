@@ -78,10 +78,6 @@
   color: inherit;
   border: 0;
 }
-.tab button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
 .tab {
   display: flex;
   align-items: center;
@@ -207,7 +203,7 @@
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.address:focus-within {
+:where(:root:not([data-pointer-focus])) .address:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
@@ -310,9 +306,6 @@
   min-height: 0;
   min-width: 0;
   position: relative;
-}
-.scope-badge {
-  cursor: pointer;
 }
 .scope-badge:hover {
   filter: brightness(1.25);
@@ -417,7 +410,6 @@
   gap: 6px;
 }
 .bl-chips .btn.active {
-  border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--text-strong);
 }
@@ -806,7 +798,7 @@ textarea.input {
 }
 .btn.primary {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: transparent;
   color: #0b0e16;
   font-weight: 600;
 }
@@ -883,9 +875,7 @@ select.select option {
 }
 select.select option:checked { color: var(--accent-strong) }
 select.select option:is(:hover, :focus-visible) { background: var(--accent-soft) }
-.input:focus,
-.select:focus,
-.textarea:focus {
+:where(:root:not([data-pointer-focus])) :is(.input, .select, .textarea):focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
@@ -1483,14 +1473,13 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
   height: auto;
   min-height: 24px;
   padding-block: 2px;
-  border-color: rgba(108, 141, 255, 0.45);
+  background: var(--accent-soft);
 }
 .tb-select.warn {
   color: var(--warn);
 }
 .tb-toggle.on {
   background: var(--accent-soft);
-  border-color: rgba(108, 141, 255, 0.45);
   color: var(--text-strong);
 }
 .topbar .seg {
@@ -1519,7 +1508,6 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
 }
 .tb-browser-cluster .tb-toggle.on {
   background: var(--accent-soft);
-  border-color: rgba(108, 141, 255, 0.4);
 }
 .tb-browser-cluster .seg {
   border: 0;
@@ -1659,10 +1647,13 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
 .data-table .mono {
   font-family: var(--mono);
 }
-.data-table tbody tr {
+.data-table.clickable-rows tbody tr {
+  cursor: pointer;
+}
+.data-table .site-triage {
   cursor: default;
 }
-.data-table tbody tr:hover {
+.data-table.clickable-rows tbody tr:hover {
   background: var(--bg-hover);
 }
 .data-table tbody tr.selected {
@@ -1866,14 +1857,13 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
   padding: 5px 12px;
   font: 12px var(--mono);
   border-bottom: 1px solid var(--border);
-  cursor: default;
+  cursor: pointer;
 }
 .ic-list li:hover {
   background: var(--bg-hover);
 }
 .ic-list li.on {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .ic-url, .ic-meta {
   min-width: 0;
@@ -2244,7 +2234,6 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
   font-size: 11.5px;
 }
 .az-chip.on {
-  border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--text-strong);
 }
@@ -2335,9 +2324,11 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
   color: var(--text);
   font-size: 11.5px;
 }
-.az-target-tab.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+.az-target-tab.on,
+.ws-conn-strip .az-chip.on {
+  border-color: var(--border);
+  background: var(--bg-active);
+  color: var(--text-strong);
 }
 .az-detail-body {
   flex: 1;
@@ -2737,10 +2728,6 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
   color: var(--primary-ink);
   background: var(--accent-strong);
 }
-.set-nav-item:focus-visible, .welcome-actions .btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
 
 /* Shared controls and feedback */
 :root[data-theme='light'] .btn.primary:hover:enabled {
@@ -2765,6 +2752,9 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
 :root :is(button, input, select, textarea, a, [tabindex]):focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: -2px;
+}
+:root[data-pointer-focus] :focus-visible {
+  outline: none;
 }
 :root .btn:is(.primary, .danger):focus-visible {
   outline-color: currentColor;
@@ -2804,9 +2794,7 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
 }
 :is(.theme-option, .density-option)[aria-pressed=true] {
   background: var(--accent-soft);
-  border-color: var(--accent);
   color: var(--text-strong);
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .theme-preview {
   display: grid;
@@ -3004,7 +2992,7 @@ select.select option:is(:hover, :focus-visible) { background: var(--accent-soft)
   padding: 0 18px 12px;
 }
 :root .palette .pal-input input:focus-visible { outline: none }
-.pal-input:focus-within { box-shadow: inset 0 -2px var(--accent) }
+:where(:root:not([data-pointer-focus])) .pal-input:focus-within { box-shadow: inset 0 -2px var(--accent) }
 .pal-input input { min-width: 0; padding: 5px 0 }
 .pal-input input::placeholder { color: var(--text-faint) }
 .pal-item.on .pal-detail { color: var(--text-muted) }

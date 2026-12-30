@@ -361,7 +361,7 @@ function IdentitySettings() {
                   />
                 ) : (
                   <span
-                    className="grow"
+                    className="grow clickable"
                     onDoubleClick={() => {
                       setEditingId(s.id)
                       setRenameDraft(s.name)

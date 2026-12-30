@@ -406,7 +406,7 @@ export function AuthzView() {
       ) : (
         <div className="az-split">
           <div className="table-wrap az-table-wrap">
-            <table className="data-table">
+            <table className="data-table clickable-rows">
               <thead>
                 <tr>
                   <th style={{ width: 64 }}>Method</th>

@@ -23,6 +23,7 @@
   color: var(--text-faint);
 }
 .nb-item {
+  cursor: pointer;
   padding: 7px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);
 }
@@ -31,7 +32,6 @@
 }
 .nb-item.selected {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .nb-item-title {
   color: var(--text-strong);
@@ -104,7 +104,6 @@
   border-color: var(--border);
 }
 .nb-title:focus {
-  border-color: var(--accent);
   background: var(--bg-input);
 }
 .nb-fields {

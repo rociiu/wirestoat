@@ -5,7 +5,7 @@ const { join } = require('node:path')
 const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
 
-module.exports = async function checkPanelLayout({ win, wc, run, wait, click, key }) {
+module.exports = async function checkPanelLayout({ win, wc, run, wait, click, key, clickControl }) {
   const choose = async (label, selector = '.sb-item') => {
     const item = `Array.from(document.querySelectorAll('${selector}')).find(b => b.textContent.trim().startsWith('${label}'))`
     await wait('!!' + item)
@@ -114,6 +114,7 @@ module.exports = async function checkPanelLayout({ win, wc, run, wait, click, ke
       '.ps-name', '.ps-meta', '.sb-item', '.sb-item .label', '.tb-browser-cluster'])
     await checkIndicators()
     if (dock) {
+      await clickControl('.tab.active .tab-select')
       await check('Browser', ['.tabstrip', '.tabstrip-actions', '.toolbar', '.address', '.address input'])
       assert.ok(await run(`Array.from(document.querySelectorAll('.bl-chips .btn'))
         .every(el => el.scrollHeight <= el.clientHeight + 1)`), 'Wrapped launcher labels should fit their buttons')
@@ -141,6 +142,7 @@ module.exports = async function checkPanelLayout({ win, wc, run, wait, click, ke
     }`)
     assert.deepEqual(result.errors, [], 'History table at ' + width + 'px: ' + result.errors.join(', '))
     assert.ok(result.wrapped, 'Long request paths should occupy multiple lines')
+    await clickControl('.net-toolbar .seg button:nth-child(2)', '.tool-pane .seg button:nth-child(2).on')
     await choose('WebSockets', '.tool-pane .seg button')
     await choose('WS Client', '.tool-pane .seg button')
     await check('WebSocket form', ['.ws-connect-bar', '.ws-connect-bar input'])

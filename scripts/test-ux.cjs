@@ -58,6 +58,33 @@ async function check(win) {
     wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
     await delay(80)
   }
+  // Use native pointer events so Chromium applies the real focus-visible heuristics.
+  const clickControl = async (selector, selected = selector, expectedCursor = 'pointer') => {
+    await wait(`!!q('${selector}')`)
+    const cursor = await run(`getComputedStyle(q('${selector}')).cursor`)
+    assert.equal(cursor, expectedCursor, selector)
+    const point = await run(`{
+      const r = q('${selector}').getBoundingClientRect()
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
+    }`)
+    for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 })
+    await delay(160)
+    await wait(`!!q('${selected}')`)
+    assert.ok(await run(`{
+      const css = getComputedStyle(q('${selected}'))
+      const theme = getComputedStyle(document.documentElement)
+      const accents = ['--accent', '--accent-strong'].map(name => {
+        const c = document.createElement('span')
+        c.style.color = theme.getPropertyValue(name)
+        document.body.append(c)
+        const rgb = getComputedStyle(c).color
+        c.remove()
+        return rgb
+      })
+      return css.outlineStyle === 'none' && css.boxShadow === 'none' && !['Top', 'Right', 'Bottom', 'Left'].some(side =>
+        css['border' + side + 'Style'] !== 'none' && accents.includes(css['border' + side + 'Color']))
+    }`), 'Unexpected click outline or accent border on ' + selected)
+  }
   const search = '.tb-search'
   const appearance = async () => {
     await click(search)
@@ -77,7 +104,7 @@ async function check(win) {
   if (process.argv.includes('--performance')) {
     return require('./test-renderer-performance.cjs')({ wc, run, wait, click, key })
   }
-  await click('.project-switcher')
+  await clickControl('.project-switcher', '.menu button')
   await wait("active.matches('[role=menuitem]')")
   await key('End')
   await wait("active.matches('.menu button:last-child')")
@@ -93,12 +120,12 @@ async function check(win) {
     nativeTheme.themeSource = mode
     await wait(`document.documentElement.dataset.theme === '${mode}'`)
   }
-  await click('.theme-option:has(.light)')
-  await click('.density-option:has(.comfortable)')
+  await clickControl('.theme-option:has(.light)', '.theme-option:has(.light)[aria-pressed=true]')
+  await clickControl('.density-option:has(.comfortable)', '.density-option:has(.comfortable)[aria-pressed=true]')
   await key('Tab')
   await wait("active === q('.set-nav-item')")
   await key('Tab', ['shift'])
-  await wait("active.matches('.density-option[aria-pressed=true]')")
+  await wait("active.matches('.density-option[aria-pressed=true]') && getComputedStyle(active).outlineStyle === 'solid'")
   await key('Escape')
   await wait("active.matches('.tb-search') && !q('.main').inert")
   console.log('PASS palette, system theme, keyboard boundary and Escape')
@@ -149,8 +176,8 @@ async function check(win) {
   console.log('PASS new project prompt, success notification and cancellation of deletion')
 
   const longName = 'DesignWorkspace'.repeat(10)
-  await click('.statusbar .st-project')
-  await click('#project-name')
+  await clickControl('.statusbar .st-project', '.settings .set-nav-item.on')
+  await clickControl('#project-name', '#project-name', 'text')
   await run('active.select()')
   await wc.insertText(longName)
   await checkField(run, '#project-name', longName)
@@ -272,6 +299,10 @@ async function check(win) {
     await run("Array.from(document.querySelectorAll('.sb-item')).find(b => b.textContent.includes('HTTP History')).click()")
     await click('[title="Import HTTP Archive (.har) into this project"]')
     await wait("document.querySelectorAll('.req-row').length === 2")
+    assert.equal(await run("getComputedStyle(q('.req-row')).cursor"), 'pointer')
+    assert.ok(await run(`Array.from(document.querySelectorAll('button:disabled, select:disabled, input:disabled'))
+      .every(el => getComputedStyle(el).cursor !== 'pointer')`))
+    assert.equal(await run("getComputedStyle(q('.col-grip')).cursor"), 'col-resize')
     await run("q('.req-row[aria-description$=\"/draft\"]').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}))")
     await wait("!!q('.menu button')")
     await run("Array.from(document.querySelectorAll('.menu button')).find(b => b.textContent.includes('Compare With')).click()")
@@ -283,8 +314,8 @@ async function check(win) {
   }
   console.log('PASS offline guide sample download, HAR import and schedule comparison')
   await require('./test-dialog-layout.cjs')({ win, wc, run, wait, click, key })
-  await require('./test-panel-layout.cjs')({ win, wc, run, wait, click, key })
-  await checkBodyFormats({ win, wc, run, wait, click, key })
+  await require('./test-panel-layout.cjs')({ win, wc, run, wait, click, key, clickControl })
+  await checkBodyFormats({ win, wc, run, wait, click, key, clickControl })
   await require('./test-notification-layout.cjs')({ win, wc, run, wait, click, key })
 }
 
@@ -357,7 +388,7 @@ async function checkSettingsLayout({ win, wc, run, wait, click, key }) {
   console.log('PASS settings sections and placeholders at large and minimum window sizes')
 }
 
-async function checkBodyFormats({ win, wc, run, wait, click, key }) {
+async function checkBodyFormats({ win, wc, run, wait, click, key, clickControl }) {
   await run("Array.from(document.querySelectorAll('.sb-item')).find(b => b.textContent.includes('Repeater')).click()")
   await click('.replay-view .panel-empty button')
   await wait("!!q('.rp-body .rp-left') && !!q('.rp-body > .rp-pane')")
@@ -400,6 +431,7 @@ async function checkBodyFormats({ win, wc, run, wait, click, key }) {
     await wait(`q('.body-format .on').textContent === '${name}' || !!q('.body-format [role="alert"]')`)
   }
 
+  await clickControl('[data-find-scope="editor"] .insp-tabs button:first-child', '[data-find-scope="editor"] .insp-tabs button:first-child.on')
   await tab('Body')
   const json = '{"id":12345678901234567890,"id":"second"}'
   const pretty = '{\n  "id": 12345678901234567890,\n  "id": "second"\n}'
@@ -416,6 +448,18 @@ async function checkBodyFormats({ win, wc, run, wait, click, key }) {
   assert.equal(await text(), json)
   await format('JSON')
   await click('[aria-label="New replay tab"]')
+  await wait("!!q('.rp-tab:not(.on) .rp-name')")
+  await clickControl('.rp-tab:not(.on) .rp-name', '.rp-tab.on .rp-name')
+  await wait("active.matches('.rp-tab.on .rp-name')")
+  assert.equal(await run('getComputedStyle(active).cursor'), 'text')
+  assert.equal(await run('getComputedStyle(active).outlineStyle'), 'none')
+  wc.focus()
+  await key('Tab')
+  await wait("active.matches('.rp-tab.on [aria-label=\"Close replay tab\"]')")
+  await key('Tab', ['shift'])
+  await wait("active.matches('.rp-name') && getComputedStyle(active).outlineStyle === 'solid'")
+  await click('.rp-tab:not(.on) .rp-name')
+  console.log('PASS replay tab pointer and keyboard focus styles')
   await tab('Body')
   await wait("q('.rp-editor textarea')?.value === '' && q('.body-format .on')?.textContent === 'Raw'")
   await click('.rp-tab.on [aria-label="Close replay tab"]')

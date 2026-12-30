@@ -82,7 +82,7 @@ export function OastView() {
                 Waiting for callbacks… ({payloads.length} correlation payload{payloads.length === 1 ? '' : 's'} generated; use <code>{'{{oast}}'}</code> in Repeater or click Generate &amp; Copy.)
               </div>
             ) : (
-              <table className="data-table">
+              <table className="data-table clickable-rows">
                 <thead>
                   <tr>
                     <th style={{ width: 88 }}>Time</th>

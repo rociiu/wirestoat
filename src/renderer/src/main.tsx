@@ -19,6 +19,17 @@ document.documentElement.dataset.platform = isMac ? 'mac' : 'other'
 applyTheme(loadTheme())
 applyDensity(loadDensity())
 
+// Chromium also matches :focus-visible on pointer-focused editable controls.
+// Track input modality across the whole renderer, including portalled menus.
+const root = document.documentElement
+window.addEventListener('pointerdown', () => { root.dataset.pointerFocus = 'true' }, true)
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Tab' || event.metaKey || event.ctrlKey || event.altKey ||
+      !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
+    delete root.dataset.pointerFocus
+  }
+}, true)
+
 window.addEventListener('beforeunload', protectDrafts)
 
 createRoot(document.getElementById('root')!).render(
