@@ -21,14 +21,18 @@ const NONE = '__none__'
  * that made the original request.
  */
 export function ReplayAsDialog({ replayId }: { replayId: string }) {
-  const { sessions, scope, openDialog } = useUi()
+  const sessions = useUi((s) => s.sessions)
+  const scope = useUi((s) => s.scope)
+  const openDialog = useUi((s) => s.openDialog)
   const env = useEnv((s) => s.vars)
   const oastBase = useOast((s) => s.config.baseDomain)
   const item = useReplay((s) => s.items.find((i) => i.replay.id === replayId))
   const sendAs = useReplay((s) => s.sendAs)
   const [preview, setPreview] = useState<IdentityAuthPreview[] | null>(null)
-  const close = () => openDialog(null)
-  useOverlay(true)
+  const close = () => {
+    if (useUi.getState().dialog?.kind === 'replayAs') openDialog(null)
+  }
+  useOverlay(!!item)
 
   const rawUrl = item?.draft.url ?? ''
   const url = useMemo(() => {
@@ -55,18 +59,16 @@ export function ReplayAsDialog({ replayId }: { replayId: string }) {
   const [checked, setChecked] = useState<Set<string>>(() => new Set([...sessions.map((s) => s.id), NONE]))
 
   useEffect(() => {
+    if (!item || !url) return
     let live = true
-    void window.wirestoat.identity.preview(url).then((p) => live && setPreview(p))
+    void window.wirestoat.identity
+      .preview(url)
+      .then((p) => live && setPreview(p))
+      .catch(() => live && setPreview([]))
     return () => {
       live = false
     }
-  }, [url])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialog(null)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [openDialog])
+  }, [item, url])
 
   if (!item) return null
   const targets = [...ordered.map((s) => s.id), NONE].filter((id) => checked.has(id))
@@ -85,7 +87,20 @@ export function ReplayAsDialog({ replayId }: { replayId: string }) {
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="dialog replay-as" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Replay As">
+      <div
+        className="dialog replay-as"
+        ref={modalFocus}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Replay As"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            close()
+          }
+        }}
+      >
         <h2>Replay As</h2>
         <p className="muted ra-intro">
           Sends <span className="mono">{item.draft.method} {host ?? url}</span> once per identity, replacing its cookies and auth headers with that

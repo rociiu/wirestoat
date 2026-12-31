@@ -99,9 +99,10 @@ function ImportCurlDialog({ onClose }: { onClose: () => void }) {
   const submit = async () => {
     try {
       const req = parseCurl(text)
-      await createReplayFrom(req, replayName({ request: req }))
+      const created = await createReplayFrom(req, replayName({ request: req }))
+      if (!created) return
       notify('Imported cURL into Repeater', 'success')
-      onClose()
+      if (useUi.getState().dialog?.kind === 'importCurl') onClose()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     }

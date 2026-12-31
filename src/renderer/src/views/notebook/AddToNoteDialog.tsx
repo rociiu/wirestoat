@@ -1,5 +1,5 @@
 import { modalFocus } from '@/lib/modalFocus'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { NoteLinkInput } from '@shared/types'
 import { noteLinkLabel } from '@shared/notebook'
 import { useUi } from '@/store'
@@ -12,19 +12,17 @@ const NEW = '__new__'
 
 /** "Add to Note…": attach the object to a new note or an existing one. */
 export function AddToNoteDialog({ link, suggestedTitle }: { link: NoteLinkInput; suggestedTitle: string }) {
-  const { openDialog, notify, showWorkspace } = useUi()
+  const openDialog = useUi((s) => s.openDialog)
+  const notify = useUi((s) => s.notify)
+  const showWorkspace = useUi((s) => s.showWorkspace)
   const { notes, create, addLink, select } = useNotes()
   const [target, setTarget] = useState(NEW)
   const [title, setTitle] = useState(suggestedTitle)
   const [saving, setSaving] = useState(false)
-  const close = () => openDialog(null)
+  const close = () => {
+    if (useUi.getState().dialog?.kind === 'addToNote') openDialog(null)
+  }
   useOverlay(true)
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialog(null)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [openDialog])
 
   const save = async () => {
     if (saving) return
@@ -48,7 +46,21 @@ export function AddToNoteDialog({ link, suggestedTitle }: { link: NoteLinkInput;
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <form className="dialog save-evidence" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Add to Note" onSubmit={(e) => (e.preventDefault(), void save())}>
+      <form
+        className="dialog save-evidence"
+        ref={modalFocus}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add to Note"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            close()
+          }
+        }}
+        onSubmit={(e) => (e.preventDefault(), void save())}
+      >
         <h2>Add to Note</h2>
         <div className="ev-preview">
           <span className="ev-kind">{noteLinkLabel(link)}</span>

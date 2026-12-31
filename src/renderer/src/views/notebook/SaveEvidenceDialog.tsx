@@ -1,5 +1,5 @@
 import { modalFocus } from '@/lib/modalFocus'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { EvidenceInput } from '@shared/types'
 import { evidenceLabel } from '@shared/notebook'
 import { useUi } from '@/store'
@@ -13,19 +13,16 @@ const NEW = '__new__'
 
 /** "Save to Notebook…": add the evidence to a new finding or an existing one. */
 export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: EvidenceInput; suggestedTitle: string }) {
-  const { openDialog, notify } = useUi()
+  const openDialog = useUi((s) => s.openDialog)
+  const notify = useUi((s) => s.notify)
   const { findings, create, addEvidence, select } = useNotebook()
   const [target, setTarget] = useState(NEW)
   const [title, setTitle] = useState(suggestedTitle)
   const [saving, setSaving] = useState(false)
-  const close = () => openDialog(null)
+  const close = () => {
+    if (useUi.getState().dialog?.kind === 'saveEvidence') openDialog(null)
+  }
   useOverlay(true)
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialog(null)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [openDialog])
 
   const save = async () => {
     if (saving) return
@@ -50,8 +47,17 @@ export function SaveEvidenceDialog({ evidence, suggestedTitle }: { evidence: Evi
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <form
         className="dialog save-evidence"
-        ref={modalFocus} role="dialog" aria-modal="true"
+        ref={modalFocus}
+        role="dialog"
+        aria-modal="true"
         aria-label="Add to Finding"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            close()
+          }
+        }}
         onSubmit={(e) => {
           e.preventDefault()
           void save()
