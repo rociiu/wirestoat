@@ -1,4 +1,4 @@
-import { draftQueue, flushDrafts } from './lib/drafts'
+import { draftQueue } from './lib/drafts'
 import { create } from 'zustand'
 import type { Note, NoteLinkInput } from '@shared/types'
 import { useUi } from './store'
@@ -59,8 +59,7 @@ export const useNotes = create<NotesState>((set, get) => ({
   removeLink: async (id, linkId) => get().put(await window.wirestoat.notes.removeLink(id, linkId)),
   remove: async (id) => {
     const project = useUi.getState().project
-    if (project) enqueue.cancel(project.id, id)
-    await flushDrafts()
+    if (project) await enqueue.cancel(project.id, id)
     await window.wirestoat.notes.remove(id)
     set((s) => {
       const notes = s.notes.filter((n) => n.id !== id)

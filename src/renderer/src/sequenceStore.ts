@@ -3,7 +3,7 @@ import type { Sequence, SequenceOptions, SequenceRunProgress, SequenceRunRecord,
 import { useUi } from './store'
 import { useEnv } from './envStore'
 import { ipcMessage } from './replayStore'
-import { registerFlusher } from './lib/drafts'
+import { notifyFlusherState, registerFlusher } from './lib/drafts'
 import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
 
 interface SequenceState {
@@ -44,15 +44,26 @@ const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const pendingStepSaves = new Map<string, SequenceStep[]>()
 let bufferedEvents: SequenceRunProgress[] = []
 
-registerFlusher(async () => {
-  const entries = [...pendingStepSaves.entries()]
-  for (const [id] of entries) {
-    clearTimeout(saveTimers.get(id))
-    saveTimers.delete(id)
-    pendingStepSaves.delete(id)
-  }
-  await Promise.allSettled(entries.map(([id, steps]) => window.wirestoat.sequence.update(id, { steps })))
-})
+function clearPendingSteps(id: string): void {
+  clearTimeout(saveTimers.get(id))
+  saveTimers.delete(id)
+  if (pendingStepSaves.delete(id)) notifyFlusherState()
+}
+
+registerFlusher(
+  async () => {
+    const entries = [...pendingStepSaves.entries()]
+    for (const [id] of entries) {
+      clearTimeout(saveTimers.get(id))
+      saveTimers.delete(id)
+      pendingStepSaves.delete(id)
+    }
+    notifyFlusherState()
+    if (!entries.length) return
+    await Promise.allSettled(entries.map(([id, steps]) => window.wirestoat.sequence.update(id, { steps })))
+  },
+  () => pendingStepSaves.size > 0
+)
 
 export const useSequences = create<SequenceState>((set, get) => ({
   sequences: [],
@@ -87,6 +98,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
     for (const timer of saveTimers.values()) clearTimeout(timer)
     saveTimers.clear()
     pendingStepSaves.clear()
+    notifyFlusherState()
     bufferedEvents = []
     set({
       sequences: [],
@@ -130,12 +142,14 @@ export const useSequences = create<SequenceState>((set, get) => ({
   setSteps: (id, steps) => {
     set((s) => ({ sequences: patch(s.sequences, id, (x) => ({ ...x, steps })) }))
     pendingStepSaves.set(id, steps)
+    notifyFlusherState()
     clearTimeout(saveTimers.get(id))
     saveTimers.set(
       id,
       setTimeout(() => {
         saveTimers.delete(id)
         pendingStepSaves.delete(id)
+        notifyFlusherState()
         void window.wirestoat.sequence.update(id, { steps })
       }, 400)
     )
@@ -148,9 +162,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
 
   remove: async (id) => {
     const gen = projectGeneration()
-    clearTimeout(saveTimers.get(id))
-    saveTimers.delete(id)
-    pendingStepSaves.delete(id)
+    clearPendingSteps(id)
     try {
       await window.wirestoat.sequence.remove(id)
       if (!isCurrentProject(gen)) return

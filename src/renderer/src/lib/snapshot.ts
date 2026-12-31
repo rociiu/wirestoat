@@ -1,23 +1,23 @@
 import { flushDrafts } from './drafts'
-import { useEnv } from '@/envStore'
-import { useRules } from '@/rulesStore'
-import { useSites } from '@/sitesStore'
-import { useSequences } from '@/sequenceStore'
-import { useIntruder } from '@/intruderStore'
-import { useAuthz } from '@/authzStore'
-import { useOast } from '@/oastStore'
-import { useDecoder } from '@/decoderStore'
+import { useEnv } from '../envStore'
+import { useRules } from '../rulesStore'
+import { useSites } from '../sitesStore'
+import { useSequences } from '../sequenceStore'
+import { useIntruder } from '../intruderStore'
+import { useAuthz } from '../authzStore'
+import { useOast } from '../oastStore'
+import { useDecoder } from '../decoderStore'
 import { nextProjectGeneration } from './projectGeneration'
 import { clearBodyCaches } from './useBody'
 import type { AppSnapshot } from '@shared/types'
-import { useNet } from '@/netStore'
-import { useReplay } from '@/replayStore'
-import { useNotes } from '@/notesStore'
-import { useUi } from '@/store'
-import { useTraffic } from '@/traffic'
-import { useWs } from '@/wsStore'
-import { useNotebook } from '@/notebookStore'
-import { usePicker } from '@/views/compare/pickerStore'
+import { useNet } from '../netStore'
+import { useReplay } from '../replayStore'
+import { useNotes } from '../notesStore'
+import { useUi } from '../store'
+import { useTraffic } from '../traffic'
+import { useWs } from '../wsStore'
+import { useNotebook } from '../notebookStore'
+import { usePicker } from '../views/compare/pickerStore'
 
 /** Load a full app snapshot (startup, project switch) into every store. */
 export function applyAppSnapshot(s: AppSnapshot): void {
@@ -74,7 +74,6 @@ export async function changeProject(label: string, run: () => Promise<AppSnapsho
   try {
     await painted()
     await flushDrafts()
-    nextProjectGeneration()
     const s = await run()
     if (!s) return
     applyAppSnapshot(s)

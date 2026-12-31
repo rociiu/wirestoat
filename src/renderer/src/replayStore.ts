@@ -3,7 +3,7 @@ import type { ReplayAttempt, ReplayRequest, ReplayRequestSnapshot } from '@share
 import { useUi } from './store'
 import { projectGeneration, isCurrentProject } from './lib/projectGeneration'
 import { ipcMessage } from './lib/ipcError'
-import { registerFlusher } from './lib/drafts'
+import { notifyFlusherState, registerFlusher } from './lib/drafts'
 import { openIntruder } from './intruderStore'
 
 export { ipcMessage }
@@ -40,15 +40,26 @@ interface ReplayState {
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const pendingDrafts = new Map<string, ReplayRequestSnapshot>()
 
-registerFlusher(async () => {
-  const entries = [...pendingDrafts.entries()]
-  for (const [id] of entries) {
-    clearTimeout(persistTimers.get(id))
-    persistTimers.delete(id)
-    pendingDrafts.delete(id)
-  }
-  await Promise.allSettled(entries.map(([id, request]) => window.wirestoat.replay.update(id, { request })))
-})
+function clearPendingDraft(id: string): void {
+  clearTimeout(persistTimers.get(id))
+  persistTimers.delete(id)
+  if (pendingDrafts.delete(id)) notifyFlusherState()
+}
+
+registerFlusher(
+  async () => {
+    const entries = [...pendingDrafts.entries()]
+    for (const [id] of entries) {
+      clearTimeout(persistTimers.get(id))
+      persistTimers.delete(id)
+      pendingDrafts.delete(id)
+    }
+    notifyFlusherState()
+    if (!entries.length) return
+    await Promise.allSettled(entries.map(([id, request]) => window.wirestoat.replay.update(id, { request })))
+  },
+  () => pendingDrafts.size > 0
+)
 
 function patch(items: ReplayItem[], id: string, fn: (i: ReplayItem) => Partial<ReplayItem>): ReplayItem[] {
   return items.map((i) => (i.replay.id === id ? { ...i, ...fn(i) } : i))
@@ -62,6 +73,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     for (const timer of persistTimers.values()) clearTimeout(timer)
     persistTimers.clear()
     pendingDrafts.clear()
+    notifyFlusherState()
     set({
       items: replays.map((r) => ({ replay: r, draft: r.request, attempts: [], selectedAttemptId: null, restoreSeq: 0, sending: false, loaded: false })),
       activeId: replays[0]?.id ?? null
@@ -78,9 +90,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
   },
 
   remove: (id) => {
-    clearTimeout(persistTimers.get(id))
-    persistTimers.delete(id)
-    pendingDrafts.delete(id)
+    clearPendingDraft(id)
     void window.wirestoat.replay.remove(id)
     set((s) => {
       const items = s.items.filter((i) => i.replay.id !== id)
@@ -93,6 +103,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
   setDraft: (id, draft) => {
     set((s) => ({ items: patch(s.items, id, () => ({ draft })) }))
     pendingDrafts.set(id, draft)
+    notifyFlusherState()
     // Persist edits shortly after typing stops so a restart restores the editor.
     clearTimeout(persistTimers.get(id))
     persistTimers.set(
@@ -100,6 +111,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
       setTimeout(() => {
         persistTimers.delete(id)
         pendingDrafts.delete(id)
+        notifyFlusherState()
         void window.wirestoat.replay.update(id, { request: draft })
       }, 500)
     )
@@ -114,9 +126,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     const gen = projectGeneration()
     const item = get().items.find((i) => i.replay.id === id)
     if (!item || item.sending) return
-    clearTimeout(persistTimers.get(id))
-    persistTimers.delete(id)
-    pendingDrafts.delete(id)
+    clearPendingDraft(id)
     set((s) => ({ items: patch(s.items, id, () => ({ sending: true })) }))
     try {
       const attempt = await window.wirestoat.replay.send(id, item.draft)
@@ -135,9 +145,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     const gen = projectGeneration()
     const item = get().items.find((i) => i.replay.id === id)
     if (!item || item.sending) return
-    clearTimeout(persistTimers.get(id))
-    persistTimers.delete(id)
-    pendingDrafts.delete(id)
+    clearPendingDraft(id)
     set((s) => ({ items: patch(s.items, id, () => ({ sending: true })) }))
     try {
       const attempts = await window.wirestoat.replay.sendParallel(id, item.draft, count)
@@ -168,9 +176,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     const gen = projectGeneration()
     const item = get().items.find((i) => i.replay.id === id)
     if (!item || item.sending) return false
-    clearTimeout(persistTimers.get(id))
-    persistTimers.delete(id)
-    pendingDrafts.delete(id)
+    clearPendingDraft(id)
     set((s) => ({ items: patch(s.items, id, () => ({ sending: true })) }))
     try {
       const attempts = await window.wirestoat.replay.sendAs(id, item.draft, targets)
@@ -191,9 +197,7 @@ export const useReplay = create<ReplayState>((set, get) => ({
     const item = get().items.find((i) => i.replay.id === id)
     const attempt = item?.attempts.find((a) => a.id === attemptId)
     if (!item || !attempt) return
-    clearTimeout(persistTimers.get(id))
-    persistTimers.delete(id)
-    pendingDrafts.delete(id)
+    clearPendingDraft(id)
     // Clicking an attempt restores both its request (into the editor) and its response.
     // Replay As attempts carry another identity's credentials, so they leave the editor alone.
     set((s) => ({

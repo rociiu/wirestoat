@@ -1,4 +1,4 @@
-import { draftQueue, flushDrafts } from './lib/drafts'
+import { draftQueue } from './lib/drafts'
 import { create } from 'zustand'
 import type { EvidenceInput, Finding, FindingSeverity } from '@shared/types'
 import { useUi } from './store'
@@ -62,8 +62,7 @@ export const useNotebook = create<NotebookState>((set, get) => ({
   removeEvidence: async (id, evidenceId) => get().put(await window.wirestoat.notebook.removeEvidence(id, evidenceId)),
   remove: async (id) => {
     const project = useUi.getState().project
-    if (project) enqueue.cancel(project.id, id)
-    await flushDrafts()
+    if (project) await enqueue.cancel(project.id, id)
     await window.wirestoat.notebook.remove(id)
     set((s) => {
       const findings = s.findings.filter((f) => f.id !== id)

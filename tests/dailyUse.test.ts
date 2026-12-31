@@ -6,7 +6,10 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Finding, Note } from '@shared/types'
 import { publishBundle } from '../src/main/reportBundle'
-import { draftQueue, flushDrafts, useSaveStatus } from '../src/renderer/src/lib/drafts'
+import { discardFailedDrafts, draftQueue, flushDrafts, protectDrafts, useSaveStatus } from '../src/renderer/src/lib/drafts'
+import { changeProject } from '../src/renderer/src/lib/snapshot'
+import { isCurrentProject, projectGeneration } from '../src/renderer/src/lib/projectGeneration'
+import { useReplay } from '../src/renderer/src/replayStore'
 import { useUi } from '../src/renderer/src/store'
 import { useNotes } from '../src/renderer/src/notesStore'
 import { useNotebook } from '../src/renderer/src/notebookStore'
@@ -92,4 +95,59 @@ it('isolates simultaneous colliding reports and cleans up after a partial write'
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
+})
+
+it('protectDrafts flushes pending Repeater edits on beforeunload, cancel awaits in-flight saves, and canceled changeProject keeps projectGeneration intact', async () => {
+  vi.useFakeTimers()
+  const closeSpy = vi.fn()
+  const updateReplay = vi.fn(async () => ({}))
+  const removeFinding = vi.fn(async () => {})
+  vi.stubGlobal('window', {
+    close: closeSpy,
+    wirestoat: {
+      replay: { update: updateReplay, attempts: vi.fn(async () => []) },
+      notebook: { remove: removeFinding, update: vi.fn(async () => { throw new Error('unrelated fail') }) }
+    }
+  })
+  useUi.setState({ project: { id: 'a', name: 'A', createdAt: 1, updatedAt: 1 } })
+
+  // 1. Pending Repeater draft triggers protectDrafts beforeunload flush
+  useReplay.getState().init([
+    { id: 'rp1', projectId: 'a', name: 'Req', request: { method: 'GET', url: 'https://ex.test/', headers: [], body: '' }, createdAt: 1, updatedAt: 1 }
+  ])
+  useReplay.getState().setDraft('rp1', { method: 'POST', url: 'https://ex.test/edited', headers: [], body: 'hi' })
+  expect(useSaveStatus.getState().status).toBe('saving')
+  const preventDefault = vi.fn()
+  protectDrafts({ preventDefault, returnValue: undefined } as unknown as BeforeUnloadEvent)
+  expect(preventDefault).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(updateReplay).toHaveBeenCalledWith('rp1', { request: { method: 'POST', url: 'https://ex.test/edited', headers: [], body: 'hi' } }))
+  await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(1))
+
+  // 2. Deleting a healthy finding succeeds even when another unrelated draft failed, and cancel awaits in-flight save
+  let releaseInFlight!: () => void
+  const order: string[] = []
+  const slowPersist = vi.fn(() => new Promise<boolean>((r) => {
+    releaseInFlight = () => { order.push('save-done'); r(true) }
+  }))
+  const q = draftQueue(slowPersist)
+  q('a', 'f-inflight', { title: 'x' })
+  await vi.advanceTimersByTimeAsync(400)
+  const cancelP = q.cancel('a', 'f-inflight').then(() => order.push('cancel-done'))
+  releaseInFlight()
+  await cancelP
+  expect(order).toEqual(['save-done', 'cancel-done'])
+
+  const brokenQ = draftQueue(vi.fn(async () => { throw new Error('broken') }))
+  brokenQ('a', 'other', { title: 'bad' })
+  await expect(flushDrafts()).rejects.toThrow('broken')
+  useNotebook.getState().init([finding])
+  await useNotebook.getState().remove(finding.id)
+  expect(removeFinding).toHaveBeenCalledWith(finding.id)
+  discardFailedDrafts()
+
+  // 3. Canceled changeProject (returning null) must NOT bump projectGeneration
+  vi.useRealTimers()
+  const genBefore = projectGeneration()
+  await changeProject('Importing…', async () => null)
+  expect(isCurrentProject(genBefore)).toBe(true)
 })
