@@ -28,6 +28,7 @@ import { sanitizeSiteStatus, type SiteStatusMap } from './sites'
 import { sanitizeIdentityConfig, type IdentityConfig } from './identity'
 import { sanitizeAuthzConfig, type AuthzConfig, type AuthzEntry } from './authz'
 import { sanitizeOastConfig, type OastCallback, type OastConfig, type OastPayloadRecord } from './oast'
+import { sanitizeInterceptFilter, type InterceptFilter } from './intercept'
 import { sanitizeNetworkSettings } from './importExport'
 import { sanitizeSteps } from './sequence'
 
@@ -59,6 +60,7 @@ export interface ProjectExport {
   identityConfig?: IdentityConfig
   authzConfig?: AuthzConfig
   oastConfig?: OastConfig
+  interceptFilter?: InterceptFilter
 }
 
 function arr<T>(v: unknown): T[] {
@@ -524,7 +526,8 @@ export function sanitizeExport(v: unknown): ProjectExport | null {
       : {}),
     ...(d.identityConfig && typeof d.identityConfig === 'object' ? { identityConfig: sanitizeIdentityConfig(d.identityConfig) } : {}),
     ...(d.authzConfig && typeof d.authzConfig === 'object' ? { authzConfig: { ...sanitizeAuthzConfig(d.authzConfig), enabled: false } } : {}),
-    ...(d.oastConfig && typeof d.oastConfig === 'object' ? { oastConfig: { ...sanitizeOastConfig(d.oastConfig), enabled: false, authHeader: '' } } : {})
+    ...(d.oastConfig && typeof d.oastConfig === 'object' ? { oastConfig: { ...sanitizeOastConfig(d.oastConfig), enabled: false, authHeader: '' } } : {}),
+    ...(d.interceptFilter && typeof d.interceptFilter === 'object' ? { interceptFilter: sanitizeInterceptFilter(d.interceptFilter) } : {})
   }
 }
 

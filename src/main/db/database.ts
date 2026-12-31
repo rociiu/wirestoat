@@ -3,6 +3,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { sanitizeIdentityConfig, type IdentityConfig, type SeenAuth } from '@shared/identity'
 import { sanitizeAuthzConfig, type AuthzConfig, type AuthzEntry } from '@shared/authz'
 import { sanitizeOastConfig, type OastCallback, type OastConfig, type OastPayloadRecord } from '@shared/oast'
+import { sanitizeInterceptFilter, type InterceptFilter } from '@shared/intercept'
 import type {
   AttemptIdentity,
   BodyResult,
@@ -134,17 +135,30 @@ export const MAX_AUTHZ_ENTRIES = 500
 export const MAX_WS_FRAMES_PER_PROJECT = 5000
 /** Keep at most this many Sequence runs per project; oldest are pruned. */
 export const MAX_SEQUENCE_RUNS = 50
+/** Cap full_response column storage per replay attempt so untrusted imports cannot bloat SQLite. */
+export const MAX_FULL_RESPONSE_BYTES = 10 * 1024 * 1024
 
 export const SESSION_COLORS = ['#5b8def', '#e5a04b', '#4fb286', '#c678dd', '#e06c75', '#56b6c2']
 
 type Row = Record<string, SQLInputValue | unknown>
 
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw) return fallback
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    return fallback
+  }
+}
+
 export class WirestoatDb {
   private db: DatabaseSync
+  private requestCountEstimate = new Map<string, number>()
+  private wsFrameCountEstimate = new Map<string, number>()
 
   constructor(path: string) {
     this.db = new DatabaseSync(path)
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
     this.db.exec(SCHEMA)
     this.migrate()
     // Older releases persisted credentials for in-memory browser partitions.
@@ -153,25 +167,27 @@ export class WirestoatDb {
 
   /** Additive column migrations for databases created by older versions. */
   private migrate(): void {
-    const cols = new Set(this.all('PRAGMA table_info(replay_attempts)').map((r) => r.name as string))
-    if (!cols.has('identity')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN identity TEXT')
-    if (!cols.has('full_response')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN full_response TEXT')
-    if (!cols.has('applied_rules')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN applied_rules TEXT')
-    const seqCols = new Set(this.all('PRAGMA table_info(sequences)').map((r) => r.name as string))
-    if (!seqCols.has('options')) this.db.exec('ALTER TABLE sequences ADD COLUMN options TEXT')
-    const findCols = new Set(this.all('PRAGMA table_info(findings)').map((r) => r.name as string))
-    if (!findCols.has('report_meta')) this.db.exec('ALTER TABLE findings ADD COLUMN report_meta TEXT')
-    if (!this.getMeta('complete-request-bodies')) {
-      // Old bodies at the old limit may have been silently shortened. Fail closed.
-      for (const row of this.all('SELECT id, data FROM requests')) {
-        const r = JSON.parse(row.data as string) as NetworkRequest
-        if (r.postData?.length === 32 * 1024) {
-          r.postDataTruncated = true
-          this.run('UPDATE requests SET data = ? WHERE id = ?', JSON.stringify(r), row.id as string)
+    this.tx(() => {
+      const cols = new Set(this.all('PRAGMA table_info(replay_attempts)').map((r) => r.name as string))
+      if (!cols.has('identity')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN identity TEXT')
+      if (!cols.has('full_response')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN full_response TEXT')
+      if (!cols.has('applied_rules')) this.db.exec('ALTER TABLE replay_attempts ADD COLUMN applied_rules TEXT')
+      const seqCols = new Set(this.all('PRAGMA table_info(sequences)').map((r) => r.name as string))
+      if (!seqCols.has('options')) this.db.exec('ALTER TABLE sequences ADD COLUMN options TEXT')
+      const findCols = new Set(this.all('PRAGMA table_info(findings)').map((r) => r.name as string))
+      if (!findCols.has('report_meta')) this.db.exec('ALTER TABLE findings ADD COLUMN report_meta TEXT')
+      if (!this.getMeta('complete-request-bodies')) {
+        // Old bodies at the old limit may have been silently shortened. Fail closed.
+        for (const row of this.all('SELECT id, data FROM requests')) {
+          const r = safeJsonParse<NetworkRequest | null>(row.data, null)
+          if (r && r.postData?.length === 32 * 1024) {
+            r.postDataTruncated = true
+            this.run('UPDATE requests SET data = ? WHERE id = ?', JSON.stringify(r), row.id as string)
+          }
         }
+        this.setMeta('complete-request-bodies', '1')
       }
-      this.setMeta('complete-request-bodies', '1')
-    }
+    })
   }
 
   close(): void {
@@ -254,16 +270,20 @@ export class WirestoatDb {
   }
 
   removeProject(id: string): void {
-    this.run('DELETE FROM projects WHERE id = ?', id)
-    this.run('DELETE FROM meta WHERE key = ?', `env:${id}`)
-    this.run('DELETE FROM meta WHERE key = ?', `rules:${id}`)
-    this.run('DELETE FROM meta WHERE key = ?', `sites:${id}`)
-    this.run('DELETE FROM meta WHERE key = ?', `net:${id}`)
-    this.run('DELETE FROM meta WHERE key = ?', `idcfg:${id}`)
-    this.run('DELETE FROM meta WHERE key = ?', `authzcfg:${id}`)
-    this.run('DELETE FROM meta WHERE key = ?', `oastcfg:${id}`)
-    this.run('DELETE FROM meta WHERE key = ?', `oastdata:${id}`)
-    this.run('DELETE FROM meta WHERE key = ?', `interceptfilter:${id}`)
+    this.tx(() => {
+      this.run('DELETE FROM projects WHERE id = ?', id)
+      this.run('DELETE FROM meta WHERE key = ?', `env:${id}`)
+      this.run('DELETE FROM meta WHERE key = ?', `rules:${id}`)
+      this.run('DELETE FROM meta WHERE key = ?', `sites:${id}`)
+      this.run('DELETE FROM meta WHERE key = ?', `net:${id}`)
+      this.run('DELETE FROM meta WHERE key = ?', `idcfg:${id}`)
+      this.run('DELETE FROM meta WHERE key = ?', `authzcfg:${id}`)
+      this.run('DELETE FROM meta WHERE key = ?', `oastcfg:${id}`)
+      this.run('DELETE FROM meta WHERE key = ?', `oastdata:${id}`)
+      this.run('DELETE FROM meta WHERE key = ?', `interceptfilter:${id}`)
+    })
+    this.requestCountEstimate.delete(id)
+    this.wsFrameCountEstimate.delete(id)
   }
 
   // ---- sequences ------------------------------------------------------------
@@ -308,13 +328,15 @@ export class WirestoatDb {
   }
 
   removeSequence(id: string, projectId?: string): void {
-    if (projectId) {
-      this.run('DELETE FROM sequences WHERE id = ? AND project_id = ?', id, projectId)
-      this.run('DELETE FROM sequence_runs WHERE sequence_id = ? AND project_id = ?', id, projectId)
-    } else {
-      this.run('DELETE FROM sequences WHERE id = ?', id)
-      this.run('DELETE FROM sequence_runs WHERE sequence_id = ?', id)
-    }
+    this.tx(() => {
+      if (projectId) {
+        this.run('DELETE FROM sequences WHERE id = ? AND project_id = ?', id, projectId)
+        this.run('DELETE FROM sequence_runs WHERE sequence_id = ? AND project_id = ?', id, projectId)
+      } else {
+        this.run('DELETE FROM sequences WHERE id = ?', id)
+        this.run('DELETE FROM sequence_runs WHERE sequence_id = ?', id)
+      }
+    })
   }
 
   listSequenceRuns(projectId: string, sequenceId?: string): SequenceRunRecord[] {
@@ -327,8 +349,8 @@ export class WirestoatDb {
       projectId: r.project_id as string,
       sequenceName: r.sequence_name as string,
       status: r.status as SequenceRunRecord['status'],
-      results: JSON.parse(r.results as string),
-      vars: JSON.parse(r.vars as string),
+      results: safeJsonParse(r.results, []),
+      vars: safeJsonParse(r.vars, {}),
       createdAt: Number(r.created_at)
     }))
   }
@@ -336,16 +358,18 @@ export class WirestoatDb {
   saveSequenceRun(rec: Omit<SequenceRunRecord, 'createdAt'> & { createdAt?: number }): SequenceRunRecord {
     const createdAt = rec.createdAt ?? Date.now()
     const cappedResults = rec.results.map((r) => ({ ...r, response: r.response ? capResponse(r.response) : undefined }))
-    this.run(
-      'INSERT INTO sequence_runs (id, project_id, sequence_id, sequence_name, status, results, vars, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      rec.id, rec.projectId, rec.sequenceId, rec.sequenceName, rec.status, JSON.stringify(cappedResults), JSON.stringify(rec.vars), createdAt
-    )
-    this.run(
-      `DELETE FROM sequence_runs WHERE project_id = ? AND id NOT IN (
-         SELECT id FROM sequence_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?
-       )`,
-      rec.projectId, rec.projectId, MAX_SEQUENCE_RUNS
-    )
+    this.tx(() => {
+      this.run(
+        'INSERT INTO sequence_runs (id, project_id, sequence_id, sequence_name, status, results, vars, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        rec.id, rec.projectId, rec.sequenceId, rec.sequenceName, rec.status, JSON.stringify(cappedResults), JSON.stringify(rec.vars), createdAt
+      )
+      this.run(
+        `DELETE FROM sequence_runs WHERE project_id = ? AND id NOT IN (
+           SELECT id FROM sequence_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?
+         )`,
+        rec.projectId, rec.projectId, MAX_SEQUENCE_RUNS
+      )
+    })
     return { ...rec, results: cappedResults, createdAt }
   }
 
@@ -361,12 +385,27 @@ export class WirestoatDb {
     this.tx(() => {
       const stmt = this.db.prepare('INSERT OR REPLACE INTO ws_frames (project_id, request_id, seq, timestamp, data) VALUES (?, ?, ?, ?, ?)')
       for (const f of frames) stmt.run(projectId, f.requestId, f.seq, f.timestamp, JSON.stringify(f))
-      this.run(
-        `DELETE FROM ws_frames WHERE project_id = ? AND rowid IN (
-           SELECT rowid FROM ws_frames WHERE project_id = ? ORDER BY timestamp DESC LIMIT -1 OFFSET ?
-         )`,
-        projectId, projectId, MAX_WS_FRAMES_PER_PROJECT
-      )
+      let est = this.wsFrameCountEstimate.get(projectId)
+      if (est === undefined) {
+        est = Number(this.all('SELECT COUNT(*) AS n FROM ws_frames WHERE project_id = ?', projectId)[0]?.n ?? 0)
+      } else {
+        est += frames.length
+      }
+      if (est > MAX_WS_FRAMES_PER_PROJECT) {
+        const exact = Number(this.all('SELECT COUNT(*) AS n FROM ws_frames WHERE project_id = ?', projectId)[0]?.n ?? 0)
+        if (exact > MAX_WS_FRAMES_PER_PROJECT) {
+          this.run(
+            `DELETE FROM ws_frames WHERE project_id = ? AND rowid IN (
+               SELECT rowid FROM ws_frames WHERE project_id = ? ORDER BY timestamp DESC LIMIT -1 OFFSET ?
+             )`,
+            projectId, projectId, MAX_WS_FRAMES_PER_PROJECT
+          )
+          est = MAX_WS_FRAMES_PER_PROJECT
+        } else {
+          est = exact
+        }
+      }
+      this.wsFrameCountEstimate.set(projectId, est)
     })
   }
 
@@ -374,19 +413,37 @@ export class WirestoatDb {
     const rows = requestId
       ? this.all('SELECT data FROM ws_frames WHERE project_id = ? AND request_id = ? ORDER BY seq', projectId, requestId)
       : this.all('SELECT data FROM ws_frames WHERE project_id = ? ORDER BY timestamp, seq', projectId)
-    return rows.map((r) => JSON.parse(r.data as string) as WsFrame)
+    const out: WsFrame[] = []
+    for (const r of rows) {
+      const parsed = safeJsonParse<WsFrame | null>(r.data, null)
+      if (parsed) out.push(parsed)
+    }
+    return out
   }
 
   clearWsFrames(projectId: string, keepRequestIds?: Set<string>): void {
+    this.wsFrameCountEstimate.delete(projectId)
     if (!keepRequestIds) {
       this.run('DELETE FROM ws_frames WHERE project_id = ?', projectId)
       return
     }
-    const existing = this.all('SELECT DISTINCT request_id FROM ws_frames WHERE project_id = ?', projectId)
-    for (const row of existing) {
-      const rid = row.request_id as string
-      if (!keepRequestIds.has(rid)) this.run('DELETE FROM ws_frames WHERE project_id = ? AND request_id = ?', projectId, rid)
-    }
+    this.tx(() => {
+      const existing = this.all('SELECT DISTINCT request_id FROM ws_frames WHERE project_id = ?', projectId)
+      for (const row of existing) {
+        const rid = row.request_id as string
+        if (!keepRequestIds.has(rid)) this.run('DELETE FROM ws_frames WHERE project_id = ? AND request_id = ?', projectId, rid)
+      }
+    })
+  }
+
+  getInterceptFilter(projectId: string): InterceptFilter {
+    return sanitizeInterceptFilter(safeJsonParse(this.getMeta(`interceptfilter:${projectId}`), {}))
+  }
+
+  setInterceptFilter(projectId: string, filter: InterceptFilter): InterceptFilter {
+    const clean = sanitizeInterceptFilter(filter)
+    this.setMeta(`interceptfilter:${projectId}`, JSON.stringify(clean))
+    return clean
   }
 
   // ---- import / export ------------------------------------------------------
@@ -427,7 +484,8 @@ export class WirestoatDb {
         return { ...cfg, bodyQueryRules: cfg.bodyQueryRules.map((r) => ({ ...r, values: {} })) }
       })(),
       authzConfig: { ...this.getAuthzConfig(projectId), enabled: false },
-      oastConfig: { ...this.getOastConfig(projectId), enabled: false, authHeader: '' }
+      oastConfig: { ...this.getOastConfig(projectId), enabled: false, authHeader: '' },
+      interceptFilter: this.getInterceptFilter(projectId)
     }
   }
 
@@ -454,18 +512,22 @@ export class WirestoatDb {
       const reqStmt = this.db.prepare(
         'INSERT OR REPLACE INTO requests (id, project_id, session_id, tab_id, method, url, host, status, resource_type, timestamp, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
-      for (const r of d.requests)
+      const boundedRequests = d.requests.slice(-MAX_REQUESTS_PER_PROJECT)
+      for (const r of boundedRequests)
         reqStmt.run(r.id, id, r.sessionId, r.tabId, r.method, r.url, r.host, r.response?.status ?? null, r.resourceType, r.timestamp, JSON.stringify(r))
+      this.requestCountEstimate.set(id, boundedRequests.length)
       for (const r of d.replays)
         this.run('INSERT INTO replay_requests (id, project_id, name, source_request_id, request, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', r.id, id, r.name, r.sourceRequestId ?? null, JSON.stringify(r.request), r.createdAt, r.updatedAt)
-      for (const a of d.attempts)
+      for (const a of d.attempts) {
+        const cappedFull = a.response ? capResponse(a.response, MAX_FULL_RESPONSE_BYTES) : null
         this.run(
           'INSERT INTO replay_attempts (id, replay_id, number, request, response, error, sent_at, duration_ms, identity, applied_rules, full_response) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           a.id, a.replayId, a.number, JSON.stringify(a.request), a.response ? JSON.stringify(capResponse(a.response)) : null, a.error ?? null, a.sentAt, a.durationMs,
           a.identity ? JSON.stringify(a.identity) : null,
           a.appliedRules?.length ? JSON.stringify(a.appliedRules) : null,
-          a.response ? JSON.stringify(a.response) : null
+          cappedFull ? JSON.stringify(cappedFull) : null
         )
+      }
       for (const f of d.findings) {
         const meta = {
           severity: f.severity,
@@ -484,7 +546,7 @@ export class WirestoatDb {
       }
       for (const n of d.notes)
         this.run('INSERT INTO notes (id, project_id, title, body, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', n.id, id, n.title, n.body, JSON.stringify(n.links), n.createdAt, n.updatedAt)
-      for (const run of d.intruderRuns) {
+      for (const run of d.intruderRuns.slice(0, MAX_INTRUDER_RUNS)) {
         const cappedResults = run.results.map((res) => ({ ...res, response: res.response ? capResponse(res.response) : undefined }))
         this.run('INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', run.id, id, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(cappedResults), cappedResults.length, run.createdAt)
       }
@@ -523,6 +585,7 @@ export class WirestoatDb {
       if (d.identityConfig) this.setMeta(`idcfg:${id}`, JSON.stringify(d.identityConfig))
       if (d.authzConfig) this.setMeta(`authzcfg:${id}`, JSON.stringify(d.authzConfig))
       if (d.oastConfig) this.setMeta(`oastcfg:${id}`, JSON.stringify(d.oastConfig))
+      if (d.interceptFilter) this.setInterceptFilter(id, d.interceptFilter)
     })
     return project
   }
@@ -536,7 +599,7 @@ export class WirestoatDb {
         id: r.id as string,
         name: r.name as string,
         status: r.status as IntruderRunSummary['status'],
-        mode: (JSON.parse(r.config as string) as IntruderConfig).mode,
+        mode: safeJsonParse<Partial<IntruderConfig>>(r.config, {}).mode ?? 'sniper',
         count: Number(r.count),
         createdAt: Number(r.created_at)
       })
@@ -548,14 +611,16 @@ export class WirestoatDb {
       ? this.all('SELECT * FROM intruder_runs WHERE id = ? AND project_id = ?', id, projectId)[0]
       : this.all('SELECT * FROM intruder_runs WHERE id = ?', id)[0]
     if (!row) return undefined
+    const config = safeJsonParse<IntruderConfig | null>(row.config, null)
+    if (!config) return undefined
     return {
       id: row.id as string,
       projectId: row.project_id as string,
       replayId: (row.replay_id as string) || null,
       name: row.name as string,
       status: row.status as IntruderRun['status'],
-      config: JSON.parse(row.config as string) as IntruderConfig,
-      results: JSON.parse(row.results as string) as IntruderResult[],
+      config,
+      results: safeJsonParse<IntruderResult[]>(row.results, []),
       createdAt: Number(row.created_at)
     }
   }
@@ -564,16 +629,18 @@ export class WirestoatDb {
   saveIntruderRun(run: Omit<IntruderRun, 'createdAt'> & { createdAt?: number }): IntruderRun {
     const createdAt = run.createdAt ?? Date.now()
     const cappedResults = run.results.map((r) => ({ ...r, response: r.response ? capResponse(r.response) : undefined }))
-    this.run(
-      'INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      run.id, run.projectId, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(cappedResults), cappedResults.length, createdAt
-    )
-    this.run(
-      `DELETE FROM intruder_runs WHERE project_id = ? AND id NOT IN (
-         SELECT id FROM intruder_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?
-       )`,
-      run.projectId, run.projectId, MAX_INTRUDER_RUNS
-    )
+    this.tx(() => {
+      this.run(
+        'INSERT INTO intruder_runs (id, project_id, replay_id, name, status, config, results, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        run.id, run.projectId, run.replayId, run.name, run.status, JSON.stringify(run.config), JSON.stringify(cappedResults), cappedResults.length, createdAt
+      )
+      this.run(
+        `DELETE FROM intruder_runs WHERE project_id = ? AND id NOT IN (
+           SELECT id FROM intruder_runs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?
+         )`,
+        run.projectId, run.projectId, MAX_INTRUDER_RUNS
+      )
+    })
     return { ...run, results: cappedResults, createdAt }
   }
 
@@ -678,7 +745,12 @@ export class WirestoatDb {
 
   listAuthzEntries(projectId: string, limit = MAX_AUTHZ_ENTRIES): AuthzEntry[] {
     const rows = this.all('SELECT data FROM authz_entries WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?', projectId, limit)
-    return rows.map((r) => JSON.parse(r.data as string) as AuthzEntry)
+    const out: AuthzEntry[] = []
+    for (const r of rows) {
+      const parsed = safeJsonParse<AuthzEntry | null>(r.data, null)
+      if (parsed) out.push(parsed)
+    }
+    return out
   }
 
   saveAuthzEntry(projectId: string, entry: AuthzEntry): void {
@@ -687,16 +759,18 @@ export class WirestoatDb {
       baselineResponse: entry.baselineResponse ? capResponse(entry.baselineResponse) : undefined,
       cells: entry.cells.map((c) => ({ ...c, response: c.response ? capResponse(c.response) : undefined }))
     }
-    this.run(
-      'INSERT OR REPLACE INTO authz_entries (id, project_id, timestamp, data) VALUES (?, ?, ?, ?)',
-      capped.id, projectId, capped.timestamp, JSON.stringify(capped)
-    )
-    this.run(
-      `DELETE FROM authz_entries WHERE project_id = ? AND id NOT IN (
-         SELECT id FROM authz_entries WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?
-       )`,
-      projectId, projectId, MAX_AUTHZ_ENTRIES
-    )
+    this.tx(() => {
+      this.run(
+        'INSERT OR REPLACE INTO authz_entries (id, project_id, timestamp, data) VALUES (?, ?, ?, ?)',
+        capped.id, projectId, capped.timestamp, JSON.stringify(capped)
+      )
+      this.run(
+        `DELETE FROM authz_entries WHERE project_id = ? AND id NOT IN (
+           SELECT id FROM authz_entries WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?
+         )`,
+        projectId, projectId, MAX_AUTHZ_ENTRIES
+      )
+    })
   }
 
   clearAuthzEntries(projectId: string): void {
@@ -831,18 +905,38 @@ export class WirestoatDb {
           r.response?.status ?? null, r.resourceType, r.timestamp, JSON.stringify(slim)
         )
       }
-      this.run(
-        `DELETE FROM requests WHERE project_id = ? AND id IN (
-           SELECT id FROM requests WHERE project_id = ? ORDER BY timestamp DESC LIMIT -1 OFFSET ?)`,
-        projectId, projectId, MAX_REQUESTS_PER_PROJECT
-      )
+      let est = this.requestCountEstimate.get(projectId)
+      if (est === undefined) {
+        est = this.countRequests(projectId)
+      } else {
+        est += reqs.length
+      }
+      if (est > MAX_REQUESTS_PER_PROJECT) {
+        const exact = this.countRequests(projectId)
+        if (exact > MAX_REQUESTS_PER_PROJECT) {
+          this.run(
+            `DELETE FROM requests WHERE project_id = ? AND id IN (
+               SELECT id FROM requests WHERE project_id = ? ORDER BY timestamp DESC LIMIT -1 OFFSET ?)`,
+            projectId, projectId, MAX_REQUESTS_PER_PROJECT
+          )
+          est = MAX_REQUESTS_PER_PROJECT
+        } else {
+          est = exact
+        }
+      }
+      this.requestCountEstimate.set(projectId, est)
     })
   }
 
   /** Most recent requests first-loaded, returned in chronological order. */
   listRequests(projectId: string, limit = 5000): NetworkRequest[] {
     const rows = this.all('SELECT data FROM requests WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?', projectId, limit)
-    return rows.reverse().map((r) => JSON.parse(r.data as string) as NetworkRequest)
+    const out: NetworkRequest[] = []
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const parsed = safeJsonParse<NetworkRequest | null>(rows[i].data, null)
+      if (parsed) out.push(parsed)
+    }
+    return out
   }
 
   countRequests(projectId: string): number {
@@ -850,9 +944,13 @@ export class WirestoatDb {
   }
 
   clearRequests(projectId: string, tabId?: string): void {
-    this.clearResponseBodies(projectId, tabId)
-    if (tabId) this.run('DELETE FROM requests WHERE project_id = ? AND tab_id = ?', projectId, tabId)
-    else this.run('DELETE FROM requests WHERE project_id = ?', projectId)
+    this.tx(() => {
+      this.clearResponseBodies(projectId, tabId)
+      if (tabId) this.run('DELETE FROM requests WHERE project_id = ? AND tab_id = ?', projectId, tabId)
+      else this.run('DELETE FROM requests WHERE project_id = ?', projectId)
+    })
+    if (tabId) this.requestCountEstimate.delete(projectId)
+    else this.requestCountEstimate.set(projectId, 0)
   }
 
   // ---- disk-backed response bodies (optional per-project MB cap) ------------
@@ -952,15 +1050,21 @@ export class WirestoatDb {
   // ---- replay -------------------------------------------------------------
 
   listReplays(projectId: string): ReplayRequest[] {
-    return this.all('SELECT * FROM replay_requests WHERE project_id = ? ORDER BY created_at, rowid', projectId).map((r) => ({
-      id: r.id as string,
-      projectId: r.project_id as string,
-      name: r.name as string,
-      sourceRequestId: (r.source_request_id as string | null) ?? undefined,
-      request: JSON.parse(r.request as string) as ReplayRequestSnapshot,
-      createdAt: r.created_at as number,
-      updatedAt: r.updated_at as number
-    }))
+    const out: ReplayRequest[] = []
+    for (const r of this.all('SELECT * FROM replay_requests WHERE project_id = ? ORDER BY created_at, rowid', projectId)) {
+      const request = safeJsonParse<ReplayRequestSnapshot | null>(r.request, null)
+      if (!request) continue
+      out.push({
+        id: r.id as string,
+        projectId: r.project_id as string,
+        name: r.name as string,
+        sourceRequestId: (r.source_request_id as string | null) ?? undefined,
+        request,
+        createdAt: r.created_at as number,
+        updatedAt: r.updated_at as number
+      })
+    }
+    return out
   }
 
   createReplay(projectId: string, name: string, request: ReplayRequestSnapshot, sourceRequestId?: string): ReplayRequest {
@@ -974,14 +1078,18 @@ export class WirestoatDb {
   }
 
   updateReplay(id: string, patch: { name?: string; request?: ReplayRequestSnapshot }, projectId?: string): void {
-    if (typeof patch.name === 'string') {
-      if (projectId) this.run('UPDATE replay_requests SET name = ?, updated_at = ? WHERE id = ? AND project_id = ?', patch.name, Date.now(), id, projectId)
-      else this.run('UPDATE replay_requests SET name = ?, updated_at = ? WHERE id = ?', patch.name, Date.now(), id)
-    }
-    if (patch.request !== undefined) {
-      if (projectId) this.run('UPDATE replay_requests SET request = ?, updated_at = ? WHERE id = ? AND project_id = ?', JSON.stringify(patch.request), Date.now(), id, projectId)
-      else this.run('UPDATE replay_requests SET request = ?, updated_at = ? WHERE id = ?', JSON.stringify(patch.request), Date.now(), id)
-    }
+    if (typeof patch.name !== 'string' && patch.request === undefined) return
+    this.tx(() => {
+      const now = Date.now()
+      if (typeof patch.name === 'string') {
+        if (projectId) this.run('UPDATE replay_requests SET name = ?, updated_at = ? WHERE id = ? AND project_id = ?', patch.name, now, id, projectId)
+        else this.run('UPDATE replay_requests SET name = ?, updated_at = ? WHERE id = ?', patch.name, now, id)
+      }
+      if (patch.request !== undefined) {
+        if (projectId) this.run('UPDATE replay_requests SET request = ?, updated_at = ? WHERE id = ? AND project_id = ?', JSON.stringify(patch.request), now, id, projectId)
+        else this.run('UPDATE replay_requests SET request = ?, updated_at = ? WHERE id = ?', JSON.stringify(patch.request), now, id)
+      }
+    })
   }
 
   removeReplay(id: string, projectId?: string): void {
@@ -1025,7 +1133,9 @@ export class WirestoatDb {
         data.identity ? JSON.stringify(data.identity) : null,
         appliedRules ? JSON.stringify(appliedRules) : null
       )
-      if (data.response) this.run('UPDATE replay_attempts SET full_response = ? WHERE id = ?', JSON.stringify(data.response), attempt.id)
+      if (data.response) {
+        this.run('UPDATE replay_attempts SET full_response = ? WHERE id = ?', JSON.stringify(capResponse(data.response, MAX_FULL_RESPONSE_BYTES)), attempt.id)
+      }
       return attempt
     })
   }
@@ -1033,7 +1143,7 @@ export class WirestoatDb {
   fullAttemptResponse(id: string): ReplayResponseSnapshot | undefined {
     const row = this.all('SELECT full_response, response FROM replay_attempts WHERE id = ?', id)[0]
     const raw = row?.full_response ?? row?.response
-    return raw ? JSON.parse(raw as string) as ReplayResponseSnapshot : undefined
+    return safeJsonParse<ReplayResponseSnapshot | undefined>(raw, undefined)
   }
 
   listAttempts(replayId: string, projectId?: string): ReplayAttempt[] {
@@ -1044,18 +1154,27 @@ export class WirestoatDb {
           projectId
         )
       : this.all('SELECT * FROM replay_attempts WHERE replay_id = ? ORDER BY number', replayId)
-    return rows.map((r) => ({
-      id: r.id as string,
-      replayId: r.replay_id as string,
-      number: r.number as number,
-      request: JSON.parse(r.request as string) as ReplayRequestSnapshot,
-      response: r.response ? (JSON.parse(r.response as string) as ReplayResponseSnapshot) : undefined,
-      error: (r.error as string | null) ?? undefined,
-      sentAt: r.sent_at as number,
-      durationMs: r.duration_ms as number,
-      ...(r.identity ? { identity: JSON.parse(r.identity as string) as AttemptIdentity } : {}),
-      ...(r.applied_rules ? { appliedRules: JSON.parse(r.applied_rules as string) as string[] } : {})
-    }))
+    const out: ReplayAttempt[] = []
+    for (const r of rows) {
+      const request = safeJsonParse<ReplayRequestSnapshot | null>(r.request, null)
+      if (!request) continue
+      const response = safeJsonParse<ReplayResponseSnapshot | undefined>(r.response, undefined)
+      const identity = safeJsonParse<AttemptIdentity | undefined>(r.identity, undefined)
+      const appliedRules = safeJsonParse<string[] | undefined>(r.applied_rules, undefined)
+      out.push({
+        id: r.id as string,
+        replayId: r.replay_id as string,
+        number: r.number as number,
+        request,
+        response,
+        error: (r.error as string | null) ?? undefined,
+        sentAt: r.sent_at as number,
+        durationMs: r.duration_ms as number,
+        ...(identity ? { identity } : {}),
+        ...(appliedRules ? { appliedRules } : {})
+      })
+    }
+    return out
   }
 
   // ---- identity auth (last auth headers seen per identity + host) -----------
@@ -1292,19 +1411,19 @@ function toNote(r: Row): Note {
     projectId: r.project_id as string,
     title: r.title as string,
     body: r.body as string,
-    links: JSON.parse(r.links as string) as NoteLink[],
+    links: safeJsonParse<NoteLink[]>(r.links, []),
     createdAt: r.created_at as number,
     updatedAt: r.updated_at as number
   }
 }
 
 function toSequence(r: Row): Sequence {
-  const options = typeof r.options === 'string' && r.options ? (JSON.parse(r.options) as SequenceOptions) : { cookieJar: true, followRedirects: false }
+  const options = safeJsonParse<SequenceOptions>(r.options, { cookieJar: true, followRedirects: false })
   return {
     id: r.id as string,
     projectId: r.project_id as string,
     name: r.name as string,
-    steps: sanitizeSteps(JSON.parse(r.steps as string)),
+    steps: sanitizeSteps(safeJsonParse(r.steps, [])),
     options,
     createdAt: r.created_at as number,
     updatedAt: r.updated_at as number
@@ -1316,14 +1435,7 @@ function withEvidenceId(e: EvidenceInput, at: number): Evidence {
 }
 
 function toFinding(r: Row): Finding {
-  let meta: Record<string, unknown> = {}
-  if (typeof r.report_meta === 'string' && r.report_meta) {
-    try {
-      meta = JSON.parse(r.report_meta) as Record<string, unknown>
-    } catch {
-      /* ignore */
-    }
-  }
+  const meta = safeJsonParse<Record<string, unknown>>(r.report_meta, {})
   return {
     id: r.id as string,
     projectId: r.project_id as string,
@@ -1338,19 +1450,19 @@ function toFinding(r: Row): Finding {
     ...(typeof meta.impact === 'string' ? { impact: meta.impact } : {}),
     ...(typeof meta.remediation === 'string' ? { remediation: meta.remediation } : {}),
     notes: r.notes as string,
-    tags: JSON.parse(r.tags as string) as string[],
-    evidence: JSON.parse(r.evidence as string) as Evidence[],
+    tags: safeJsonParse<string[]>(r.tags, []),
+    evidence: safeJsonParse<Evidence[]>(r.evidence, []),
     createdAt: r.created_at as number,
     updatedAt: r.updated_at as number
   }
 }
 
-function capResponse(r: ReplayResponseSnapshot): ReplayResponseSnapshot {
+function capResponse(r: ReplayResponseSnapshot, maxBytes = MAX_STORED_BODY_BYTES): ReplayResponseSnapshot {
   const binary = r.bodyBase64 !== undefined ? Buffer.from(r.bodyBase64, 'base64') : undefined
   const bytes = binary ?? Buffer.from(r.body)
   const bodyHash = r.bodyHash ?? (!r.truncated && !r.body.startsWith('[binary content,') ? createHash('sha256').update(bytes).digest('hex') : undefined)
-  if (bytes.length <= MAX_STORED_BODY_BYTES) return { ...r, bodyHash }
-  return { ...r, bodyHash, ...(binary ? { bodyBase64: bytes.subarray(0, MAX_STORED_BODY_BYTES).toString('base64') } : { body: bytes.subarray(0, MAX_STORED_BODY_BYTES).toString('utf8') }), truncated: true }
+  if (bytes.length <= maxBytes) return { ...r, bodyHash }
+  return { ...r, bodyHash, ...(binary ? { bodyBase64: bytes.subarray(0, maxBytes).toString('base64') } : { body: bytes.subarray(0, maxBytes).toString('utf8') }), truncated: true }
 }
 
 function toProject(r: Row): Project {

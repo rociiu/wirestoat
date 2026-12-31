@@ -186,4 +186,41 @@ describe('migrations', () => {
     db.removeProject(p.id)
     expect(db.listNotes(p.id)).toHaveLength(0)
   })
+
+  it('sets busy_timeout, survives corrupt JSON rows, exports/imports interceptFilter, and caps imported runs', () => {
+    const timeout = (db as any).all('PRAGMA busy_timeout')[0]
+    expect(Object.values(timeout)[0]).toBe(5000)
+
+    const p = db.createProject('resilience')
+    const s = db.listSessions(p.id)[0]
+    db.saveRequests(p.id, [makeRequest({ id: 'ok-1', sessionId: s.id })])
+    ;(db as any).run(
+      'INSERT INTO requests (id, project_id, session_id, tab_id, method, url, host, status, resource_type, timestamp, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'bad-1', p.id, s.id, 't1', 'GET', 'https://a.test/', 'a.test', 200, 'Fetch', Date.now(), '{not-valid-json'
+    )
+    expect(db.listRequests(p.id).map((r) => r.id)).toEqual(['ok-1'])
+
+    db.setInterceptFilter(p.id, { methods: ['POST', 'PUT'], urlPattern: 'api.test/v1', urlRegex: false, statusFilter: '>=400', resourceTypes: ['Fetch'] })
+    const exported = db.exportProject(p.id)
+    expect(exported.interceptFilter?.methods).toEqual(['POST', 'PUT'])
+    expect(exported.interceptFilter?.urlPattern).toBe('api.test/v1')
+
+    // Over-limit intruderRuns in an untrusted export get capped to MAX_INTRUDER_RUNS
+    const hugeExport = {
+      ...exported,
+      intruderRuns: Array.from({ length: 65 }, (_, i) => ({
+        id: `ir-${i}`,
+        projectId: p.id,
+        replayId: null,
+        name: `Run ${i}`,
+        status: 'complete' as const,
+        config: { mode: 'sniper' as const, rawTemplate: 'GET /§1§ HTTP/1.1', baseUrl: 'https://a.test/', lists: [['a']], encode: true, delayMs: 0 },
+        results: [],
+        createdAt: i + 1
+      }))
+    }
+    const imported = db.importProject(hugeExport)
+    expect(db.getInterceptFilter(imported.id).methods).toEqual(['POST', 'PUT'])
+    expect(db.listIntruderRuns(imported.id)).toHaveLength(50)
+  })
 })
