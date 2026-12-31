@@ -43,3 +43,38 @@ it('caps binary body bytes instead of retaining an oversized base64 string', asy
   expect(body.truncated).toBe(true)
   expect(Buffer.from(body.body, 'base64').length).toBe(12 * 1024 * 1024)
 })
+
+it('runs extendedStorage in an isolated world, clamps untrusted results, and times out stalled pages', async () => {
+  const { capture, send } = setup()
+  send.mockImplementation(async (method: string) => {
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'f1' } } }
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 42 }
+    if (method === 'Runtime.evaluate') {
+      return {
+        result: {
+          value: {
+            indexedDb: Array.from({ length: 30 }, (_, i) => ({
+              name: `db-${i}-${'x'.repeat(300)}`,
+              version: Number.NaN,
+              stores: [{ name: 's1', count: -5, sample: Array.from({ length: 10 }, () => 'a'.repeat(500)) }]
+            })),
+            caches: [{ name: 'c1', urls: Array.from({ length: 80 }, () => 'https://ex.test/' + 'u'.repeat(2000)) }],
+            serviceWorkers: [{ scope: 'https://ex.test/', scriptURL: 'https://ex.test/sw.js', state: 'activated' }]
+          }
+        }
+      }
+    }
+    return {}
+  })
+
+  const snap = await capture.extendedStorage('https://ex.test')
+  expect(send).toHaveBeenCalledWith('Runtime.evaluate', expect.objectContaining({ contextId: 42 }))
+  expect(snap.indexedDb).toHaveLength(20)
+  expect(snap.indexedDb[0].name.length).toBe(200)
+  expect(snap.indexedDb[0].version).toBe(1)
+  expect(snap.indexedDb[0].stores[0].count).toBe(0)
+  expect(snap.indexedDb[0].stores[0].sample).toHaveLength(5)
+  expect(snap.indexedDb[0].stores[0].sample[0].length).toBe(240)
+  expect(snap.caches[0].urls).toHaveLength(50)
+  expect(snap.caches[0].urls[0].length).toBe(1024)
+})

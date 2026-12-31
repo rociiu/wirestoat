@@ -315,7 +315,9 @@ export class TabCapture {
 
   /** Inspect IndexedDB databases, Cache Storage buckets, and Service Workers for the active tab's origin. */
   async extendedStorage(origin: string): Promise<ExtendedStorageSnapshot> {
+    const expectedOriginLit = JSON.stringify(origin)
     const expr = `(async () => {
+      if (typeof location === 'undefined' || location.origin !== ${expectedOriginLit}) return null;
       const indexedDb = [];
       if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
         const dbs = await indexedDB.databases();
@@ -380,25 +382,43 @@ export class TabCapture {
       }
       return { indexedDb, caches: cachesList, serviceWorkers };
     })()`
-    const res = await this.cdp
-      .send<{ result?: { value?: Omit<ExtendedStorageSnapshot, 'origin'> } }>('Runtime.evaluate', {
+
+    // Evaluate inside a fresh CDP isolated world so page scripts cannot tamper with Promise/indexedDB/caches prototypes.
+    let contextId: number | undefined
+    const tree = await this.cdp.send<{ frameTree?: { frame?: { id?: string } } }>('Page.getFrameTree').catch(() => null)
+    const frameId = tree?.frameTree?.frame?.id
+    if (frameId) {
+      const world = await this.cdp
+        .send<{ executionContextId?: number }>('Page.createIsolatedWorld', {
+          frameId,
+          worldName: 'wirestoat-storage',
+          grantUniveralAccess: false
+        })
+        .catch(() => null)
+      if (typeof world?.executionContextId === 'number') contextId = world.executionContextId
+    }
+
+    let timer: NodeJS.Timeout | undefined
+    const evalPromise = this.cdp
+      .send<{ result?: { value?: unknown } }>('Runtime.evaluate', {
         expression: expr,
+        ...(contextId !== undefined ? { contextId } : {}),
         awaitPromise: true,
         returnByValue: true,
         silent: true
       })
       .catch(() => null)
-    const val = res?.result?.value
-    return {
-      origin,
-      indexedDb: val?.indexedDb ?? [],
-      caches: val?.caches ?? [],
-      serviceWorkers: val?.serviceWorkers ?? []
-    }
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 4000)
+    })
+    const res = await Promise.race([evalPromise, timeoutPromise]).finally(() => {
+      if (timer) clearTimeout(timer)
+    })
+    return sanitizeExtendedStorage(origin, res?.result?.value)
   }
 
   domMonitorState(): DomMonitorState {
-    return { tabId: this.deps.tabId, enabled: this.domMonitor.enabled, events: this.domMonitor.events }
+    return { tabId: this.deps.tabId, enabled: this.domMonitor.enabled, events: [...this.domMonitor.events] }
   }
 
   async setDomMonitor(enabled: boolean): Promise<DomMonitorState> {
@@ -417,3 +437,48 @@ export class TabCapture {
 }
 
 export type { CookieInfo }
+
+function sanitizeExtendedStorage(origin: string, raw: unknown): ExtendedStorageSnapshot {
+  const empty: ExtendedStorageSnapshot = { origin, indexedDb: [], caches: [], serviceWorkers: [] }
+  if (!raw || typeof raw !== 'object') return empty
+  const v = raw as Record<string, unknown>
+  const indexedDb: ExtendedStorageSnapshot['indexedDb'] = Array.isArray(v.indexedDb)
+    ? v.indexedDb
+        .filter((d): d is Record<string, unknown> => !!d && typeof d === 'object' && typeof (d as Record<string, unknown>).name === 'string')
+        .slice(0, 20)
+        .map((d) => ({
+          name: String(d.name).slice(0, 200),
+          version: typeof d.version === 'number' && Number.isFinite(d.version) ? d.version : 1,
+          stores: Array.isArray(d.stores)
+            ? d.stores
+                .filter((st): st is Record<string, unknown> => !!st && typeof st === 'object' && typeof (st as Record<string, unknown>).name === 'string')
+                .slice(0, 20)
+                .map((st) => ({
+                  name: String(st.name).slice(0, 200),
+                  count: typeof st.count === 'number' && Number.isFinite(st.count) && st.count >= 0 ? Math.floor(st.count) : 0,
+                  sample: Array.isArray(st.sample) ? st.sample.slice(0, 5).map((item) => String(item).slice(0, 240)) : []
+                }))
+            : []
+        }))
+    : []
+  const caches: ExtendedStorageSnapshot['caches'] = Array.isArray(v.caches)
+    ? v.caches
+        .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object' && typeof (c as Record<string, unknown>).name === 'string')
+        .slice(0, 20)
+        .map((c) => ({
+          name: String(c.name).slice(0, 200),
+          urls: Array.isArray(c.urls) ? c.urls.slice(0, 50).map((u) => String(u).slice(0, 1024)) : []
+        }))
+    : []
+  const serviceWorkers: ExtendedStorageSnapshot['serviceWorkers'] = Array.isArray(v.serviceWorkers)
+    ? v.serviceWorkers
+        .filter((sw): sw is Record<string, unknown> => !!sw && typeof sw === 'object')
+        .slice(0, 20)
+        .map((sw) => ({
+          scope: String(sw.scope ?? '').slice(0, 1024),
+          scriptURL: String(sw.scriptURL ?? '').slice(0, 1024),
+          state: String(sw.state ?? 'registered').slice(0, 64)
+        }))
+    : []
+  return { origin, indexedDb, caches, serviceWorkers }
+}

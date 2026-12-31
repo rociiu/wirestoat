@@ -1,28 +1,36 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { DomEventKind, DomMonitorEvent } from '@shared/types'
 import type { CdpTransport } from './cdp'
 
-const BINDING = '__wirestoatDomMonitor'
+const DEFAULT_BINDING = '__wirestoatDomMonitor'
 const MAX_EVENTS = 300
 const MAX_BINDING_PAYLOAD_CHARS = 8192
+const MAX_EVENTS_PER_SEC = 100
 const NOTIFY_THROTTLE_MS = 50
 
 /**
- * Opt-in passive page script that logs:
+ * Build an opt-in passive page script that logs:
  *  1) `window.addEventListener('message', ...)` registrations (checking whether the handler references `.origin`)
  *  2) incoming `message` events (origin + truncated data preview)
  *  3) DOM sink writes (`innerHTML`, `outerHTML`, `document.write`) that contain values from URL query/hash, `window.name`, or `document.referrer`
  *
- * Strictly observational — never injects or alters application data.
+ * Captures the randomized CDP binding into a local closure and immediately deletes it from `window`
+ * so page scripts cannot easily fingerprint, disable, or flood the bridge.
  */
-const MONITOR_SCRIPT = `(() => {
-  if (window.__wirestoatDomMonInstalled) { window.__wirestoatDomMonActive = true; return; }
-  window.__wirestoatDomMonInstalled = true;
-  window.__wirestoatDomMonActive = true;
+function buildMonitorScript(bindingName: string, token: string): string {
+  const bLit = JSON.stringify(bindingName)
+  const tokLit = JSON.stringify(token)
+  return `(() => {
+  const emitFn = typeof window[${bLit}] === 'function' ? window[${bLit}] : null;
+  if (!emitFn) return;
+  try { delete window[${bLit}]; } catch {}
+  const activeKey = Symbol.for('wirestoat.dm.' + ${tokLit});
+  if (window[activeKey]) return;
+  Object.defineProperty(window, activeKey, { value: true, configurable: true, enumerable: false, writable: false });
   const send = (kind, subject, detail, flag, stack) => {
-    if (!window.__wirestoatDomMonActive || typeof window.${BINDING} !== 'function') return;
+    if (!window[activeKey]) return;
     try {
-      window.${BINDING}(JSON.stringify({ kind, subject, detail: String(detail ?? '').slice(0, 600), flag: flag || '', stack: String(stack ?? '').slice(0, 600) }));
+      emitFn(JSON.stringify({ kind, subject, detail: String(detail ?? '').slice(0, 600), flag: flag || '', stack: String(stack ?? '').slice(0, 600) }));
     } catch {}
   };
   const cleanStack = () => {
@@ -49,7 +57,7 @@ const MONITOR_SCRIPT = `(() => {
     return out;
   };
   const checkSink = (sinkName, val) => {
-    if (!window.__wirestoatDomMonActive || typeof val !== 'string' || val.length < 4) return;
+    if (!window[activeKey] || typeof val !== 'string' || val.length < 4) return;
     const sources = collectSources();
     for (const [src, needle] of sources) {
       if (val.includes(needle)) {
@@ -62,7 +70,7 @@ const MONITOR_SCRIPT = `(() => {
   // 1. Observe message listener registrations
   const origAdd = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function(type, listener, options) {
-    if (window.__wirestoatDomMonActive && type === 'message' && typeof listener === 'function') {
+    if (window[activeKey] && type === 'message' && typeof listener === 'function') {
       const src = Function.prototype.toString.call(listener);
       const hasOriginCheck = /\\.origin\\b/.test(src);
       send(
@@ -78,7 +86,7 @@ const MONITOR_SCRIPT = `(() => {
 
   // 2. Observe incoming postMessage events
   origAdd.call(window, 'message', (ev) => {
-    if (!window.__wirestoatDomMonActive) return;
+    if (!window[activeKey]) return;
     let preview = '';
     try { preview = typeof ev.data === 'string' ? ev.data : JSON.stringify(ev.data); } catch { preview = String(ev.data); }
     send('postMessage-event', ev.origin || '(empty origin)', preview, ev.source === window ? 'same-window' : 'cross-window', '');
@@ -105,6 +113,7 @@ const MONITOR_SCRIPT = `(() => {
     return origWrite.apply(this, args);
   };
 })();`
+}
 
 /**
  * Per-tab opt-in DOM & postMessage passive inspector. Disabled by default so
@@ -113,9 +122,14 @@ const MONITOR_SCRIPT = `(() => {
 export class DomMonitor {
   enabled = false
   events: DomMonitorEvent[] = []
+  private bindingName = DEFAULT_BINDING
+  private scriptToken = ''
   private scriptId: string | null = null
   private bindingInstalled = false
   private notifyTimer: NodeJS.Timeout | null = null
+  private toggleGen = 0
+  private rateWindowStart = 0
+  private rateWindowCount = 0
 
   constructor(
     private tabId: string,
@@ -139,6 +153,8 @@ export class DomMonitor {
   }
 
   dispose(): void {
+    this.toggleGen++
+    this.enabled = false
     if (this.notifyTimer) {
       clearTimeout(this.notifyTimer)
       this.notifyTimer = null
@@ -147,30 +163,73 @@ export class DomMonitor {
 
   async setEnabled(cdp: CdpTransport, on: boolean): Promise<void> {
     if (on === this.enabled) return
+    const gen = ++this.toggleGen
     this.enabled = on
     if (on) {
-      if (!this.bindingInstalled) {
-        await cdp.send('Runtime.enable').catch(() => {})
-        await cdp.send('Page.enable').catch(() => {})
-        await cdp.send('Runtime.addBinding', { name: BINDING }).catch(() => {})
-        this.bindingInstalled = true
+      const nextBinding = `__ws_dm_${randomBytes(12).toString('hex')}`
+      const nextToken = randomBytes(8).toString('hex')
+      await cdp.send('Runtime.enable').catch(() => {})
+      await cdp.send('Page.enable').catch(() => {})
+      if (this.toggleGen !== gen) return
+      let bindingOk = false
+      try {
+        await cdp.send('Runtime.addBinding', { name: nextBinding })
+        bindingOk = true
+      } catch {
+        bindingOk = false
       }
-      const added = await cdp.send<{ identifier: string }>('Page.addScriptToEvaluateOnNewDocument', { source: MONITOR_SCRIPT }).catch(() => null)
+      if (this.toggleGen !== gen) {
+        if (bindingOk) await cdp.send('Runtime.removeBinding', { name: nextBinding }).catch(() => {})
+        return
+      }
+      if (!bindingOk) {
+        this.enabled = false
+        this.flushNotify()
+        return
+      }
+      this.bindingName = nextBinding
+      this.scriptToken = nextToken
+      this.bindingInstalled = true
+      const script = buildMonitorScript(nextBinding, nextToken)
+      const added = await cdp.send<{ identifier: string }>('Page.addScriptToEvaluateOnNewDocument', { source: script }).catch(() => null)
+      if (this.toggleGen !== gen) {
+        if (added?.identifier) await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: added.identifier }).catch(() => {})
+        await cdp.send('Runtime.removeBinding', { name: nextBinding }).catch(() => {})
+        this.bindingInstalled = false
+        return
+      }
       this.scriptId = added?.identifier ?? null
-      await cdp.send('Runtime.evaluate', { expression: MONITOR_SCRIPT, silent: true }).catch(() => {})
+      await cdp.send('Runtime.evaluate', { expression: script, silent: true }).catch(() => {})
     } else {
-      if (this.scriptId) {
-        await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.scriptId }).catch(() => {})
-        this.scriptId = null
+      const prevScript = this.scriptId
+      const prevBinding = this.bindingName
+      const prevToken = this.scriptToken
+      const hadBinding = this.bindingInstalled
+      this.scriptId = null
+      this.bindingInstalled = false
+      if (prevScript) {
+        await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: prevScript }).catch(() => {})
       }
-      await cdp.send('Runtime.evaluate', { expression: 'window.__wirestoatDomMonActive = false;', silent: true }).catch(() => {})
+      if (hadBinding) {
+        await cdp.send('Runtime.removeBinding', { name: prevBinding }).catch(() => {})
+      }
+      if (prevToken) {
+        const keyLit = JSON.stringify('wirestoat.dm.' + prevToken)
+        await cdp.send('Runtime.evaluate', { expression: `try { delete window[Symbol.for(${keyLit})]; } catch {}`, silent: true }).catch(() => {})
+      }
     }
-    this.flushNotify()
+    if (this.toggleGen === gen) this.flushNotify()
   }
 
   onBinding(params: { name?: string; payload?: string }): boolean {
-    if (params.name !== BINDING || !this.enabled || typeof params.payload !== 'string') return false
+    if (params.name !== this.bindingName || !this.enabled || typeof params.payload !== 'string') return false
     if (params.payload.length > MAX_BINDING_PAYLOAD_CHARS) return true
+    const now = Date.now()
+    if (now - this.rateWindowStart >= 1000) {
+      this.rateWindowStart = now
+      this.rateWindowCount = 0
+    }
+    if (++this.rateWindowCount > MAX_EVENTS_PER_SEC) return true
     try {
       const p = JSON.parse(params.payload) as { kind?: DomEventKind; subject?: string; detail?: string; flag?: string; stack?: string }
       const kind: DomEventKind =
@@ -179,13 +238,14 @@ export class DomMonitor {
         id: randomUUID(),
         tabId: this.tabId,
         kind,
-        timestamp: Date.now(),
+        timestamp: now,
         subject: String(p.subject ?? '').slice(0, 200),
         detail: String(p.detail ?? '').slice(0, 600),
         ...(p.flag ? { flag: String(p.flag).slice(0, 200) } : {}),
         ...(p.stack ? { stack: String(p.stack).slice(0, 600) } : {})
       }
-      this.events = [ev, ...this.events].slice(0, MAX_EVENTS)
+      this.events.unshift(ev)
+      if (this.events.length > MAX_EVENTS) this.events.length = MAX_EVENTS
       this.scheduleNotify()
       return true
     } catch {

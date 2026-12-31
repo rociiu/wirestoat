@@ -180,6 +180,47 @@ describe('Open-source security hardening', () => {
     }
   })
 
+  it('randomizes and cleans up DomMonitor bindings on disable, rate-limits floods, and prevents toggle races', async () => {
+    const calls: Array<{ method: string; params: any }> = []
+    let releaseAddScript!: () => void
+    const cdp: any = {
+      attach() {},
+      detach() {},
+      onEvent() {},
+      send: vi.fn(async (method: string, params?: any) => {
+        calls.push({ method, params })
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+          await new Promise<void>((r) => {
+            releaseAddScript = r
+          })
+          return { identifier: 'scr-1' }
+        }
+        return {}
+      })
+    }
+    const mon = new DomMonitor('tab-race', () => {})
+    const pOn = mon.setEnabled(cdp, true)
+    await vi.waitFor(() => expect(calls.some((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument')).toBe(true))
+    const binding = calls.find((c) => c.method === 'Runtime.addBinding')?.params?.name as string
+    expect(binding).toMatch(/^__ws_dm_[a-f0-9]{24}$/)
+
+    // Disable while enable is still awaiting Page.addScriptToEvaluateOnNewDocument
+    const pOff = mon.setEnabled(cdp, false)
+    releaseAddScript()
+    await Promise.all([pOn, pOff])
+    expect(mon.enabled).toBe(false)
+    expect(calls.some((c) => c.method === 'Page.removeScriptToEvaluateOnNewDocument' && c.params?.identifier === 'scr-1')).toBe(true)
+    expect(calls.some((c) => c.method === 'Runtime.removeBinding' && c.params?.name === binding)).toBe(true)
+
+    // Rate limit caps tight-loop event floods
+    mon.enabled = true
+    for (let i = 0; i < 200; i++) {
+      mon.onBinding({ name: binding, payload: JSON.stringify({ kind: 'dom-sink', subject: `e${i}`, detail: 'x' }) })
+    }
+    expect(mon.events.length).toBeLessThanOrEqual(100)
+    mon.dispose()
+  })
+
   it('restricts local MITM CA directory and private key permissions on POSIX systems', async () => {
     if (process.platform === 'win32') return
     const dir = await mkdtemp(join(tmpdir(), 'wirestoat-ca-perms-'))

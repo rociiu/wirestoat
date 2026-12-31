@@ -211,7 +211,7 @@ describe('Phase 4: Passive Security Leads & Opt-In DOM Monitor', () => {
   it('DomMonitor stays off until opted in and captures postMessage / DOM sink bindings', async () => {
     const calls: string[] = []
     const cdp = {
-      send: vi.fn(async (method: string) => {
+      send: vi.fn(async (method: string, _params?: unknown) => {
         calls.push(method)
         return method === 'Page.addScriptToEvaluateOnNewDocument' ? { identifier: 'scr-1' } : {}
       })
@@ -225,9 +225,11 @@ describe('Phase 4: Passive Security Leads & Opt-In DOM Monitor', () => {
     expect(mon.enabled).toBe(true)
     expect(calls).toContain('Runtime.addBinding')
     expect(calls).toContain('Page.addScriptToEvaluateOnNewDocument')
+    const bindingCall = cdp.send.mock.calls.find(([m]: unknown[]) => m === 'Runtime.addBinding')
+    const bindingName = (bindingCall?.[1] as { name?: string } | undefined)?.name ?? '__wirestoatDomMonitor'
 
     const handled = mon.onBinding({
-      name: '__wirestoatDomMonitor',
+      name: bindingName,
       payload: JSON.stringify({
         kind: 'postMessage-listener',
         subject: 'onMsg',
