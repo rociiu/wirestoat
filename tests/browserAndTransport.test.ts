@@ -164,6 +164,25 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
 
     c.respondAuth(sent[0].payload.id, 'alice', 'hunter2')
     expect(cb1).toHaveBeenCalledWith('alice', 'hunter2')
+
+    // Popup auth prompt cancelled on popup detach, and auto-cancelled when rendererUnavailable is true
+    const cbPopup = vi.fn()
+    c.onAuthRequired(
+      { id: 't1' },
+      { url: 'https://sso.other.test/auth', host: 'sso.other.test', realm: 'SSO', scheme: 'basic', isProxy: false, isPopup: true, crossOrigin: true, pageOrigin: 'https://app.test' },
+      cbPopup,
+      'popup:1'
+    )
+    expect(sent[1].payload.crossOrigin).toBe(true)
+    expect(sent[1].payload.isPopup).toBe(true)
+    c.cancelPendingAuth('popup:1')
+    expect(cbPopup).toHaveBeenCalledWith()
+
+    const cbUnavail = vi.fn()
+    c.rendererUnavailable = true
+    c.onAuthRequired({ id: 't1' }, { url: 'https://staging.example.com/', host: 'staging.example.com', realm: '', scheme: 'basic', isProxy: false }, cbUnavail)
+    expect(cbUnavail).toHaveBeenCalledWith()
+    expect(sent).toHaveLength(2)
     expect(c.pendingAuth.size).toBe(0)
 
     const cb2 = vi.fn()

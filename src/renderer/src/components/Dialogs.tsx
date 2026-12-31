@@ -166,8 +166,16 @@ function HttpAuthDialog({ prompt, onClose }: { prompt: BrowserAuthPrompt; onClos
 
   return (
     <Modal title={prompt.isProxy ? 'Proxy Authentication Required' : 'HTTP Authentication Required'} onClose={cancel}>
+      {prompt.crossOrigin && (
+        <div className="notice warn" style={{ marginBottom: 10 }}>
+          Cross-origin challenge: requested by <strong>{prompt.host}</strong> while viewing{' '}
+          <code>{prompt.pageOrigin ?? 'another origin'}</code>
+          {prompt.isPopup ? ' (popup window)' : ''}. Verify before entering credentials.
+        </div>
+      )}
       <p className="muted small" style={{ marginTop: 0 }}>
-        <strong>{prompt.host}</strong> requested <code>{prompt.scheme.toUpperCase()}</code> credentials
+        <strong>{prompt.host}</strong>
+        {prompt.isPopup ? ' (popup window)' : ''} requested <code>{prompt.scheme.toUpperCase()}</code> credentials
         {prompt.realm ? (
           <>
             {' '}for realm <code>{prompt.realm}</code>

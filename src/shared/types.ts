@@ -49,6 +49,12 @@ export interface BrowserAuthPrompt {
   realm: string
   scheme: string
   isProxy: boolean
+  /** Top-level page/popup origin requesting auth (for spoofing / cross-origin subresource awareness). */
+  pageOrigin?: string
+  /** True when triggered from an OAuth/SSO popup window. */
+  isPopup?: boolean
+  /** True when an HTTP auth challenge originated from a different origin than the top-level page. */
+  crossOrigin?: boolean
 }
 
 export interface BrowserNotice {

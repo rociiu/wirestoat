@@ -183,8 +183,8 @@ export class Controller {
   private interactsh = new InteractshClient()
   /** Tabs with DOM Monitor enabled (preserved across blank tabs and session switches). */
   private domMonitorTabs = new Set<string>()
-  /** Pending HTTP Basic/Digest/Proxy auth prompts awaiting user response. */
-  private pendingAuth = new Map<string, { tabId: string; callback: (username?: string, password?: string) => void }>()
+  /** Pending HTTP Basic/Digest/Proxy auth prompts awaiting user response, keyed by prompt id and owning tab/popup id. */
+  private pendingAuth = new Map<string, { ownerId: string; callback: (username?: string, password?: string) => void }>()
   /** Partitions that already have download and cert-verify hooks attached, mapped to their cleanup callback. */
   private hookedPartitions = new Map<string, () => void>()
   /** Resolves once the latest session proxy & hook configuration has finished applying. */
@@ -259,7 +259,8 @@ export class Controller {
       popupDetached: (popupId) => this.onPopupDetached(popupId),
       shouldIgnoreCertError: () => this.networkSettings().ignoreTlsErrors,
       devToolsClosed: (tab) => this.onTabDevToolsClosed(tab),
-      onAuthRequired: (tab, info, callback) => this.onAuthRequired(tab, info, callback),
+      onAuthRequired: (tab, info, callback, ownerId) => this.onAuthRequired(tab, info, callback, ownerId),
+      onAuthCancel: (ownerId) => this.cancelPendingAuth(ownerId),
       changed: (state) => this.send(CH.tabs, state),
       sendToDecoder: (text) => this.send(CH.decoder, text)
     })
@@ -277,6 +278,7 @@ export class Controller {
 
   setRendererUnavailable(value: boolean): void {
     this.rendererUnavailable = value
+    if (value) this.cancelPendingAuth()
   }
 
   send(channel: string, payload: unknown): void {
@@ -543,10 +545,19 @@ export class Controller {
   private onAuthRequired(
     tab: ManagedTab,
     info: Omit<BrowserAuthPrompt, 'id' | 'tabId'>,
-    callback: (username?: string, password?: string) => void
+    callback: (username?: string, password?: string) => void,
+    ownerId = tab.id
   ): void {
+    if (this.rendererUnavailable || (this.ui && this.ui.isDestroyed())) {
+      try {
+        callback()
+      } catch {
+        /* ignore */
+      }
+      return
+    }
     const id = randomUUID()
-    this.pendingAuth.set(id, { tabId: tab.id, callback })
+    this.pendingAuth.set(id, { ownerId, callback })
     this.send(CH.authPrompt, { id, tabId: tab.id, ...info })
   }
 
@@ -558,10 +569,10 @@ export class Controller {
     else entry.callback(username, password ?? '')
   }
 
-  private cancelPendingAuth(tabId?: string): void {
+  private cancelPendingAuth(ownerId?: string): void {
     if (!this.pendingAuth) return
     for (const [id, entry] of [...this.pendingAuth.entries()]) {
-      if (!tabId || entry.tabId === tabId) {
+      if (!ownerId || entry.ownerId === ownerId) {
         this.pendingAuth.delete(id)
         try {
           entry.callback()
@@ -611,6 +622,7 @@ export class Controller {
   }
 
   private onPopupDetached(popupId: string): void {
+    this.cancelPendingAuth(popupId)
     this.popupOwners.delete(popupId)
     for (const [reqId, owner] of this.requestCaptureKey) {
       if (owner === popupId) this.requestCaptureKey.delete(reqId)

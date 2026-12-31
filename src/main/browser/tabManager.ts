@@ -31,7 +31,14 @@ export interface TabHooks {
   /** Fired when page DevTools closes so capture can automatically re-attach if detached. */
   devToolsClosed?(tab: ManagedTab): Promise<void> | void
   /** Fired when a page or proxy requests HTTP Basic/Digest/NTLM credentials. */
-  onAuthRequired?(tab: ManagedTab, info: Omit<BrowserAuthPrompt, 'id' | 'tabId'>, callback: (username?: string, password?: string) => void): void
+  onAuthRequired?(
+    tab: ManagedTab,
+    info: Omit<BrowserAuthPrompt, 'id' | 'tabId'>,
+    callback: (username?: string, password?: string) => void,
+    ownerId?: string
+  ): void
+  /** Fired when pending HTTP auth prompts for `ownerId` (tabId or popupId) should be cancelled. */
+  onAuthCancel?(ownerId: string): void
   changed(state: { tabs: BrowserTab[]; activeTabId: string | null; detached: boolean }): void
   sendToDecoder(text: string): void
 }
@@ -56,6 +63,29 @@ function hasExplicitPort(host: string): boolean {
   const firstColon = clean.indexOf(':')
   const lastColon = clean.lastIndexOf(':')
   return lastColon > 0 && firstColon === lastColon && /^\d+$/.test(clean.slice(lastColon + 1))
+}
+
+function buildAuthContext(reqUrl: string, topUrl: string, isProxy: boolean, isPopup: boolean): Pick<BrowserAuthPrompt, 'pageOrigin' | 'isPopup' | 'crossOrigin'> {
+  let pageOrigin: string | undefined
+  let reqOrigin: string | undefined
+  try {
+    const t = new URL(topUrl)
+    if (t.protocol === 'http:' || t.protocol === 'https:') pageOrigin = t.origin
+  } catch {
+    /* ignore */
+  }
+  try {
+    const r = new URL(reqUrl)
+    if (r.protocol === 'http:' || r.protocol === 'https:') reqOrigin = r.origin
+  } catch {
+    /* ignore */
+  }
+  const crossOrigin = !isProxy && !!pageOrigin && !!reqOrigin && pageOrigin !== reqOrigin
+  return {
+    ...(pageOrigin ? { pageOrigin } : {}),
+    ...(isPopup ? { isPopup: true } : {}),
+    ...(crossOrigin ? { crossOrigin: true } : {})
+  }
 }
 
 function hostWithDefaultHttpsPort(urlStr: string): string {
@@ -680,9 +710,16 @@ export class TabManager {
           callback(false)
         }
       })
+      childWin.webContents.on('did-navigate', () => {
+        this.hooks.onAuthCancel?.(popupId)
+      })
+      childWin.webContents.on('render-process-gone', () => {
+        this.hooks.onAuthCancel?.(popupId)
+      })
       childWin.webContents.on('login', (event, details, authInfo, callback) => {
         if (!this.hooks.onAuthRequired) return
         event.preventDefault()
+        const ctx = buildAuthContext(details.url, childWin.webContents.getURL(), !!authInfo.isProxy, true)
         this.hooks.onAuthRequired(
           tab,
           {
@@ -690,9 +727,11 @@ export class TabManager {
             host: authInfo.host,
             realm: authInfo.realm || '',
             scheme: authInfo.scheme || 'basic',
-            isProxy: !!authInfo.isProxy
+            isProxy: !!authInfo.isProxy,
+            ...ctx
           },
-          callback
+          callback,
+          popupId
         )
       })
       void this.hooks.popupAttached?.(popupId, tab.id, ownerSessionId, childWin.webContents)
@@ -730,6 +769,7 @@ export class TabManager {
       if (!inPage) {
         navGen++
         s.favicon = null
+        this.hooks.onAuthCancel?.(tab.id)
       }
       if (url.startsWith('data:text/html') && tab.failedUrl) {
         s.url = tab.failedUrl
@@ -793,6 +833,7 @@ export class TabManager {
     wc.on('login', (event, details, authInfo, callback) => {
       if (!this.hooks.onAuthRequired) return
       event.preventDefault()
+      const ctx = buildAuthContext(details.url, wc.getURL() || s.url, !!authInfo.isProxy, false)
       this.hooks.onAuthRequired(
         tab,
         {
@@ -800,15 +841,18 @@ export class TabManager {
           host: authInfo.host,
           realm: authInfo.realm || '',
           scheme: authInfo.scheme || 'basic',
-          isProxy: !!authInfo.isProxy
+          isProxy: !!authInfo.isProxy,
+          ...ctx
         },
-        callback
+        callback,
+        tab.id
       )
     })
     wc.on('devtools-closed', () => {
       void this.hooks.devToolsClosed?.(tab)
     })
     wc.on('render-process-gone', (_e, details) => {
+      this.hooks.onAuthCancel?.(tab.id)
       s.error = `The page crashed (${details.reason})`
       s.loading = false
       this.notify()
