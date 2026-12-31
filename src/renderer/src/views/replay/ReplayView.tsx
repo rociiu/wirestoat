@@ -498,6 +498,9 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
   useEffect(() => {
     if (workspaceTab !== 'replay') return
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      const ui = useUi.getState()
+      if (ui.dialog || ui.paletteOpen || ui.overlays > 0 || ui.busy) return
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && activeId) {
         e.preventDefault()
         void send(activeId)

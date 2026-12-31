@@ -39,6 +39,7 @@ interface ReplayState {
 
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const pendingDrafts = new Map<string, ReplayRequestSnapshot>()
+const loadingAttempts = new Map<string, Promise<ReplayAttempt[]>>()
 
 function clearPendingDraft(id: string): void {
   clearTimeout(persistTimers.get(id))
@@ -73,12 +74,13 @@ export const useReplay = create<ReplayState>((set, get) => ({
     for (const timer of persistTimers.values()) clearTimeout(timer)
     persistTimers.clear()
     pendingDrafts.clear()
+    loadingAttempts.clear()
     notifyFlusherState()
     set({
       items: replays.map((r) => ({ replay: r, draft: r.request, attempts: [], selectedAttemptId: null, restoreSeq: 0, sending: false, loaded: false })),
       activeId: replays[0]?.id ?? null
     })
-    for (const r of replays) void loadAttempts(r.id)
+    if (replays[0]) void loadAttempts(replays[0].id)
   },
 
   add: (replay) => {
@@ -98,7 +100,10 @@ export const useReplay = create<ReplayState>((set, get) => ({
     })
   },
 
-  setActive: (activeId) => set({ activeId }),
+  setActive: (activeId) => {
+    set({ activeId })
+    if (activeId) void ensureAttemptsLoaded(activeId)
+  },
 
   setDraft: (id, draft) => {
     set((s) => ({ items: patch(s.items, id, () => ({ draft })) }))
@@ -211,14 +216,45 @@ export const useReplay = create<ReplayState>((set, get) => ({
   }
 }))
 
+function mergeAttempts(loaded: ReplayAttempt[], existing: ReplayAttempt[]): ReplayAttempt[] {
+  if (!existing.length) return loaded
+  const byId = new Map<string, ReplayAttempt>()
+  for (const a of loaded) byId.set(a.id, a)
+  for (const a of existing) if (!byId.has(a.id)) byId.set(a.id, a)
+  return [...byId.values()].sort((a, b) => a.number - b.number || a.sentAt - b.sentAt)
+}
+
 async function loadAttempts(id: string): Promise<ReplayAttempt[]> {
+  const inflight = loadingAttempts.get(id)
+  if (inflight) return inflight
   const generation = projectGeneration()
-  const attempts = await window.wirestoat.replay.attempts(id)
-  if (!isCurrentProject(generation)) return []
-  useReplay.setState((s) => ({
-    items: patch(s.items, id, () => ({ attempts, loaded: true, selectedAttemptId: attempts[attempts.length - 1]?.id ?? null }))
-  }))
-  return attempts
+  const task = (async (): Promise<ReplayAttempt[]> => {
+    try {
+      const attempts = await window.wirestoat.replay.attempts(id)
+      if (!isCurrentProject(generation)) return []
+      let mergedResult: ReplayAttempt[] = attempts
+      useReplay.setState((s) => ({
+        items: patch(s.items, id, (item) => {
+          const merged = mergeAttempts(attempts, item.attempts)
+          mergedResult = merged
+          return {
+            attempts: merged,
+            loaded: true,
+            selectedAttemptId: item.selectedAttemptId ?? merged[merged.length - 1]?.id ?? null
+          }
+        })
+      }))
+      return mergedResult
+    } catch {
+      if (!isCurrentProject(generation)) return []
+      return useReplay.getState().items.find((i) => i.replay.id === id)?.attempts ?? []
+    }
+  })()
+  loadingAttempts.set(id, task)
+  void task.finally(() => {
+    if (loadingAttempts.get(id) === task) loadingAttempts.delete(id)
+  })
+  return task
 }
 
 export async function ensureAttemptsLoaded(id: string): Promise<ReplayAttempt[]> {

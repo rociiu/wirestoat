@@ -118,6 +118,7 @@ function ImportCurlDialog({ onClose }: { onClose: () => void }) {
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && text.trim()) {
             e.preventDefault()
+            e.stopPropagation()
             void submit()
           }
         }}

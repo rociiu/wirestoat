@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Observation } from '@shared/observations'
 import { hasScope } from '@shared/scope'
 import type { NetworkRequest } from '@shared/types'
@@ -22,15 +22,22 @@ export function ObservationsView({ lead }: { lead?: ReactNode }) {
   const [tier, setTier] = useState<'all' | 'lead' | 'hygiene'>('all')
   const [inScopeOnly, setInScopeOnly] = useState(true)
 
+  const lastRevealedKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!net.observationKey || !obs) return
+    if (!net.observationKey) {
+      lastRevealedKeyRef.current = null
+      return
+    }
+    if (!obs || lastRevealedKeyRef.current === net.observationKey) return
     const target = obs.find((o) => o.key === net.observationKey)
     if (!target) return
+    lastRevealedKeyRef.current = net.observationKey
     if (scoped && inScopeOnly && !target.inScope) setInScopeOnly(false)
     const targetTier = target.tier ?? (target.level === 'notice' ? 'lead' : 'hygiene')
     if (tier !== 'all' && tier !== targetTier) setTier('all')
     if (filter && !matchesWords(filter, `${target.title} ${target.detail} ${target.host} ${target.category}`)) setFilter('')
-  }, [net.observationKey, obs, scoped, inScopeOnly, tier, filter])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [net.observationKey, obs])
 
   const shown = (obs ?? []).filter(
     (o) =>

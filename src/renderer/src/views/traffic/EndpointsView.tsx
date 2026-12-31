@@ -51,13 +51,20 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
 
   const endpoints = useMemo(() => buildEndpoints(all), [all])
 
-  // If a Note/Evidence link selects an out-of-scope endpoint, relax `inScopeOnly` so it becomes visible.
+  // If a Note/Evidence link selects an out-of-scope endpoint, relax `inScopeOnly` once for that selection.
+  const lastRevealedKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (net.endpointKey && scoped && inScopeOnly) {
-      const target = endpoints.find((e) => e.key === net.endpointKey)
-      if (target && !target.inScope) setInScopeOnly(false)
+    if (!net.endpointKey) {
+      lastRevealedKeyRef.current = null
+      return
     }
-  }, [net.endpointKey, scoped, inScopeOnly, endpoints])
+    if (lastRevealedKeyRef.current === net.endpointKey) return
+    const target = endpoints.find((e) => e.key === net.endpointKey)
+    if (!target) return
+    lastRevealedKeyRef.current = net.endpointKey
+    if (scoped && inScopeOnly && !target.inScope) setInScopeOnly(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [net.endpointKey, endpoints])
 
   const shown = endpoints.filter(
     (e) => (!scoped || !inScopeOnly || e.inScope) && (!filter || matchesWords(filter, `${e.method} ${e.host}${e.template} ${e.operation ?? ''} ${e.resource}`))
