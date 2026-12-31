@@ -44,3 +44,21 @@ export function applySessionUserAgent(partition: string, customUserAgent?: strin
   const next = trimmed || fallback
   if (next) ses.setUserAgent(next)
 }
+
+const LOOPBACK_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+
+/**
+ * Resolve ELECTRON_RENDERER_URL only in unpackaged dev builds and only for local loopback origins.
+ * Packaged builds always load the local bundled renderer HTML.
+ */
+export function resolveDevRendererUrl(isPackaged: boolean, rawUrl: string | undefined): string | null {
+  if (isPackaged || !rawUrl?.trim()) return null
+  try {
+    const parsed = new URL(rawUrl.trim())
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    if (!LOOPBACK_DEV_HOSTS.has(parsed.hostname.toLowerCase())) return null
+    return parsed.href
+  } catch {
+    return null
+  }
+}

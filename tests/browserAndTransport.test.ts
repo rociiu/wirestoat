@@ -18,6 +18,7 @@ import { sanitizeNetworkSettings } from '../src/shared/importExport'
 import { WirestoatDb } from '../src/main/db/database'
 import { loadClientTlsFromSettings } from '../src/main/replay/httpClient'
 import { TabManager } from '../src/main/browser/tabManager'
+import { resolveDevRendererUrl } from '../src/main/browser/security'
 import { Controller } from '../src/main/controller'
 import { CH } from '../src/shared/ipc'
 
@@ -209,5 +210,13 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('ignores ELECTRON_RENDERER_URL in packaged builds and rejects non-loopback dev URLs', () => {
+    expect(resolveDevRendererUrl(true, 'http://localhost:5173/')).toBeNull()
+    expect(resolveDevRendererUrl(false, 'https://attacker.example/shell')).toBeNull()
+    expect(resolveDevRendererUrl(false, 'file:///etc/passwd')).toBeNull()
+    expect(resolveDevRendererUrl(false, 'http://localhost:5173')).toBe('http://localhost:5173/')
+    expect(resolveDevRendererUrl(false, 'http://127.0.0.1:5173/index.html')).toBe('http://127.0.0.1:5173/index.html')
   })
 })

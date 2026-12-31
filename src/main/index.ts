@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import { Controller } from './controller'
+import { resolveDevRendererUrl } from './browser/security'
 import { WirestoatDb } from './db/database'
 import { registerIpc } from './ipc'
 import { installMenu } from './menu'
@@ -149,9 +150,8 @@ function createWindow(): void {
     if (process.env.WIRESTOAT_START_URL && c.tabs.activeTabId) c.tabs.navigate(c.tabs.activeTabId, process.env.WIRESTOAT_START_URL)
   })
 
-  const loadShell = () => process.env.ELECTRON_RENDERER_URL
-    ? ui.loadURL(process.env.ELECTRON_RENDERER_URL)
-    : ui.loadFile(join(__dirname, '../renderer/index.html'))
+  const devRendererUrl = resolveDevRendererUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL)
+  const loadShell = () => (devRendererUrl ? ui.loadURL(devRendererUrl) : ui.loadFile(join(__dirname, '../renderer/index.html')))
 
   ui.webContents.on('render-process-gone', () => {
     if (ui.isDestroyed()) return
