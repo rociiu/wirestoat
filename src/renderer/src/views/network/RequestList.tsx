@@ -194,7 +194,11 @@ export function RequestList({
   const cols = useMemo(() => fitColumns(width, widths, hidden), [width, widths, hidden])
   const hasSite = cols.some((c) => c.id === 'site')
 
+  const dragCleanupRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => dragCleanupRef.current?.(), [])
+
   const resize = (id: ColId, e: React.PointerEvent) => {
+    dragCleanupRef.current?.()
     e.preventDefault()
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -202,13 +206,18 @@ export function RequestList({
     const startX = e.clientX
     const startW = e.currentTarget.parentElement!.getBoundingClientRect().width
     const move = (ev: PointerEvent) => setWidths((w) => ({ ...w, [id]: Math.max(col.min, Math.round(startW + ev.clientX - startX)) }))
-    const up = () => {
+    const detach = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', up)
       window.removeEventListener('blur', up)
+      dragCleanupRef.current = null
+    }
+    const up = () => {
+      detach()
       setWidths(saveWidths)
     }
+    dragCleanupRef.current = detach
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', up)

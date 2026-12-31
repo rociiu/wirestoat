@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { NetworkRequest, RequestColorTag } from '@shared/types'
 import { getHeader } from '@shared/http'
 import { siteOf } from '@shared/sites'
@@ -17,6 +17,23 @@ import { openComparePicker } from '../compare/pickerStore'
 
 const INSPECTOR_H_KEY = 'wirestoat.inspectorHeight'
 const INSPECTOR_W_KEY = 'wirestoat.inspectorWidth'
+
+function readStoredNumber(key: string, fallback: number): number {
+  try {
+    const n = Number(localStorage.getItem(key))
+    return Number.isFinite(n) && n > 0 ? n : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function writeStoredNumber(key: string, value: number): void {
+  try {
+    localStorage.setItem(key, String(value))
+  } catch {
+    /* ignore storage quota/privacy errors */
+  }
+}
 
 /** Every captured request of the selected site (all sites by default), in capture order. */
 export function useAllRequests(): NetworkRequest[] {
@@ -104,8 +121,10 @@ export function RequestSplit({ requests, pageHost, all, emptyText }: { requests:
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const sideBySide = useUi((s) => !s.browserShown || s.browserDock === 'top' || s.workspaceTab === 'browser')
   const sizeKey = sideBySide ? INSPECTOR_W_KEY : INSPECTOR_H_KEY
-  const [inspectorSize, setInspectorSize] = useState(() => Number(localStorage.getItem(sizeKey)) || (sideBySide ? 520 : 300))
-  useEffect(() => setInspectorSize(Number(localStorage.getItem(sizeKey)) || (sideBySide ? 520 : 300)), [sizeKey, sideBySide])
+  const [inspectorSize, setInspectorSize] = useState(() => readStoredNumber(sizeKey, sideBySide ? 520 : 300))
+  useEffect(() => setInspectorSize(readStoredNumber(sizeKey, sideBySide ? 520 : 300)), [sizeKey, sideBySide])
+  const dragCleanupRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => dragCleanupRef.current?.(), [])
 
   // The Session column appears once the project has more than one session.
   const identityMarks = useMemo(
@@ -119,6 +138,7 @@ export function RequestSplit({ requests, pageHost, all, emptyText }: { requests:
   const onContext = useCallback((id: string, x: number, y: number) => setMenu({ id, x, y }), [])
 
   const startDrag = (e: React.PointerEvent) => {
+    dragCleanupRef.current?.()
     e.currentTarget.setPointerCapture(e.pointerId)
     const start = sideBySide ? e.clientX : e.clientY
     // A saved size may be clamped after resizing the window or docking the browser.
@@ -127,13 +147,25 @@ export function RequestSplit({ requests, pageHost, all, emptyText }: { requests:
     const startSize = sideBySide ? drawer.width : drawer.height
     const max = sideBySide ? split.width - 400 : split.height - 90
     const move = (ev: PointerEvent) => setInspectorSize(Math.max(sideBySide ? 280 : 120, Math.min(max, startSize + (start - (sideBySide ? ev.clientX : ev.clientY)))))
-    const up = () => {
+    const detach = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
-      setInspectorSize((size) => (localStorage.setItem(sizeKey, String(size)), size))
+      window.removeEventListener('pointercancel', up)
+      window.removeEventListener('blur', up)
+      dragCleanupRef.current = null
     }
+    const up = () => {
+      detach()
+      setInspectorSize((size) => {
+        writeStoredNumber(sizeKey, size)
+        return size
+      })
+    }
+    dragCleanupRef.current = detach
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    window.addEventListener('blur', up)
   }
 
   return (

@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { NetworkRequest } from '@shared/types'
 import { getHeader, getHeaders, parseCookieHeader, parseSetCookie } from '@shared/http'
-import { formatBytes, formatClock, formatDuration } from '@shared/format'
+import { formatBytes, formatClock, formatDuration, formatIsoDate } from '@shared/format'
 import { buildInitiatorChain, frameLabel } from '@shared/initiator'
 import { findJwt } from '@shared/jwt'
 import { useNet, type InspectorTab } from '@/netStore'
@@ -185,7 +185,7 @@ function TimingTab({ req }: { req: NetworkRequest }) {
       <div className="sec-title">Request</div>
       <KeyValueTable
         rows={[
-          ['Started', `${formatClock(req.timestamp)} (${new Date(req.timestamp).toISOString()})`],
+          ['Started', `${formatClock(req.timestamp)} (${formatIsoDate(req.timestamp)})`],
           ['Total', req.finished ? formatDuration(req.duration) : 'in progress'],
           ['Encoded size', formatBytes(req.response?.size)],
           ['Decoded size', formatBytes(req.response?.bodySize)]

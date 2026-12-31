@@ -1,6 +1,7 @@
 import { WrappingInput } from '@/components/WrappingInput'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CookieInfo, DomStorageSnapshot, ExtendedStorageSnapshot, StorageItem } from '@shared/types'
+import { formatIsoDate } from '@shared/format'
 import { findJwt } from '@shared/jwt'
 import { activeTab, useUi } from '@/store'
 import { Icon } from '@/components/Icon'
@@ -82,7 +83,9 @@ function CookieTable({ cookies, tabId, reload }: { cookies: CookieInfo[]; tabId:
             <td>{c.secure ? '✓' : ''}</td>
             <td>{c.httpOnly ? '✓' : ''}</td>
             <td>{c.sameSite || '—'}</td>
-            <td className="mono compact">{c.expires ? new Date(c.expires).toISOString().replace('T', ' ').slice(0, 19) : 'Session'}</td>
+            <td className="mono compact">
+              {c.expires ? formatIsoDate(c.expires, 'Invalid date').replace('T', ' ').slice(0, 19) : 'Session'}
+            </td>
             <td>
               <ValueActions
                 value={c.value}

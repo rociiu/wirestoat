@@ -11,7 +11,7 @@ import { observe } from '@shared/observations'
 import { extractSetCookie, sanitizeSteps, unresolvedVars } from '@shared/sequence'
 import { makeRequest } from './helpers'
 import { normalizeAddress, splitUrl } from '@shared/url'
-import { formatBytes, formatDuration, mimeLabel } from '@shared/format'
+import { formatBytes, formatClock, formatDuration, formatIsoDate, mimeLabel } from '@shared/format'
 
 const req = {
   method: 'POST',
@@ -88,6 +88,9 @@ describe('url & format', () => {
     expect(formatDuration(84)).toBe('84 ms')
     expect(formatDuration(1500)).toBe('1.50 s')
     expect(mimeLabel('application/json; charset=utf-8')).toBe('JSON')
+    expect(formatIsoDate(NaN)).toBe('—')
+    expect(formatIsoDate(9e16, 'Invalid date')).toBe('Invalid date')
+    expect(formatClock(NaN)).toBe('—')
   })
 })
 

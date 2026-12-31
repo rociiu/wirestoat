@@ -13,9 +13,17 @@ export function formatDuration(ms: number | undefined): string {
 }
 
 export function formatClock(ts: number): string {
+  if (!Number.isFinite(ts) || Math.abs(ts) > 8.64e15) return '—'
   const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return '—'
   const p = (n: number, w = 2) => String(n).padStart(w, '0')
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`
+}
+
+export function formatIsoDate(ts: number | undefined, fallback = '—'): string {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || Math.abs(ts) > 8.64e15) return fallback
+  const d = new Date(ts)
+  return Number.isNaN(d.getTime()) ? fallback : d.toISOString()
 }
 
 const MIME_LABELS: Array<[RegExp, string]> = [
