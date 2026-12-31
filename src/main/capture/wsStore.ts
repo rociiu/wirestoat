@@ -51,6 +51,10 @@ export class WsFrameStore {
   clear(keep?: (requestId: string) => boolean): void {
     for (const id of [...this.frames.keys()]) if (!keep?.(id)) this.frames.delete(id)
     this.pending = keep ? this.pending.filter((f) => keep(f.requestId)) : []
+    if (!this.pending.length && this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
   }
 
   flushNow(): void {

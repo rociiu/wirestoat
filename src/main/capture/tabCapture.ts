@@ -215,6 +215,7 @@ export class TabCapture {
       { requestId: rec.cdpId.includes(':') ? rec.cdpId.slice(rec.cdpId.indexOf(':') + 1) : rec.cdpId },
       this.childSessions.get(rec.cdpId)
     )
+    if (this.stopped || this.recorder.records.get(id) !== rec) return null
     rec.postData = r.postData
     this.deps.onUpdate(rec)
     return r.postData

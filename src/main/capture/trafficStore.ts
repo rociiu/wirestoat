@@ -44,7 +44,12 @@ export class TrafficStore {
 
   /** Replace contents (project switch). Does not notify or persist. */
   reset(reqs: NetworkRequest[]): void {
-    this.flushNow()
+    if (this.uiTimer) clearTimeout(this.uiTimer)
+    if (this.dbTimer) clearTimeout(this.dbTimer)
+    this.uiTimer = null
+    this.dbTimer = null
+    this.uiDirty.clear()
+    this.dbDirty.clear()
     this.map.clear()
     this.cleared.clear()
     for (const r of reqs) this.map.set(r.id, r)

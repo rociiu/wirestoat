@@ -197,6 +197,7 @@ async function exists(p: string): Promise<boolean> {
 }
 
 export interface LocalProxyDeps {
+  projectId?: () => string
   defaultSessionId: () => string
   resolveSessionId?: (configured?: string) => string
   isInScope: (url: string) => boolean
@@ -205,16 +206,16 @@ export interface LocalProxyDeps {
   clientTls?: () => ClientTlsCredentials | undefined
   interceptRequest?: (
     req: ReplayRequestSnapshot,
-    meta: { resourceType: string; sessionId: string }
+    meta: { resourceType: string; sessionId: string; projectId?: string }
   ) => Promise<ProxyRequestDecision>
   wantsResponseHook?: (req: ReplayRequestSnapshot, resourceType: string) => boolean
   interceptResponse?: (
     req: ReplayRequestSnapshot,
     res: InterceptResponseSnapshot,
-    meta: { resourceType: string; sessionId: string }
+    meta: { resourceType: string; sessionId: string; projectId?: string }
   ) => Promise<ProxyResponseDecision>
-  onRequest: (req: NetworkRequest, body?: BodyResult) => void
-  onWsFrame?: (frame: WsFrame) => void
+  onRequest: (req: NetworkRequest, body?: BodyResult, projectId?: string) => void
+  onWsFrame?: (frame: WsFrame, projectId?: string) => void
   onStateChange: (state: LocalProxyState) => void
 }
 
@@ -503,6 +504,7 @@ export class LocalProxyServer {
     const reqCt = String(clientReq.headers['content-type'] ?? '')
     const reqTypeGuess = inferResourceType(reqCt, acceptHdr)
     const sessionId = this.sessionId()
+    const projectId = this.deps.projectId?.()
     const reqPreviewBuf = reqBufInitial.length > MAX_CAPTURE_BODY ? reqBufInitial.subarray(0, MAX_CAPTURE_BODY) : reqBufInitial
     const reqIsBinary =
       reqBufInitial.length > 0 &&
@@ -521,7 +523,7 @@ export class LocalProxyServer {
     if (this.deps.interceptRequest) {
       let decision: ProxyRequestDecision
       try {
-        decision = await this.deps.interceptRequest(effReq, { resourceType: reqTypeGuess, sessionId })
+        decision = await this.deps.interceptRequest(effReq, { resourceType: reqTypeGuess, sessionId, projectId })
       } catch {
         decision = { action: 'forward', request: effReq }
       }
@@ -576,7 +578,7 @@ export class LocalProxyServer {
             bodySize: mockBuf.length
           }
         }
-        this.deps.onRequest(record, { body: mock.body, base64Encoded: !!mock.base64Encoded, size: mockBuf.length, truncated: false })
+        this.deps.onRequest(record, { body: mock.body, base64Encoded: !!mock.base64Encoded, size: mockBuf.length, truncated: false }, projectId)
         return
       }
       const nextReq = decision.request
@@ -744,7 +746,7 @@ export class LocalProxyServer {
                 }
                 let resDec: ProxyResponseDecision
                 try {
-                  resDec = await this.deps.interceptResponse(effReq, snap, { resourceType: inferResourceType(mimeType, acceptHdr), sessionId })
+                  resDec = await this.deps.interceptResponse(effReq, snap, { resourceType: inferResourceType(mimeType, acceptHdr), sessionId, projectId })
                 } catch {
                   resDec = { action: 'forward', response: snap, modified: false }
                 }
@@ -825,7 +827,7 @@ export class LocalProxyServer {
                   bodySize: finalBodySize
                 }
               }
-              this.deps.onRequest(record, bodyResult)
+              this.deps.onRequest(record, bodyResult, projectId)
             })
           })
         }
@@ -918,6 +920,7 @@ export class LocalProxyServer {
 
     const reqId = randomUUID()
     const sessionId = this.sessionId()
+    const projectId = this.deps.projectId?.()
     const reqHeaders = rawHeadersToPairs(clientReq.rawHeaders).filter(([k]) => {
       const lower = k.toLowerCase()
       return lower !== 'proxy-connection' && lower !== 'proxy-authorization' && lower !== 'proxy-authenticate'
@@ -942,7 +945,7 @@ export class LocalProxyServer {
       inScope: this.deps.isInScope(target.href.replace(/^ws/i, 'http')),
       source: 'proxy'
     }
-    this.deps.onRequest({ ...wsRecord })
+    this.deps.onRequest({ ...wsRecord }, undefined, projectId)
 
     let seq = 0
     let handshakeDone = false
@@ -973,16 +976,19 @@ export class LocalProxyServer {
         const buf = Buffer.concat(chunks)
         const truncated = totalBytes > MAX_WS_FRAME_BYTES || buf.length > MAX_WS_FRAME_BYTES
         const slice = buf.length > MAX_WS_FRAME_BYTES ? buf.subarray(0, MAX_WS_FRAME_BYTES) : buf
-        this.deps.onWsFrame?.({
-          requestId: reqId,
-          seq: ++seq,
-          direction: dir,
-          opcode,
-          data: opcode === 0x2 ? slice.toString('base64') : slice.toString('utf8'),
-          size: totalBytes,
-          truncated,
-          timestamp: Date.now()
-        })
+        this.deps.onWsFrame?.(
+          {
+            requestId: reqId,
+            seq: ++seq,
+            direction: dir,
+            opcode,
+            data: opcode === 0x2 ? slice.toString('base64') : slice.toString('utf8'),
+            size: totalBytes,
+            truncated,
+            timestamp: Date.now()
+          },
+          projectId
+        )
       }
 
       const finishPayload = () => {
@@ -1154,7 +1160,7 @@ export class LocalProxyServer {
             mimeType: status === 101 ? 'websocket' : 'text/plain',
             fromCache: false
           }
-          this.deps.onRequest({ ...wsRecord })
+          this.deps.onRequest({ ...wsRecord }, undefined, projectId)
           wsUpgraded = status === 101
           const extra = hsBuf.subarray(sep + 4)
           hsBuf = Buffer.alloc(0)
@@ -1192,7 +1198,7 @@ export class LocalProxyServer {
     upstreamSocket.on('close', () => {
       wsRecord.finished = true
       wsRecord.duration = Date.now() - started
-      this.deps.onRequest({ ...wsRecord })
+      this.deps.onRequest({ ...wsRecord }, undefined, projectId)
       if (!clientSocket.destroyed) clientSocket.destroy()
     })
   }

@@ -199,6 +199,7 @@ export class Controller {
     this.ws.reset(db.listWsFrames(this.workspace.project.id))
     this.wsClient = new WsClientManager((ev) => this.send(CH.wsClient, ev))
     this.localProxy = new LocalProxyServer(caDir, {
+      projectId: () => this.workspace.project.id,
       defaultSessionId: () => this.workspace.defaultSession().id,
       resolveSessionId: (configured) =>
         configured && this.workspace.session(configured) ? configured : this.workspace.defaultSession().id,
@@ -212,7 +213,8 @@ export class Controller {
       interceptRequest: (req, meta) => this.onProxyRequest(req, meta),
       wantsResponseHook: (req, resourceType) => this.proxyWantsResponseHook(req, resourceType),
       interceptResponse: (req, res, meta) => this.onProxyResponse(req, res, meta),
-      onRequest: (req, body) => {
+      onRequest: (req, body, projectId) => {
+        if (projectId && projectId !== this.workspace.project.id) return
         if (body) {
           this.bodies.set(req.id, body, Buffer.byteLength(body.body))
           this.persistBody(req.id, body)
@@ -221,7 +223,10 @@ export class Controller {
         this.auth.observe(req)
         this.maybeQueueAutoAuthz(req)
       },
-      onWsFrame: (frame) => this.ws.add(frame),
+      onWsFrame: (frame, projectId) => {
+        if (projectId && projectId !== this.workspace.project.id) return
+        this.ws.add(frame)
+      },
       onStateChange: (state) => this.send(CH.proxy, state)
     })
     this.auth = new AuthTracker(
@@ -313,8 +318,11 @@ export class Controller {
   /** Handle an incoming Local Proxy request through Intercept + live Match & Replace rules. */
   private onProxyRequest(
     original: ReplayRequestSnapshot,
-    meta: { resourceType: string; sessionId: string }
+    meta: { resourceType: string; sessionId: string; projectId?: string }
   ): Promise<ProxyRequestDecision> {
+    if (meta.projectId && meta.projectId !== this.workspace.project.id) {
+      return Promise.resolve({ action: 'forward', request: original })
+    }
     const hold =
       this.intercept.enabled &&
       (this.intercept.stage === 'request' || this.intercept.stage === 'both') &&
@@ -377,8 +385,11 @@ export class Controller {
   private onProxyResponse(
     originalReq: ReplayRequestSnapshot,
     originalRes: InterceptResponseSnapshot,
-    meta: { resourceType: string; sessionId: string }
+    meta: { resourceType: string; sessionId: string; projectId?: string }
   ): Promise<ProxyResponseDecision> {
+    if (meta.projectId && meta.projectId !== this.workspace.project.id) {
+      return Promise.resolve({ action: 'forward', response: originalRes, modified: false })
+    }
     const hold =
       this.intercept.enabled &&
       (this.intercept.stage === 'response' || this.intercept.stage === 'both') &&
@@ -425,6 +436,7 @@ export class Controller {
   }
 
   private async onTabAttached(tab: ManagedTab): Promise<void> {
+    const projectId = this.workspace.project.id
     this.captures.get(tab.id)?.stop()
     this.tabs.setCaptureError(tab.id, null)
     const capture = new TabCapture(new ElectronCdp(tab.view.webContents), {
@@ -433,16 +445,26 @@ export class Controller {
       newId: randomUUID,
       isInScope: this.inScope,
       onUpdate: (req) => {
+        if (this.workspace.project.id !== projectId) return
         this.traffic.upsert(req)
         this.auth.observe(req)
         this.maybeQueueAutoAuthz(req)
       },
-      onWsFrame: (frame) => this.ws.add(frame),
+      onWsFrame: (frame) => {
+        if (this.workspace.project.id !== projectId) return
+        this.ws.add(frame)
+      },
       onError: (error) => this.tabs.setCaptureError(tab.id, error),
-      onDomMonitor: (state) => this.send(CH.domMonitor, state),
+      onDomMonitor: (state) => {
+        if (this.workspace.project.id !== projectId) return
+        this.send(CH.domMonitor, state)
+      },
       onPaused: (params, cdpSession) => this.onPaused(tab, capture, params, cdpSession),
       onChildDetached: (childSession) => this.onChildDetached(tab.id, childSession),
-      onBodyCached: (reqId, body) => this.persistBody(reqId, body),
+      onBodyCached: (reqId, body) => {
+        if (this.workspace.project.id !== projectId) return
+        this.persistBody(reqId, body)
+      },
       bodies: this.bodies
     })
     this.captures.set(tab.id, capture)
@@ -519,6 +541,7 @@ export class Controller {
   }
 
   private async onPopupAttached(popupId: string, tabId: string, sessionId: string, wc: WebContents): Promise<void> {
+    const projectId = this.workspace.project.id
     this.popupOwners.set(popupId, tabId)
     const capture = new TabCapture(new ElectronCdp(wc), {
       tabId,
@@ -526,15 +549,22 @@ export class Controller {
       newId: randomUUID,
       isInScope: this.inScope,
       onUpdate: (req) => {
+        if (this.workspace.project.id !== projectId) return
         this.requestCaptureKey.set(req.id, popupId)
         this.traffic.upsert(req)
         this.auth.observe(req)
         this.maybeQueueAutoAuthz(req)
       },
-      onWsFrame: (frame) => this.ws.add(frame),
+      onWsFrame: (frame) => {
+        if (this.workspace.project.id !== projectId) return
+        this.ws.add(frame)
+      },
       onPaused: (params, cdpSession) => this.onPaused({ id: popupId, sessionId }, capture, params, cdpSession),
       onChildDetached: (childSession) => this.onChildDetached(popupId, childSession),
-      onBodyCached: (reqId, body) => this.persistBody(reqId, body),
+      onBodyCached: (reqId, body) => {
+        if (this.workspace.project.id !== projectId) return
+        this.persistBody(reqId, body)
+      },
       bodies: this.bodies
     })
     this.captures.set(popupId, capture)
@@ -1656,19 +1686,26 @@ export class Controller {
   }
 
   async generateOastPayload(label = 'Manual', sourceUrl?: string): Promise<OastPayloadRecord> {
+    const projectId = this.workspace.project.id
     const cfg = this.oastConfig()
     if (!cfg.baseDomain) throw new Error('Configure an OAST domain or webhook URL in Settings → OAST first.')
     const tag = `tb${randomUUID().replace(/-/g, '').slice(0, 10)}`
     let payload: string
     if (this.usesNativeInteractsh(cfg)) {
       await this.interactsh.ensureRegistered(cfg.baseDomain, cfg.authHeader, this.engine, this.transportOptions())
+      if (this.workspace.project.id !== projectId) {
+        throw new Error('Active project changed during OAST registration.')
+      }
       payload = this.interactsh.buildHostname(tag)
     } else {
       payload = buildOastPayload(cfg, tag)
     }
+    if (this.workspace.project.id !== projectId) {
+      throw new Error('Active project changed during OAST payload generation.')
+    }
     const rec: OastPayloadRecord = { id: randomUUID(), tag, payload, label: label.slice(0, 120), sourceUrl, createdAt: Date.now() }
     this.oastPayloads = [rec, ...this.oastPayloads].slice(0, 200)
-    this.db.setOastData(this.workspace.project.id, { payloads: this.oastPayloads, callbacks: this.oastCallbacks })
+    this.db.setOastData(projectId, { payloads: this.oastPayloads, callbacks: this.oastCallbacks })
     this.broadcastOast()
     return rec
   }
@@ -3012,6 +3049,11 @@ export class Controller {
           const rawStep = `${step.request.url}\n${step.request.headers.map(([k, v]) => `${k}:${v}`).join('\n')}\n${step.request.body}`
           if (!vars.has('oast') && /\{\{\s*oast\s*\}\}/.test(rawStep) && this.oastConfig().baseDomain) {
             const rec = await this.generateOastPayload(`Sequence ${seq.name} · ${step.name}`, step.request.url)
+            if (abort.signal.aborted || this.workspace.project.id !== projectId) {
+              finalStatus = 'stopped'
+              emit({ stepIndex: i, done: true, stopped: true })
+              return
+            }
             env.push({ name: 'oast', value: rec.payload, enabled: true })
           }
           let request = applyRules(resolveRequest(step.request, env), rules, { env, strictVars: true }).request
@@ -3096,6 +3138,7 @@ export class Controller {
       const rawStep = `${step.request.url}\n${step.request.headers.map(([k, v]) => `${k}:${v}`).join('\n')}\n${step.request.body}`
       if (!vars.has('oast') && /\{\{\s*oast\s*\}\}/.test(rawStep) && this.oastConfig().baseDomain) {
         const rec = await this.generateOastPayload(`Macro ${seq.name} · ${step.name}`, step.request.url)
+        if (signal.aborted || this.workspace.project.id !== projectId) return null
         env.push({ name: 'oast', value: rec.payload, enabled: true })
       }
       let req = applyRules(resolveRequest(step.request, env), rules, { env, strictVars: true }).request
@@ -3116,7 +3159,7 @@ export class Controller {
           }
         })
       )
-      if (signal.aborted || sent.error || !sent.response) return null
+      if (signal.aborted || this.workspace.project.id !== projectId || sent.error || !sent.response) return null
       if (useJar) collectSetCookies(sent.response, finalUrl, jar)
       const ex = applyExtractions(step, sent.response)
       for (const [k, v] of Object.entries(ex)) {
@@ -3124,6 +3167,7 @@ export class Controller {
         extractedAll[k] = v
       }
     }
+    if (signal.aborted || this.workspace.project.id !== projectId) return null
     if (Object.keys(extractedAll).length) this.exportVarsToEnv(extractedAll)
     return seq.name
   }
