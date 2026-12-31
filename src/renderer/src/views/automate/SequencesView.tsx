@@ -332,7 +332,7 @@ function SequenceEditor({
                 <span className="grow mono">
                   {selected.request.method} {selected.request.url}
                 </span>
-                <button className="btn sm" onClick={() => void createReplayFrom(selected.request, 'From sequence').then(() => notify('Opened in Repeater'))}>
+                <button className="btn sm" onClick={() => void createReplayFrom(selected.request, 'From sequence').then((created) => created && notify('Opened in Repeater'))}>
                   <Icon name="send" size={11} /> Send to Repeater
                 </button>
               </div>

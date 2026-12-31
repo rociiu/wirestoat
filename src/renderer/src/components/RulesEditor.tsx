@@ -3,18 +3,24 @@ import { useEffect, useState } from 'react'
 import { useRules } from '@/rulesStore'
 import { randomId } from '@/lib/id'
 import { isResponseAction, RULE_PRESETS, type Rule, type RuleAction, type RuleActionType } from '@shared/rules'
+import { isSafeRegex } from '@shared/safeRegex'
 import { Icon } from './Icon'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 
+function isReplaceActionType(type: RuleActionType): boolean {
+  return type === 'rewriteUrl' || type === 'replaceRequestBody' || type === 'replaceResponseBody'
+}
+
 function regexError(a: RuleAction): string | null {
-  if (!a.regex || !a.name) return null
+  if (!isReplaceActionType(a.type) || !a.regex || !a.name) return null
   try {
     new RegExp(a.name, 'g')
-    return null
   } catch (e) {
     return e instanceof Error ? e.message : 'Invalid regular expression'
   }
+  if (!isSafeRegex(a.name)) return 'Pattern contains unsafe nested quantifiers'
+  return null
 }
 
 /** Shared Match & Replace rules editor used in both the Match & Replace workspace and Settings → Rules. */
@@ -128,14 +134,25 @@ export function RulesEditor() {
                     const needsLive = nextActions.some(isResponseAction)
                     return { ...x, live: needsLive ? true : x.live, actions: nextActions }
                   })
-                const isReplace = a.type === 'rewriteUrl' || a.type === 'replaceRequestBody' || a.type === 'replaceResponseBody'
+                const isReplace = isReplaceActionType(a.type)
                 const isRemove = a.type === 'removeHeader' || a.type === 'removeResponseHeader'
                 const reErr = isReplace ? regexError(a) : null
                 return (
                   <div key={ai} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <div className="rule-action">
                       <span className="muted small">then</span>
-                      <select className="select sm" value={a.type} onChange={(e) => setAction((x) => ({ ...x, type: e.target.value as RuleActionType }))}>
+                      <select
+                        className="select sm"
+                        value={a.type}
+                        onChange={(e) => {
+                          const nextType = e.target.value as RuleActionType
+                          setAction((x) => {
+                            const next: RuleAction = { ...x, type: nextType }
+                            if (!isReplaceActionType(nextType)) delete next.regex
+                            return next
+                          })
+                        }}
+                      >
                         <optgroup label="Request">
                           <option value="setHeader">Set req header</option>
                           <option value="removeHeader">Remove req header</option>

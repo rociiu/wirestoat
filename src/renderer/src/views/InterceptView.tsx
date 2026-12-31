@@ -63,8 +63,7 @@ function InterceptItemEditor({ selected }: { selected: InterceptedRequest }) {
   const sendToIntruderView = async () => {
     const snap = selected.stage === 'request' ? draft : selected.request
     const created = await createReplayFrom(snap)
-    const id = created?.id ?? useReplay.getState().activeId
-    if (id) openIntruder(id)
+    if (created) openIntruder(created.id)
   }
 
   return (
