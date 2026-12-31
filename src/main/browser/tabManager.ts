@@ -36,14 +36,38 @@ export interface TabHooks {
   sendToDecoder(text: string): void
 }
 
-function stripPort(host: string): string {
+export function stripPort(host: string): string {
   const clean = host.trim().toLowerCase()
   if (clean.startsWith('[')) {
     const end = clean.indexOf(']')
     return end > 0 ? clean.slice(1, end) : clean
   }
-  const idx = clean.lastIndexOf(':')
-  return idx > 0 ? clean.slice(0, idx) : clean
+  const firstColon = clean.indexOf(':')
+  const lastColon = clean.lastIndexOf(':')
+  // Bare IPv6 literals contain multiple colons and no port.
+  if (firstColon !== -1 && firstColon !== lastColon) return clean
+  if (lastColon > 0 && /^\d+$/.test(clean.slice(lastColon + 1))) return clean.slice(0, lastColon)
+  return clean
+}
+
+function hasExplicitPort(host: string): boolean {
+  const clean = host.trim().toLowerCase()
+  if (clean.startsWith('[')) return /^\[[^\]]+\]:\d+$/.test(clean)
+  const firstColon = clean.indexOf(':')
+  const lastColon = clean.lastIndexOf(':')
+  return lastColon > 0 && firstColon === lastColon && /^\d+$/.test(clean.slice(lastColon + 1))
+}
+
+function hostWithDefaultHttpsPort(urlStr: string): string {
+  try {
+    const u = new URL(urlStr)
+    const hostname = u.hostname.toLowerCase()
+    const port = u.port || (u.protocol === 'http:' ? '80' : '443')
+    const bracketed = hostname.includes(':') && !hostname.startsWith('[') ? `[${hostname}]` : hostname
+    return `${bracketed}:${port}`
+  } catch {
+    return ''
+  }
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -130,6 +154,7 @@ interface ManagedPopup {
   win: BrowserWindow
   tabId: string
   sessionId: string
+  certErrorHost?: string
 }
 
 export class TabManager {
@@ -143,8 +168,8 @@ export class TabManager {
   private detachWin: BaseWindow | null = null
   /** Open OAuth/SSO popup windows preserving window.opener, closed on tab close/session switch/dispose. */
   private popups = new Map<string, ManagedPopup>()
-  /** Hosts the user explicitly allowed past a TLS certificate error in this session. */
-  private allowedCertHosts = new Set<string>()
+  /** Hosts the user explicitly allowed past a TLS certificate error, scoped by sessionId. */
+  private allowedCertHosts = new Map<string, Set<string>>()
 
   constructor(
     private win: BaseWindow,
@@ -277,47 +302,105 @@ export class TabManager {
     for (const id of [...this.order]) this.close(id)
   }
 
+  private matchesAllowedEntry(allowed: Set<string>, clean: string, bare: string, explicitPort: boolean): boolean {
+    if (allowed.has(clean)) return true
+    if (explicitPort) {
+      // Bare host entry (e.g. from subresource error banner without port) matches default :443 only,
+      // while host:8443 never widens to host:443.
+      return clean.endsWith(':443') && allowed.has(bare)
+    }
+    if (allowed.has(bare)) return true
+    // Bare hostname lookup (e.g. Chromium setCertificateVerifyProc, which provides no port):
+    // match any allowed port for that exact hostname within the same session.
+    for (const entry of allowed) {
+      if (stripPort(entry) === bare) return true
+    }
+    return false
+  }
+
   /** Check whether a host or bare hostname has been trusted (session-allowed or project ignoreTlsErrors). */
-  isCertHostAllowed(hostOrHostname: string): boolean {
+  isCertHostAllowed(hostOrHostname: string, sessionId?: string): boolean {
     const clean = hostOrHostname.trim().toLowerCase()
     if (!clean) return false
     const bare = stripPort(clean)
-    return (
-      this.allowedCertHosts.has(clean) ||
-      this.allowedCertHosts.has(bare) ||
-      !!this.hooks.shouldIgnoreCertError?.(clean) ||
-      !!this.hooks.shouldIgnoreCertError?.(bare)
-    )
+    if (this.hooks.shouldIgnoreCertError?.(clean) || this.hooks.shouldIgnoreCertError?.(bare)) return true
+    const explicitPort = hasExplicitPort(clean)
+    if (sessionId) {
+      const set = this.allowedCertHosts.get(sessionId)
+      return !!set && this.matchesAllowedEntry(set, clean, bare, explicitPort)
+    }
+    for (const set of this.allowedCertHosts.values()) {
+      if (this.matchesAllowedEntry(set, clean, bare, explicitPort)) return true
+    }
+    return false
   }
 
   /** Record a subresource/XHR/fetch/WS TLS error caught at the Chromium session layer so the user can trust it. */
   noteSubresourceCertError(sessionId: string, hostname: string, error: string): void {
     const clean = hostname.trim().toLowerCase()
-    if (!clean || this.isCertHostAllowed(clean)) return
+    if (!clean || this.isCertHostAllowed(clean, sessionId)) return
+    const sessionTabs = [...this.tabs.values()].filter((t) => t.sessionId === sessionId)
     const active = this.active()
+    // Prefer a tab actually visiting that hostname, then the active tab of the session, then any navigated tab in the session.
     const target =
-      active && active.sessionId === sessionId
-        ? active
-        : [...this.tabs.values()].find((t) => t.sessionId === sessionId)
+      sessionTabs.find((t) => {
+        try {
+          return stripPort(new URL(t.state.url).host) === stripPort(clean)
+        } catch {
+          return false
+        }
+      }) ??
+      (active && active.sessionId === sessionId ? active : undefined) ??
+      sessionTabs.find((t) => t.state.url && t.state.url !== 'about:blank') ??
+      sessionTabs[0]
     if (!target) return
-    if (target.state.certError && stripPort(target.state.certError.host) === clean) return
+    if (target.state.certError && stripPort(target.state.certError.host) === stripPort(clean)) return
     target.state.certError = { host: clean, url: `https://${clean}`, error }
     this.notify()
   }
 
-  /** Allow a host past TLS certificate errors for staging/dev targets, and reload affected tabs. */
-  allowCertHost(host: string): void {
+  /** Allow a host[:port] past TLS certificate errors for its session, and reload affected tabs and popups. */
+  allowCertHost(host: string, sessionId?: string): void {
     const clean = host.trim().toLowerCase()
     if (!clean) return
     const bare = stripPort(clean)
-    this.allowedCertHosts.add(clean)
-    if (bare) this.allowedCertHosts.add(bare)
+    const targetSessions = new Set<string>()
+    if (sessionId) {
+      targetSessions.add(sessionId)
+    } else {
+      for (const tab of this.tabs.values()) {
+        const errHost = tab.state.certError?.host.toLowerCase()
+        if (errHost && (errHost === clean || stripPort(errHost) === bare)) targetSessions.add(tab.sessionId)
+      }
+      for (const entry of this.popups.values()) {
+        const errHost = entry.certErrorHost?.toLowerCase()
+        if (errHost && (errHost === clean || stripPort(errHost) === bare)) targetSessions.add(entry.sessionId)
+      }
+      if (!targetSessions.size) {
+        const activeSid = this.active()?.sessionId
+        targetSessions.add(activeSid ?? '__global__')
+      }
+    }
+    for (const sid of targetSessions) {
+      let set = this.allowedCertHosts.get(sid)
+      if (!set) this.allowedCertHosts.set(sid, (set = new Set()))
+      set.add(clean)
+    }
     for (const tab of this.tabs.values()) {
+      if (!targetSessions.has(tab.sessionId) && !targetSessions.has('__global__')) continue
       const errHost = tab.state.certError?.host.toLowerCase()
       if (errHost && (errHost === clean || stripPort(errHost) === bare)) {
         tab.state.certError = null
         tab.state.error = null
         this.reload(tab.id)
+      }
+    }
+    for (const entry of this.popups.values()) {
+      if (!targetSessions.has(entry.sessionId) && !targetSessions.has('__global__')) continue
+      const errHost = entry.certErrorHost?.toLowerCase()
+      if (errHost && (errHost === clean || stripPort(errHost) === bare)) {
+        entry.certErrorHost = undefined
+        if (!entry.win.isDestroyed()) entry.win.webContents.reload()
       }
     }
     this.notify()
@@ -576,19 +659,22 @@ export class TabManager {
         if (!isHttpUrl(details.url)) details.preventDefault()
       })
       childWin.webContents.on('certificate-error', (e, url, error, _cert, callback) => {
-        let host = ''
+        const hostWithPort = hostWithDefaultHttpsPort(url)
+        let displayHost = ''
         try {
-          host = new URL(url).host.toLowerCase()
+          displayHost = new URL(url).host.toLowerCase()
         } catch {
           /* ignore */
         }
-        if (host && this.isCertHostAllowed(host)) {
+        if (hostWithPort && this.isCertHostAllowed(hostWithPort, ownerSessionId)) {
           e.preventDefault()
           callback(true)
         } else {
+          const popupEntry = this.popups.get(popupId)
+          if (popupEntry && (hostWithPort || displayHost)) popupEntry.certErrorHost = hostWithPort || displayHost
           const curState = this.tabs.get(tab.id)?.state
-          if (host && curState) {
-            curState.certError = { host, url, error }
+          if ((displayHost || hostWithPort) && curState) {
+            curState.certError = { host: displayHost || hostWithPort, url, error }
             this.notify()
           }
           callback(false)
@@ -686,20 +772,21 @@ export class TabManager {
       wc.loadURL(errorPage(validatedURL, `${description} (${code})`)).catch(() => {})
     })
     wc.on('certificate-error', (e, url, error, _cert, callback) => {
-      let host = ''
+      const hostWithPort = hostWithDefaultHttpsPort(url)
+      let displayHost = ''
       try {
-        host = new URL(url).host.toLowerCase()
+        displayHost = new URL(url).host.toLowerCase()
       } catch {
         /* ignore */
       }
-      if (host && this.isCertHostAllowed(host)) {
+      if (hostWithPort && this.isCertHostAllowed(hostWithPort, tab.sessionId)) {
         e.preventDefault()
         callback(true)
         return
       }
       s.secure = false
       s.error = `Certificate error: ${error}`
-      s.certError = host ? { host, url, error } : null
+      s.certError = displayHost || hostWithPort ? { host: displayHost || hostWithPort, url, error } : null
       callback(false)
       this.notify()
     })

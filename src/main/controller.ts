@@ -686,7 +686,7 @@ export class Controller {
           callback(-3)
           return
         }
-        if (this.tabs.isCertHostAllowed(request.hostname)) {
+        if (this.tabs.isCertHostAllowed(request.hostname, sessionId)) {
           callback(0)
           return
         }

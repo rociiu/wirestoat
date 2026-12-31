@@ -17,7 +17,7 @@ vi.mock('electron', () => ({
 import { sanitizeNetworkSettings } from '../src/shared/importExport'
 import { WirestoatDb } from '../src/main/db/database'
 import { loadClientTlsFromSettings } from '../src/main/replay/httpClient'
-import { TabManager } from '../src/main/browser/tabManager'
+import { stripPort, TabManager } from '../src/main/browser/tabManager'
 import { hardenSessionPermissions, isAllowedPageNavigation, isAllowedShellRequestUrl, resolveDevRendererUrl, unprepareSession } from '../src/main/browser/security'
 import { Controller, sanitizeDownloadFilename } from '../src/main/controller'
 import { CH } from '../src/shared/ipc'
@@ -123,10 +123,30 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
     expect(mgr.isCertHostAllowed('api.internal.local')).toBe(false)
 
     mgr.allowCertHost('api.internal.local:8443')
-    expect(mgr.isCertHostAllowed('api.internal.local:8443')).toBe(true)
+    expect(mgr.isCertHostAllowed('api.internal.local:8443', 'sess-1')).toBe(true)
+    expect(mgr.isCertHostAllowed('api.internal.local:443', 'sess-1')).toBe(false)
+    expect(mgr.isCertHostAllowed('api.internal.local:8443', 'sess-2')).toBe(false)
+    expect(mgr.isCertHostAllowed('api.internal.local', 'sess-1')).toBe(true)
     expect(mgr.isCertHostAllowed('api.internal.local')).toBe(true)
     expect(fakeTab.state.certError).toBeNull()
     expect(reloadCalls).toEqual(['tab-1'])
+
+    // Bare IPv6 literals are not truncated by stripPort
+    expect(stripPort('::1')).toBe('::1')
+    expect(stripPort('2001:db8::1')).toBe('2001:db8::1')
+    expect(stripPort('[::1]:8443')).toBe('::1')
+    expect(stripPort('staging.local:8443')).toBe('staging.local')
+
+    // Allowing a cert host reloads matching open popups in the same session
+    const popupReload = vi.fn()
+    ;(mgr as any).popups.set('popup:1', {
+      win: { isDestroyed: () => false, webContents: { reload: popupReload } },
+      tabId: 'tab-1',
+      sessionId: 'sess-1',
+      certErrorHost: 'sso.internal.local:8443'
+    })
+    mgr.allowCertHost('sso.internal.local:8443', 'sess-1')
+    expect(popupReload).toHaveBeenCalledTimes(1)
   })
 
   it('handles HTTP Basic/Digest auth prompts, submission, cancel, and tab cleanup', () => {
