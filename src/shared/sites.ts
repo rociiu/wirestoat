@@ -35,11 +35,11 @@ export interface Site {
   lastSeen: number
 }
 
-/** The site of a URL (`host[:port]`), or null for non-http(s) URLs. */
+/** The site of a URL (`host[:port]`), or null for non-http(s)/ws(s) URLs. */
 export function siteOf(url: string): string | null {
-  if (!url.startsWith('http')) return null
+  if (!/^(https?|wss?):\/\//i.test(url)) return null
   try {
-    return new URL(url).host
+    return new URL(url).host.toLowerCase()
   } catch {
     return null
   }
@@ -53,7 +53,7 @@ export function buildSites(requests: NetworkRequest[], scope: ScopeRule[], statu
     const host = siteOf(r.url)
     if (!host) continue
     let s = by.get(host)
-    const scheme: 'http' | 'https' = r.url.startsWith('http://') ? 'http' : 'https'
+    const scheme: 'http' | 'https' = /^(http|ws):\/\//i.test(r.url) ? 'http' : 'https'
     if (!s) by.set(host, (s = { reqs: [], inScope: 0, lastSeen: 0, scheme }))
     s.reqs.push(r)
     if (scoped && isInScope(scope, r.url)) s.inScope++

@@ -81,8 +81,10 @@ export function buildSitemap(requests: NetworkRequest[], scope: ScopeRule[]): Si
   const endpoints = buildEndpoints(requests)
   const bySite = new Map<string, Endpoint[]>()
   for (const e of endpoints) {
-    const host = siteOf(`http://${e.host}`) ?? e.host
-    bySite.set(host, [...(bySite.get(host) ?? []), e])
+    const host = e.host.toLowerCase()
+    let list = bySite.get(host)
+    if (!list) bySite.set(host, (list = []))
+    list.push(e)
   }
   // Scope per site: look at the actual requests, so a site can be partly in scope.
   const siteReqs = new Map<string, { total: number; inScope: number }>()
@@ -90,10 +92,10 @@ export function buildSitemap(requests: NetworkRequest[], scope: ScopeRule[]): Si
     for (const r of requests) {
       const host = siteOf(r.url)
       if (!host) continue
-      const s = siteReqs.get(host) ?? { total: 0, inScope: 0 }
+      let s = siteReqs.get(host)
+      if (!s) siteReqs.set(host, (s = { total: 0, inScope: 0 }))
       s.total++
       if (isInScope(scope, r.url)) s.inScope++
-      siteReqs.set(host, s)
     }
   }
   const sites: SitemapSite[] = []

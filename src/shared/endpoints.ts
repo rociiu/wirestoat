@@ -62,8 +62,10 @@ export function isIdSegment(seg: string): boolean {
   if (/^\d+$/.test(seg)) return true
   if (UUID.test(seg)) return true
   if (/^[0-9a-f]{16,}$/i.test(seg)) return true
+  // Avoid collapsing readable kebab-case words with small version/protocol numbers (e.g. oauth2-tokens, v2-enterprise, sha256-digest).
+  if (/^[a-z]{1,20}\d{0,3}(?:-[a-z]{1,20}\d{0,3})+$/i.test(seg)) return false
   // Opaque tokens: long, mixing letters and digits, no word separators.
-  if (seg.length >= 12 && /\d/.test(seg) && /[a-z]/i.test(seg) && /^[\w-]+$/.test(seg) && !/^[a-z]+(-[a-z]+)+$/i.test(seg)) return true
+  if (seg.length >= 12 && /\d/.test(seg) && /[a-z]/i.test(seg) && /^[\w-]+$/.test(seg)) return true
   return false
 }
 
@@ -108,9 +110,11 @@ export function graphqlOperation(body: string | undefined): GraphqlOperation | n
   }
   const op = (Array.isArray(parsed) ? parsed[0] : parsed) as { query?: unknown; operationName?: unknown } | undefined
   if (!op || typeof op !== 'object' || typeof op.query !== 'string') return null
-  const m = op.query.match(/^\s*(query|mutation|subscription)\b\s*([A-Za-z_]\w*)?/)
+  // Strip leading GraphQL `#` comment lines before parsing the operation header.
+  const stripped = op.query.replace(/^(?:\s*#[^\n]*(?:\n|$))*\s*/, '')
+  const m = stripped.match(/^(query|mutation|subscription)\b\s*([A-Za-z_]\w*)?/)
   // A JSON body with a free-text `query` field (search APIs) is not GraphQL.
-  if (!m && !op.query.trim().startsWith('{')) return null
+  if (!m && !stripped.startsWith('{')) return null
   const type = (m?.[1] as GraphqlOperation['type'] | undefined) ?? 'query'
   const name = typeof op.operationName === 'string' && op.operationName ? op.operationName : (m?.[2] ?? '(anonymous)')
   return { name, type }
@@ -134,7 +138,7 @@ export function buildEndpoints(requests: NetworkRequest[]): Endpoint[] {
       r.resourceType === 'WebSocket' ? null : (graphqlOperation(r.postData) ?? (r.method === 'GET' && /graphql/i.test(r.path) ? graphqlFromQuery(r.query) : null))
     const template = pathTemplate(r.path)
     const kind: EndpointKind = r.resourceType === 'WebSocket' ? 'websocket' : gql ? 'graphql' : 'rest'
-    const key = gql ? `GQL ${r.host}${template} ${gql.name}` : `${r.method} ${r.host}${template}`
+    const key = gql ? `GQL ${r.host}${template} ${gql.type} ${gql.name}` : `${r.method} ${r.host}${template}`
     let e = byKey.get(key)
     if (!e) {
       e = {
@@ -188,9 +192,11 @@ const METHOD_ORDER = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 export function groupEndpoints(endpoints: Endpoint[]): EndpointGroup[] {
   const hosts = new Map<string, Map<string, Endpoint[]>>()
   for (const e of endpoints) {
-    const res = hosts.get(e.host) ?? new Map<string, Endpoint[]>()
-    hosts.set(e.host, res)
-    res.set(e.resource, [...(res.get(e.resource) ?? []), e])
+    let res = hosts.get(e.host)
+    if (!res) hosts.set(e.host, (res = new Map<string, Endpoint[]>()))
+    let list = res.get(e.resource)
+    if (!list) res.set(e.resource, (list = []))
+    list.push(e)
   }
   const methodRank = (m: string) => (METHOD_ORDER.includes(m) ? METHOD_ORDER.indexOf(m) : METHOD_ORDER.length)
   return [...hosts]

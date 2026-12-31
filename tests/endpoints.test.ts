@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { buildEndpoints, graphqlOperation, groupEndpoints, isApiRequest, isIdSegment, pathTemplate, resourceOf } from '@shared/endpoints'
+import { buildSitemap } from '@shared/sitemap'
+import { siteOf } from '@shared/sites'
+import { runJsRecon } from '@shared/jsRecon'
 import { makeRequest } from './helpers'
 
 describe('path templates', () => {
@@ -62,5 +65,31 @@ describe('buildEndpoints', () => {
     const groups = groupEndpoints(eps)
     expect(groups[0].host).toBe('shop.test')
     expect(groups[0].resources.map((r) => r.name)).toEqual(['GraphQL', 'orders'])
+  })
+
+  it('handles M-16 edge cases: kebab-case version segments, GraphQL comments & op-type keys, wss:// sites, https:80 sitemap, and JS bundle dedup', () => {
+    expect(isIdSegment('oauth2-tokens')).toBe(false)
+    expect(isIdSegment('v2-enterprise')).toBe(false)
+    expect(isIdSegment('sha256-digest')).toBe(false)
+
+    expect(graphqlOperation('{"query":"# lead comment\\nquery Users { users { id } }"}')).toEqual({ name: 'Users', type: 'query' })
+    const gqlEps = buildEndpoints([
+      makeRequest({ url: 'https://api.test/graphql', method: 'POST', postData: '{"query":"query Item { id }"}', status: 200 }),
+      makeRequest({ url: 'https://api.test/graphql', method: 'POST', postData: '{"query":"mutation Item { id }"}', status: 200 })
+    ])
+    expect(gqlEps).toHaveLength(2)
+    expect(gqlEps.map((e) => e.operationType).sort()).toEqual(['mutation', 'query'])
+
+    expect(siteOf('wss://ws.example.com/live')).toBe('ws.example.com')
+    expect(siteOf('ws://localhost:8080/live')).toBe('localhost:8080')
+
+    const sm = buildSitemap([makeRequest({ url: 'https://weird.test:80/api/x', host: 'weird.test:80', resourceType: 'Fetch', status: 200 })], [])
+    expect(sm[0].host).toBe('weird.test:80')
+
+    const js1 = makeRequest({ id: 'js1', url: 'https://cdn.test/app.js?v=1', host: 'cdn.test', resourceType: 'Script', status: 200 })
+    const js2 = makeRequest({ id: 'js2', url: 'https://cdn.test/app.js?v=2', host: 'cdn.test', resourceType: 'Script', status: 200 })
+    const report = runJsRecon([js1, js2], () => 'fetch("/api/v1/secret-route")')
+    expect(report.scannedScripts).toBe(1)
+    expect(report.findings).toHaveLength(1)
   })
 })

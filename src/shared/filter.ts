@@ -141,8 +141,58 @@ function globMatch(pattern: string, text: string): boolean {
 /** Identity names by session id, so `identity:alice` can match. */
 export type IdentityNames = Record<string, string>
 
-function clauseMatches(req: NetworkRequest, c: FieldClause, identities: IdentityNames): boolean {
+interface CompiledClause {
+  field: FilterField
+  v: string
+  headerName?: string
+  headerVal?: string
+  types?: Set<string>
+}
+
+interface CompiledQuery {
+  negated: CompiledClause[]
+  positiveGroups: CompiledClause[][]
+  terms: ParsedQuery['terms']
+}
+
+function compileClause(c: FieldClause): CompiledClause {
   const v = c.value.toLowerCase()
+  const out: CompiledClause = { field: c.field, v }
+  if (c.field === 'header') {
+    const eq = v.indexOf('=')
+    out.headerName = eq === -1 ? v : v.slice(0, eq)
+    out.headerVal = eq === -1 ? undefined : v.slice(eq + 1)
+  } else if (c.field === 'type') {
+    const list = TYPE_ALIASES[v] ?? [v as ResourceType]
+    out.types = new Set(list.map((t) => t.toLowerCase()))
+  }
+  return out
+}
+
+const compiledCache = new WeakMap<ParsedQuery, CompiledQuery>()
+
+function compileQuery(q: ParsedQuery): CompiledQuery {
+  const cached = compiledCache.get(q)
+  if (cached) return cached
+  const negated: CompiledClause[] = []
+  const byField = new Map<FilterField, CompiledClause[]>()
+  for (const c of q.clauses) {
+    const compiled = compileClause(c)
+    if (c.negate) {
+      negated.push(compiled)
+    } else {
+      let group = byField.get(c.field)
+      if (!group) byField.set(c.field, (group = []))
+      group.push(compiled)
+    }
+  }
+  const out: CompiledQuery = { negated, positiveGroups: [...byField.values()], terms: q.terms }
+  compiledCache.set(q, out)
+  return out
+}
+
+function compiledClauseMatches(req: NetworkRequest, c: CompiledClause, identities: IdentityNames): boolean {
+  const v = c.v
   switch (c.field) {
     case 'method':
       return req.method.toLowerCase() === v
@@ -155,17 +205,23 @@ function clauseMatches(req: NetworkRequest, c: FieldClause, identities: Identity
     case 'mime':
       return (req.response?.mimeType ?? '').toLowerCase().includes(v)
     case 'type':
-      return (TYPE_ALIASES[v] ?? [v as ResourceType]).some((t) => t.toLowerCase() === req.resourceType.toLowerCase())
+      return c.types!.has(req.resourceType.toLowerCase())
     case 'scope':
       return v === 'in' ? req.inScope : v === 'out' ? !req.inScope : true
     case 'identity':
       return (identities[req.sessionId] ?? '').toLowerCase().includes(v)
     case 'header': {
-      const eq = v.indexOf('=')
-      const name = eq === -1 ? v : v.slice(0, eq)
-      const val = eq === -1 ? undefined : v.slice(eq + 1)
-      const all = [...req.headers, ...(req.response?.headers ?? [])]
-      return all.some(([k, x]) => k.toLowerCase() === name && (val === undefined || x.toLowerCase().includes(val)))
+      const name = c.headerName!
+      const val = c.headerVal
+      for (const [k, x] of req.headers) {
+        if (k.toLowerCase() === name && (val === undefined || x.toLowerCase().includes(val))) return true
+      }
+      if (req.response) {
+        for (const [k, x] of req.response.headers) {
+          if (k.toLowerCase() === name && (val === undefined || x.toLowerCase().includes(val))) return true
+        }
+      }
+      return false
     }
     case 'body':
       return (req.postData ?? '').toLowerCase().includes(v)
@@ -210,27 +266,26 @@ export function matchesQuick(req: NetworkRequest, quick: QuickFilter): boolean {
   return TYPE_GROUPS[quick as keyof typeof TYPE_GROUPS].includes(req.resourceType)
 }
 
+function matchesCompiled(req: NetworkRequest, cq: CompiledQuery, identities: IdentityNames): boolean {
+  for (const c of cq.negated) {
+    if (compiledClauseMatches(req, c, identities)) return false
+  }
+  for (const group of cq.positiveGroups) {
+    if (!group.some((c) => compiledClauseMatches(req, c, identities))) return false
+  }
+  if (cq.terms.length) {
+    const h = haystack(req)
+    for (const t of cq.terms) if (h.includes(t.text) === t.negate) return false
+  }
+  return true
+}
+
 /**
  * Filters compose with AND across fields; multiple positive clauses on the
  * same field are OR-ed (`method:GET method:POST`); negated clauses all apply.
  */
 export function matchesQuery(req: NetworkRequest, q: ParsedQuery, identities: IdentityNames = {}): boolean {
-  const byField = new Map<FilterField, FieldClause[]>()
-  for (const c of q.clauses) {
-    if (c.negate) {
-      if (clauseMatches(req, c, identities)) return false
-    } else {
-      byField.set(c.field, [...(byField.get(c.field) ?? []), c])
-    }
-  }
-  for (const clauses of byField.values()) {
-    if (!clauses.some((c) => clauseMatches(req, c, identities))) return false
-  }
-  if (q.terms.length) {
-    const h = haystack(req)
-    for (const t of q.terms) if (h.includes(t.text) === t.negate) return false
-  }
-  return true
+  return matchesCompiled(req, compileQuery(q), identities)
 }
 
 export interface FilterState {
@@ -241,8 +296,9 @@ export interface FilterState {
 }
 
 export function filterRequests(reqs: NetworkRequest[], state: FilterState): NetworkRequest[] {
-  const q = parseQuery(state.query)
+  const cq = compileQuery(parseQuery(state.query))
+  const identities = state.identities ?? {}
   return reqs.filter(
-    (r) => (!state.onlyInScope || r.inScope) && matchesQuick(r, state.quick) && matchesQuery(r, q, state.identities)
+    (r) => (!state.onlyInScope || r.inScope) && matchesQuick(r, state.quick) && matchesCompiled(r, cq, identities)
   )
 }

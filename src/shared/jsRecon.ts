@@ -194,11 +194,23 @@ export function scanJsSource(
   }
 }
 
+function fastContentHash(text: string): string {
+  const len = text.length
+  let h = 2166136261 ^ len
+  const step = Math.max(1, Math.floor(len / 512))
+  for (let i = 0; i < len; i += step) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 1677619)
+  }
+  return `${len}:${(h >>> 0).toString(16)}`
+}
+
 /**
  * Passively analyze all cached JS bundles, inline scripts, and `.map` source maps in captured traffic.
  */
 export function runJsRecon(requests: NetworkRequest[], bodyOf: (id: string) => string | undefined): JsReconReport {
   const dedupe = new Set<string>()
+  const seenBundles = new Set<string>()
   const findings: JsFinding[] = []
   const sourceMaps: ParsedSourceMap[] = []
   let scannedScripts = 0
@@ -208,6 +220,9 @@ export function runJsRecon(requests: NetworkRequest[], bodyOf: (id: string) => s
     if (!kind) continue
     const body = bodyOf(r.id)
     if (!body) continue
+    const bundleKey = `${kind}|${r.host.toLowerCase()}|${fastContentHash(body)}`
+    if (seenBundles.has(bundleKey)) continue
+    seenBundles.add(bundleKey)
 
     if (kind === 'map') {
       const sm = parseSourceMap(body, { requestId: r.id, url: r.url, host: r.host })
