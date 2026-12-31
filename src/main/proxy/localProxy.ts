@@ -12,7 +12,6 @@ import type { Duplex } from 'node:stream'
 import type { BodyResult, Header, LocalProxyConfig, LocalProxyState, NetworkRequest, ReplayRequestSnapshot, WsFrame } from '@shared/types'
 import type { InterceptResponseSnapshot } from '@shared/intercept'
 import { openProxyTunnel, shouldBypassProxy, type ClientTlsCredentials } from '../replay/httpClient'
-import { parseServerFrame } from '../replay/wsClient'
 
 const execFileAsync = promisify(execFile)
 const MAX_CAPTURE_BODY = 2 * 1024 * 1024
@@ -859,6 +858,7 @@ export class LocalProxyServer {
     fixedPort?: number
   ): Promise<void> {
     clientSocket.on('error', () => {})
+    clientSocket.pause()
     const started = Date.now()
     const rawUrl = clientReq.url || '/'
     const hostForUrl = (h: string, p?: number) => {
@@ -866,17 +866,16 @@ export class LocalProxyServer {
       return p ? `${bare}:${p}` : bare
     }
     const hostHdr = fixedHost ? hostForUrl(fixedHost, fixedPort) : clientReq.headers.host || 'localhost'
-    let target: URL
-    try {
-      const base = `${isTls ? 'wss' : 'ws'}://${hostHdr}`
-      target = /^wss?:\/\//i.test(rawUrl) ? new URL(rawUrl) : new URL(rawUrl, base)
-    } catch {
+    const parsedTarget = parseProxyTargetUrl(rawUrl, isTls ? 'wss' : 'ws', hostHdr, ['ws:', 'wss:', 'http:', 'https:'])
+    if (!parsedTarget) {
       clientSocket.destroy()
       return
     }
+    const effectiveTls = isTls || parsedTarget.protocol === 'wss:' || parsedTarget.protocol === 'https:'
+    const target = new URL(parsedTarget.href.replace(/^http/i, 'ws'))
 
     const destHost = target.hostname.replace(/^\[|\]$/g, '')
-    const destPort = target.port ? Number(target.port) : isTls ? 443 : 80
+    const destPort = target.port ? Number(target.port) : effectiveTls ? 443 : 80
     const upstreamProxyUrl = this.upstreamFor(destHost)
     let tunneled: net.Socket | undefined
     if (upstreamProxyUrl) {
@@ -886,21 +885,34 @@ export class LocalProxyServer {
         clientSocket.destroy()
         return
       }
+      if (clientSocket.destroyed) {
+        tunneled.destroy()
+        return
+      }
     }
 
-    const wsClientTls = isTls ? this.deps.clientTls?.() : undefined
-    const upstreamSocket: net.Socket | tls.TLSSocket = isTls
-      ? tls.connect({
-          ...(tunneled ? { socket: tunneled } : { host: destHost, port: destPort }),
-          servername: net.isIP(destHost) ? undefined : destHost,
-          rejectUnauthorized: !this.deps.ignoreTlsErrors(),
-          ...(wsClientTls?.pfx ? { pfx: wsClientTls.pfx } : {}),
-          ...(wsClientTls?.cert ? { cert: wsClientTls.cert } : {}),
-          ...(wsClientTls?.key ? { key: wsClientTls.key } : {}),
-          ...(wsClientTls?.passphrase ? { passphrase: wsClientTls.passphrase } : {})
-        })
-      : (tunneled ?? net.connect({ host: destHost, port: destPort }))
+    const wsClientTls = effectiveTls ? this.deps.clientTls?.() : undefined
+    let upstreamSocket: net.Socket | tls.TLSSocket
+    try {
+      upstreamSocket = effectiveTls
+        ? tls.connect({
+            ...(tunneled ? { socket: tunneled } : { host: destHost, port: destPort }),
+            servername: net.isIP(destHost) ? undefined : destHost,
+            rejectUnauthorized: !this.deps.ignoreTlsErrors(),
+            ...(wsClientTls?.pfx ? { pfx: wsClientTls.pfx } : {}),
+            ...(wsClientTls?.cert ? { cert: wsClientTls.cert } : {}),
+            ...(wsClientTls?.key ? { key: wsClientTls.key } : {}),
+            ...(wsClientTls?.passphrase ? { passphrase: wsClientTls.passphrase } : {})
+          })
+        : (tunneled ?? net.connect({ host: destHost, port: destPort }))
+    } catch {
+      tunneled?.destroy()
+      clientSocket.destroy()
+      return
+    }
 
+    upstreamSocket.setTimeout(15_000)
+    upstreamSocket.once('timeout', () => upstreamSocket.destroy())
     upstreamSocket.on('error', () => clientSocket.destroy())
     clientSocket.on('close', () => upstreamSocket.destroy())
 
@@ -917,7 +929,7 @@ export class LocalProxyServer {
       sessionId,
       method: 'GET',
       url: target.href,
-      scheme: isTls ? 'wss' : 'ws',
+      scheme: effectiveTls ? 'wss' : 'ws',
       host: target.host,
       path: target.pathname || '/',
       query: target.search.replace(/^\?/, ''),
@@ -932,90 +944,251 @@ export class LocalProxyServer {
     }
     this.deps.onRequest({ ...wsRecord })
 
+    let seq = 0
+    let handshakeDone = false
+    let wsUpgraded = false
+    let hsOverflow = false
+    const MAX_WS_HANDSHAKE_BYTES = 64 * 1024
+    let hsBuf: Buffer = Buffer.alloc(0)
+    let pendingClientHead: Buffer = head.length ? Buffer.from(head) : Buffer.alloc(0)
+
+    // Stateful RFC 6455 frame tapper that handles masking, fragmentation, and arbitrarily large frames without desyncing.
+    const createTapper = (dir: 'sent' | 'received') => {
+      let headerBuf: Buffer = Buffer.alloc(0)
+      let inPayload = false
+      let payloadRemaining = 0
+      let payloadOffset = 0
+      let maskKey: Buffer | null = null
+      let curOpcode = 0
+      let curFin = true
+      let curTotal = 0
+      let curPreview: Buffer[] = []
+      let curPreviewLen = 0
+      let fragOpcode: number | null = null
+      let fragTotal = 0
+      let fragPreview: Buffer[] = []
+      let fragPreviewLen = 0
+
+      const emitFrame = (opcode: number, chunks: Buffer[], totalBytes: number) => {
+        const buf = Buffer.concat(chunks)
+        const truncated = totalBytes > MAX_WS_FRAME_BYTES || buf.length > MAX_WS_FRAME_BYTES
+        const slice = buf.length > MAX_WS_FRAME_BYTES ? buf.subarray(0, MAX_WS_FRAME_BYTES) : buf
+        this.deps.onWsFrame?.({
+          requestId: reqId,
+          seq: ++seq,
+          direction: dir,
+          opcode,
+          data: opcode === 0x2 ? slice.toString('base64') : slice.toString('utf8'),
+          size: totalBytes,
+          truncated,
+          timestamp: Date.now()
+        })
+      }
+
+      const finishPayload = () => {
+        inPayload = false
+        const chunks = curPreview
+        const total = curTotal
+        curPreview = []
+        curPreviewLen = 0
+        if (curOpcode === 0x1 || curOpcode === 0x2) {
+          if (curFin) {
+            fragOpcode = null
+            fragPreview = []
+            fragPreviewLen = 0
+            fragTotal = 0
+            emitFrame(curOpcode, chunks, total)
+          } else {
+            fragOpcode = curOpcode
+            fragPreview = chunks
+            fragPreviewLen = chunks.reduce((n, b) => n + b.length, 0)
+            fragTotal = total
+          }
+        } else if (curOpcode === 0x0 && fragOpcode !== null) {
+          for (const c of chunks) {
+            if (fragPreviewLen < MAX_WS_FRAME_BYTES) {
+              const take = c.subarray(0, MAX_WS_FRAME_BYTES - fragPreviewLen)
+              fragPreview.push(take)
+              fragPreviewLen += take.length
+            }
+          }
+          fragTotal += total
+          if (curFin) {
+            const op = fragOpcode
+            const all = fragPreview
+            const tot = fragTotal
+            fragOpcode = null
+            fragPreview = []
+            fragPreviewLen = 0
+            fragTotal = 0
+            emitFrame(op, all, tot)
+          }
+        }
+      }
+
+      return (chunk: Buffer) => {
+        let off = 0
+        while (off < chunk.length) {
+          if (inPayload) {
+            const takeLen = Math.min(payloadRemaining, chunk.length - off)
+            const isData = curOpcode === 0x0 || curOpcode === 0x1 || curOpcode === 0x2
+            if (isData && curPreviewLen < MAX_WS_FRAME_BYTES) {
+              const keep = Math.min(takeLen, MAX_WS_FRAME_BYTES - curPreviewLen)
+              const copy = Buffer.from(chunk.subarray(off, off + keep))
+              if (maskKey) {
+                for (let i = 0; i < copy.length; i++) copy[i] ^= maskKey[(payloadOffset + i) & 3]
+              }
+              curPreview.push(copy)
+              curPreviewLen += copy.length
+            }
+            payloadOffset += takeLen
+            payloadRemaining -= takeLen
+            off += takeLen
+            if (payloadRemaining === 0) finishPayload()
+            continue
+          }
+
+          // Parse 2..14 byte RFC 6455 frame header
+          const avail = headerBuf.length ? Buffer.concat([headerBuf, chunk.subarray(off)]) : chunk.subarray(off)
+          if (avail.length < 2) {
+            headerBuf = Buffer.from(avail)
+            return
+          }
+          const b0 = avail[0]
+          const b1 = avail[1]
+          const fin = (b0 & 0x80) !== 0
+          const opcode = b0 & 0x0f
+          const masked = (b1 & 0x80) !== 0
+          let len = b1 & 0x7f
+          let hdrLen = 2
+          if (len === 126) {
+            if (avail.length < 4) {
+              headerBuf = Buffer.from(avail)
+              return
+            }
+            len = avail.readUInt16BE(2)
+            hdrLen = 4
+          } else if (len === 127) {
+            if (avail.length < 10) {
+              headerBuf = Buffer.from(avail)
+              return
+            }
+            const hi = avail.readUInt32BE(2)
+            const lo = avail.readUInt32BE(6)
+            len = hi * 0x100000000 + lo
+            hdrLen = 10
+          }
+          const maskLen = masked ? 4 : 0
+          if (avail.length < hdrLen + maskLen) {
+            headerBuf = Buffer.from(avail)
+            return
+          }
+          maskKey = masked ? Buffer.from(avail.subarray(hdrLen, hdrLen + 4)) : null
+          const consumedFromChunk = hdrLen + maskLen - headerBuf.length
+          headerBuf = Buffer.alloc(0)
+          off += Math.max(0, consumedFromChunk)
+          curFin = fin
+          curOpcode = opcode
+          curTotal = len
+          curPreview = []
+          curPreviewLen = 0
+          payloadOffset = 0
+          payloadRemaining = len
+          if (len === 0) {
+            inPayload = false
+            finishPayload()
+          } else {
+            inPayload = true
+          }
+        }
+      }
+    }
+
+    const tapServer = createTapper('received')
+    const tapClient = createTapper('sent')
+
     const sendHandshake = () => {
+      upstreamSocket.setTimeout(0)
+      if (clientSocket.destroyed || upstreamSocket.destroyed) return
       const lines = [`GET ${target.pathname}${target.search} HTTP/1.1`, ...reqHeaders.map(([k, v]) => `${k}: ${v}`)]
       upstreamSocket.write(`${lines.join('\r\n')}\r\n\r\n`)
-      if (head.length) upstreamSocket.write(head)
+      if (pendingClientHead.length) {
+        upstreamSocket.write(pendingClientHead)
+      }
+      clientSocket.resume()
     }
-    if (isTls) upstreamSocket.once('secureConnect', sendHandshake)
+    if (effectiveTls) upstreamSocket.once('secureConnect', sendHandshake)
     else if (tunneled) sendHandshake()
     else upstreamSocket.once('connect', sendHandshake)
 
-    let seq = 0
-    let handshakeDone = false
-    let hsBuf: Buffer = Buffer.alloc(0)
-    let clientBuf: Buffer = Buffer.alloc(0)
-    let serverBuf: Buffer = Buffer.alloc(0)
-
-    const tapFrames = (buf: Buffer, dir: 'sent' | 'received'): Buffer => {
-      let cur = buf
-      for (;;) {
-        let f: ReturnType<typeof parseServerFrame>
-        try {
-          f = parseServerFrame(cur)
-        } catch {
-          return Buffer.alloc(0)
-        }
-        if (!f) break
-        cur = cur.subarray(f.consumed)
-        if (f.opcode === 0x1 || f.opcode === 0x2) {
-          const truncated = f.payload.length > MAX_WS_FRAME_BYTES
-          const slice = truncated ? f.payload.subarray(0, MAX_WS_FRAME_BYTES) : f.payload
-          this.deps.onWsFrame?.({
-            requestId: reqId,
-            seq: ++seq,
-            direction: dir,
-            opcode: f.opcode,
-            data: f.opcode === 2 ? slice.toString('base64') : slice.toString('utf8'),
-            size: f.payload.length,
-            truncated,
-            timestamp: Date.now()
-          })
-        }
-      }
-      return cur.length > 2 * 1024 * 1024 ? Buffer.alloc(0) : cur
-    }
-
     upstreamSocket.on('data', (chunk: Buffer) => {
-      if (!clientSocket.destroyed) clientSocket.write(chunk)
+      if (!clientSocket.destroyed && !clientSocket.write(chunk)) {
+        upstreamSocket.pause()
+        clientSocket.once('drain', () => upstreamSocket.resume())
+      }
       if (!handshakeDone) {
-        hsBuf = Buffer.concat([hsBuf, chunk])
+        if (hsOverflow) return
+        if (hsBuf.length + chunk.length > MAX_WS_HANDSHAKE_BYTES) {
+          hsOverflow = true
+          hsBuf = Buffer.alloc(0)
+          return
+        }
+        hsBuf = hsBuf.length ? Buffer.concat([hsBuf, chunk]) : Buffer.from(chunk)
         const sep = hsBuf.indexOf('\r\n\r\n')
         if (sep !== -1) {
           handshakeDone = true
           const headText = hsBuf.subarray(0, sep).toString('latin1')
           const [first = '', ...rest] = headText.split(/\r?\n/)
           const sm = first.match(/^HTTP\/\S+\s+(\d{3})(?:\s+(.*))?$/i)
+          const status = sm ? Number(sm[1]) : 0
           const respHeaders: Header[] = []
           for (const line of rest) {
             const c = line.indexOf(':')
             if (c > 0) respHeaders.push([line.slice(0, c).trim(), line.slice(c + 1).trim()])
           }
           wsRecord.response = {
-            status: sm ? Number(sm[1]) : 101,
-            statusText: sm ? (sm[2] ?? '').trim() : 'Switching Protocols',
-            protocol: 'websocket',
+            status: status || 101,
+            statusText: sm ? (sm[2] ?? '').trim() : '',
+            protocol: status === 101 ? 'websocket' : 'HTTP/1.1',
             headers: respHeaders,
-            mimeType: 'websocket',
+            mimeType: status === 101 ? 'websocket' : 'text/plain',
             fromCache: false
           }
           this.deps.onRequest({ ...wsRecord })
+          wsUpgraded = status === 101
           const extra = hsBuf.subarray(sep + 4)
           hsBuf = Buffer.alloc(0)
-          if (extra.length) serverBuf = tapFrames(extra, 'received')
+          if (wsUpgraded) {
+            if (pendingClientHead.length) {
+              tapClient(pendingClientHead)
+              pendingClientHead = Buffer.alloc(0)
+            }
+            if (extra.length) tapServer(extra)
+          }
         }
-      } else {
-        serverBuf = tapFrames(serverBuf.length ? Buffer.concat([serverBuf, chunk]) : chunk, 'received')
+      } else if (wsUpgraded) {
+        tapServer(chunk)
       }
     })
 
     clientSocket.on('data', (chunk: Buffer) => {
-      if (!upstreamSocket.destroyed) upstreamSocket.write(chunk)
-      if (handshakeDone) {
-        clientBuf = tapFrames(clientBuf.length ? Buffer.concat([clientBuf, chunk]) : chunk, 'sent')
+      if (!upstreamSocket.destroyed && !upstreamSocket.write(chunk)) {
+        clientSocket.pause()
+        upstreamSocket.once('drain', () => clientSocket.resume())
+      }
+      if (wsUpgraded) {
+        tapClient(chunk)
+      } else if (!handshakeDone && pendingClientHead.length < MAX_WS_HANDSHAKE_BYTES) {
+        pendingClientHead = pendingClientHead.length ? Buffer.concat([pendingClientHead, chunk]) : Buffer.from(chunk)
       }
     })
 
+    upstreamSocket.on('end', () => {
+      if (!clientSocket.writableEnded) clientSocket.end()
+    })
+    clientSocket.on('end', () => {
+      if (!upstreamSocket.writableEnded) upstreamSocket.end()
+    })
     upstreamSocket.on('close', () => {
       wsRecord.finished = true
       wsRecord.duration = Date.now() - started

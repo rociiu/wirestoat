@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import http from 'node:http'
 import net from 'node:net'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -213,5 +214,76 @@ describe('Unified Local Proxy with Intercept, Rules, and Identity', () => {
 
     expect(parseProxyTargetUrl('file:///etc/passwd', 'http', 'bank.example', ['http:', 'https:'])).toBeNull()
     expect(parseProxyTargetUrl('ftp://files.example/a', 'http', 'bank.example', ['http:', 'https:'])).toBeNull()
+  })
+
+  it('captures fragmented WebSocket proxy frames without desync and ignores non-101 upgrade bodies', async () => {
+    const frames: Array<{ direction: string; data: string; size: number }> = []
+    const wsServer = http.createServer()
+    wsServer.on('upgrade', (req, socket) => {
+      if (req.url === '/deny') {
+        socket.write('HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\n\r\nForbidden')
+        socket.end()
+        return
+      }
+      const key = String(req.headers['sec-websocket-key'] ?? '')
+      const accept = createHash('sha1')
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64')
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+      // Send a fragmented 2-part text message: "hel" (fin=0, op=1) + "lo!" (fin=1, op=0)
+      socket.write(Buffer.from([0x01, 0x03, ...Buffer.from('hel')]))
+      socket.write(Buffer.from([0x80, 0x03, ...Buffer.from('lo!')]))
+      setTimeout(() => socket.end(), 40)
+    })
+    await new Promise<void>((resolve) => wsServer.listen(0, '127.0.0.1', resolve))
+    const upPort = (wsServer.address() as net.AddressInfo).port
+
+    const probe = net.createServer()
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+    const proxyPort = (probe.address() as net.AddressInfo).port
+    await new Promise<void>((resolve) => probe.close(() => resolve()))
+
+    const caDir = mkdtempSync(join(tmpdir(), 'wirestoat-proxy-ws-'))
+    const proxy = new LocalProxyServer(caDir, {
+      defaultSessionId: () => 's1',
+      isInScope: () => true,
+      ignoreTlsErrors: () => false,
+      onRequest: () => {},
+      onWsFrame: (f) => frames.push({ direction: f.direction, data: f.data, size: f.size }),
+      onStateChange: () => {}
+    })
+    try {
+      await proxy.applyConfig({ enabled: true, host: '127.0.0.1', port: proxyPort, mitmTls: false })
+      // 1. Denied 403 upgrade must not emit WS frames
+      await new Promise<void>((resolve) => {
+        const s = net.connect(proxyPort, '127.0.0.1', () => {
+          s.write(
+            `GET http://127.0.0.1:${upPort}/deny HTTP/1.1\r\nHost: 127.0.0.1:${upPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`
+          )
+        })
+        s.resume()
+        s.on('end', () => s.end())
+        s.on('close', () => resolve())
+      })
+      expect(frames).toHaveLength(0)
+
+      // 2. Successful 101 upgrade reassembles fragmented frames
+      await new Promise<void>((resolve) => {
+        const s = net.connect(proxyPort, '127.0.0.1', () => {
+          s.write(
+            `GET http://127.0.0.1:${upPort}/ws HTTP/1.1\r\nHost: 127.0.0.1:${upPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`
+          )
+        })
+        s.resume()
+        s.on('end', () => s.end())
+        s.on('close', () => resolve())
+      })
+      expect(frames).toContainEqual({ direction: 'received', data: 'hello!', size: 6 })
+    } finally {
+      await proxy.stop()
+      wsServer.closeAllConnections()
+      await new Promise<void>((resolve) => wsServer.close(() => resolve()))
+      rmSync(caDir, { recursive: true, force: true })
+    }
   })
 })
