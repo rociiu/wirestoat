@@ -8,6 +8,7 @@ import { useNet } from '@/netStore'
 import { newBlankReplay, openReplayAs, replayAsFromRequest, sendToReplay, useReplay, ipcMessage } from '@/replayStore'
 import { formatShortcut } from '@/lib/theme'
 import { changeProject } from '@/lib/snapshot'
+import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
 import { saveRequest } from '@/lib/evidence'
 import { useNotebook } from '@/notebookStore'
 import { useNotes } from '@/notesStore'
@@ -130,16 +131,18 @@ function commands(): Command[] {
       group: 'Repeater',
       label: 'Import OpenAPI / Swagger JSON…',
       detail: 'Create Repeater requests from an OpenAPI spec',
-      run: () =>
+      run: () => {
+        const gen = projectGeneration()
         void window.wirestoat.replay
           .importOpenApi()
           .then((res) => {
-            if (!res) return
+            if (!res || !isCurrentProject(gen)) return
             for (const r of res.replays) useReplay.getState().add(r)
             ui.showWorkspace('replay', 'requests')
             ui.notify(`Imported ${res.replays.length} OpenAPI operation(s) into Repeater`, 'success')
           })
-          .catch((e) => ui.notify(ipcMessage(e), 'error'))
+          .catch((e) => isCurrentProject(gen) && ui.notify(ipcMessage(e), 'error'))
+      }
     },
     ...(useReplay.getState().activeId
       ? [{ group: 'Repeater', label: 'Replay As…', detail: 'Current Repeater tab, once per identity', run: () => openReplayAs(useReplay.getState().activeId!) }]
@@ -316,29 +319,35 @@ function PaletteDialog() {
     setBodyHits([])
     if (query.trim().length < 2) return
     let live = true
+    const gen = projectGeneration()
     const t = setTimeout(
       () =>
-        void window.wirestoat.traffic.searchBodies(query, 50).then((hits) => {
-          if (!live) return
-          const { map } = useTraffic.getState()
-          setBodyHits(
-            hits.flatMap((h) => {
-              const r = map.get(h.requestId)
-              if (!r) return []
-              return [
-                {
-                  group: 'In request/response bodies & headers',
-                  label: `${r.method} ${r.path}`,
-                  detail: h.snippet,
-                  run: () => {
-                    actions.revealRequest(r)
-                    useNet.getState().setInspectorTab(h.where === 'request' ? 'request' : h.where === 'header' ? 'headers' : 'response')
+        void window.wirestoat.traffic
+          .searchBodies(query, 50)
+          .then((hits) => {
+            if (!live || !isCurrentProject(gen)) return
+            const { map } = useTraffic.getState()
+            setBodyHits(
+              hits.flatMap((h) => {
+                const r = map.get(h.requestId)
+                if (!r) return []
+                return [
+                  {
+                    group: 'In request/response bodies & headers',
+                    label: `${r.method} ${r.path}`,
+                    detail: h.snippet,
+                    run: () => {
+                      actions.revealRequest(r)
+                      useNet.getState().setInspectorTab(h.where === 'request' ? 'request' : h.where === 'header' ? 'headers' : 'response')
+                    }
                   }
-                }
-              ]
-            })
-          )
-        }),
+                ]
+              })
+            )
+          })
+          .catch(() => {
+            if (live) setBodyHits([])
+          }),
       250
     )
     return () => {

@@ -266,13 +266,15 @@ export async function ensureAttemptsLoaded(id: string): Promise<ReplayAttempt[]>
 
 /** Create a Replay from a captured request and show it. */
 export async function sendToReplay(requestId: string): Promise<string | null> {
+  const gen = projectGeneration()
   try {
     const replay = await window.wirestoat.replay.create({ fromRequestId: requestId })
+    if (!isCurrentProject(gen)) return null
     useReplay.getState().add(replay)
     useUi.getState().showWorkspace('replay', 'requests')
     return replay.id
   } catch (e) {
-    useUi.getState().notify(ipcMessage(e), 'error')
+    if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     return null
   }
 }
@@ -295,25 +297,29 @@ export async function replayAsFromRequest(requestId: string): Promise<void> {
 
 /** Promote a concrete request (e.g. one Intruder result) into a persistent Replay tab. */
 export async function createReplayFrom(request: ReplayRequestSnapshot, name?: string): Promise<ReplayRequest | null> {
+  const gen = projectGeneration()
   try {
     const replay = await window.wirestoat.replay.create({ request, name })
+    if (!isCurrentProject(gen)) return null
     useReplay.getState().add(replay)
     useUi.getState().showWorkspace('replay', 'requests')
     return replay
   } catch (e) {
-    useUi.getState().notify(ipcMessage(e), 'error')
+    if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     return null
   }
 }
 
 export async function newBlankReplay(): Promise<ReplayRequest | null> {
+  const gen = projectGeneration()
   try {
     const replay = await window.wirestoat.replay.create({ request: { method: 'GET', url: 'https://', headers: [], body: '' }, name: 'New request' })
+    if (!isCurrentProject(gen)) return null
     useReplay.getState().add(replay)
     useUi.getState().showWorkspace('replay', 'requests')
     return replay
   } catch (e) {
-    useUi.getState().notify(ipcMessage(e), 'error')
+    if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
     return null
   }
 }

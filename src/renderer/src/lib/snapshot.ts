@@ -6,6 +6,7 @@ import { useSequences } from '../sequenceStore'
 import { useIntruder } from '../intruderStore'
 import { useAuthz } from '../authzStore'
 import { useOast } from '../oastStore'
+import { useIntercept } from '../interceptStore'
 import { useDecoder } from '../decoderStore'
 import { nextProjectGeneration } from './projectGeneration'
 import { clearBodyCaches } from './useBody'
@@ -23,10 +24,14 @@ import { usePicker } from '../views/compare/pickerStore'
 export function applyAppSnapshot(s: AppSnapshot): void {
   nextProjectGeneration()
   clearBodyCaches()
+  const curDialog = useUi.getState().dialog
+  if (curDialog && curDialog.kind !== 'userGuide') useUi.getState().openDialog(null)
+  useUi.getState().setPaletteOpen(false)
   useIntruder.getState().reset()
   useSequences.getState().reset()
   useAuthz.getState().reset()
   useOast.getState().reset()
+  useIntercept.getState().reset()
   useDecoder.getState().reset()
   useEnv.setState({ vars: [] })
   useRules.setState({ rules: [] })
@@ -47,6 +52,7 @@ export function applyAppSnapshot(s: AppSnapshot): void {
   void useSequences.getState().load()
   void useAuthz.getState().load()
   void useOast.getState().load()
+  void useIntercept.getState().load()
 }
 
 let changing = false

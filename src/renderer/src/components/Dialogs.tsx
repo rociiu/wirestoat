@@ -5,6 +5,8 @@ import { useUi } from '@/store'
 import { useOverlay } from './Menu'
 import { WrappingInput } from './WrappingInput'
 import { changeProject } from '@/lib/snapshot'
+import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
+import { ipcMessage } from '@/lib/ipcError'
 import { parseCurl } from '@shared/importExport'
 import { createReplayFrom } from '@/replayStore'
 import { replayName } from '@shared/replay'
@@ -263,12 +265,17 @@ export function Dialogs() {
           confirm="Create"
           extra={{ key: 'ephemeral', label: 'Ephemeral — wiped when Wirestoat quits' }}
           onClose={close}
-          onSubmit={(name, ephemeral) =>
-            void api.session.create(name, ephemeral).then((s) => {
-              setSessions([...useUi.getState().sessions, s])
-              notify(`Identity “${s.name}” created`, 'success')
-            })
-          }
+          onSubmit={(name, ephemeral) => {
+            const gen = projectGeneration()
+            void api.session
+              .create(name, ephemeral)
+              .then((s) => {
+                if (!isCurrentProject(gen)) return
+                setSessions([...useUi.getState().sessions, s])
+                notify(`Identity “${s.name}” created`, 'success')
+              })
+              .catch((e) => isCurrentProject(gen) && notify(ipcMessage(e), 'error'))
+          }}
         />
       )
     case 'deleteProject':
@@ -305,9 +312,13 @@ export function Dialogs() {
           allowEmpty
           onClose={close}
           onSubmit={(note) => {
-            void api.traffic.setAnnotation(dialog.requestId, { note }).then(() => {
-              notify(note ? 'Request note saved' : 'Request note cleared')
-            })
+            const gen = projectGeneration()
+            void api.traffic
+              .setAnnotation(dialog.requestId, { note })
+              .then(() => {
+                if (isCurrentProject(gen)) notify(note ? 'Request note saved' : 'Request note cleared')
+              })
+              .catch((e) => isCurrentProject(gen) && notify(ipcMessage(e), 'error'))
           }}
         />
       )

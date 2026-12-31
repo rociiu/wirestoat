@@ -8,11 +8,14 @@ import {
 } from '@shared/intercept'
 import { ipcMessage } from './replayStore'
 import { useUi } from './store'
+import { isCurrentProject, projectGeneration } from './lib/projectGeneration'
 
 interface InterceptUi extends InterceptState {
   filter: InterceptFilter
   selectedId: string | null
   _apply(s: InterceptState): void
+  reset(): void
+  load(): Promise<void>
   /** Jump to the dedicated Intercept workspace (never hides the docked browser). */
   focusWorkspace(): void
   select(id: string | null): void
@@ -39,6 +42,24 @@ export const useIntercept = create<InterceptUi>((set, get) => ({
       if (ui.workspaceTab !== 'intercept') ui.showWorkspace('intercept')
     }
   },
+  reset: () =>
+    set({
+      enabled: false,
+      onlyInScope: true,
+      stage: 'request',
+      filter: { ...DEFAULT_INTERCEPT_FILTER, methods: [], resourceTypes: [...DEFAULT_INTERCEPT_FILTER.resourceTypes] },
+      queue: [],
+      selectedId: null
+    }),
+  load: async () => {
+    const gen = projectGeneration()
+    try {
+      const s = await window.wirestoat.intercept.state()
+      if (isCurrentProject(gen)) get()._apply(s)
+    } catch {
+      /* ignore during boot/switch */
+    }
+  },
   focusWorkspace: () => {
     const ui = useUi.getState()
     if (ui.workspaceTab === 'browser') ui.setLayout({ browserShown: true })
@@ -46,10 +67,16 @@ export const useIntercept = create<InterceptUi>((set, get) => ({
   },
   select: (selectedId) => set({ selectedId }),
   toggle: async () => {
-    const s = await window.wirestoat.intercept.set({ enabled: !get().enabled })
-    get()._apply(s)
-    const stageLabel = s.stage === 'both' ? 'requests & responses' : s.stage === 'response' ? 'responses' : 'requests'
-    useUi.getState().notify(s.enabled ? `Intercept on: ${stageLabel} are held until you forward them` : 'Intercept off: held items forwarded')
+    const gen = projectGeneration()
+    try {
+      const s = await window.wirestoat.intercept.set({ enabled: !get().enabled })
+      if (!isCurrentProject(gen)) return
+      get()._apply(s)
+      const stageLabel = s.stage === 'both' ? 'requests & responses' : s.stage === 'response' ? 'responses' : 'requests'
+      useUi.getState().notify(s.enabled ? `Intercept on: ${stageLabel} are held until you forward them` : 'Intercept off: held items forwarded')
+    } catch (e) {
+      if (isCurrentProject(gen)) useUi.getState().notify(ipcMessage(e), 'error')
+    }
   }
 }))
 
@@ -61,7 +88,16 @@ export const interceptActions = {
   ) => run(window.wirestoat.intercept.forward(id, edited, editedResponse)),
   drop: (id: string, mockResponse?: InterceptResponseSnapshot) => run(window.wirestoat.intercept.drop(id, mockResponse)),
   forwardAll: () => run(window.wirestoat.intercept.forwardAll()),
-  setOnlyInScope: (onlyInScope: boolean) => run(window.wirestoat.intercept.set({ onlyInScope }).then((s) => useIntercept.getState()._apply(s))),
-  setStage: (stage: InterceptStage) => run(window.wirestoat.intercept.set({ stage }).then((s) => useIntercept.getState()._apply(s))),
-  setFilter: (filter: Partial<InterceptFilter>) => run(window.wirestoat.intercept.set({ filter }).then((s) => useIntercept.getState()._apply(s)))
+  setOnlyInScope: (onlyInScope: boolean) => {
+    const gen = projectGeneration()
+    return run(window.wirestoat.intercept.set({ onlyInScope }).then((s) => isCurrentProject(gen) && useIntercept.getState()._apply(s)))
+  },
+  setStage: (stage: InterceptStage) => {
+    const gen = projectGeneration()
+    return run(window.wirestoat.intercept.set({ stage }).then((s) => isCurrentProject(gen) && useIntercept.getState()._apply(s)))
+  },
+  setFilter: (filter: Partial<InterceptFilter>) => {
+    const gen = projectGeneration()
+    return run(window.wirestoat.intercept.set({ filter }).then((s) => isCurrentProject(gen) && useIntercept.getState()._apply(s)))
+  }
 }

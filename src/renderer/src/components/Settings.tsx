@@ -19,6 +19,7 @@ import { saveSession } from '@/lib/evidence'
 import { addSessionToNote } from '@/lib/noteLinks'
 import { flushDrafts } from '@/lib/drafts'
 import { changeProject } from '@/lib/snapshot'
+import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
 import { ipcMessage } from '@/replayStore'
 import { useOverlay } from './Menu'
 import { Icon } from './Icon'
@@ -45,7 +46,11 @@ function ScopeSettings() {
 
   const add = (p: string, k: 'include' | 'exclude') => {
     if (!p.trim()) return
-    void api.scope.add(p, k).then(setScope)
+    const gen = projectGeneration()
+    void api.scope
+      .add(p, k)
+      .then((rules) => isCurrentProject(gen) && setScope(rules))
+      .catch((e) => isCurrentProject(gen) && useUi.getState().notify(ipcMessage(e), 'error'))
     setPattern('')
   }
 
@@ -60,10 +65,32 @@ function ScopeSettings() {
         {scope.length === 0 && <div className="muted pad">No rules yet — every request is treated as unscoped.</div>}
         {scope.map((r) => (
           <div key={r.id} className="set-row">
-            <input type="checkbox" checked={r.enabled} onChange={(e) => void api.scope.update({ ...r, enabled: e.target.checked }).then(setScope)} title="Enabled" />
+            <input
+              type="checkbox"
+              checked={r.enabled}
+              onChange={(e) => {
+                const gen = projectGeneration()
+                void api.scope
+                  .update({ ...r, enabled: e.target.checked })
+                  .then((rules) => isCurrentProject(gen) && setScope(rules))
+                  .catch((err) => isCurrentProject(gen) && useUi.getState().notify(ipcMessage(err), 'error'))
+              }}
+              title="Enabled"
+            />
             <span className={`scope-kind ${r.kind}`}>{r.kind === 'include' ? 'Include' : 'Exclude'}</span>
             <span className="mono grow">{r.pattern}</span>
-            <button className="icon-btn sm" onClick={() => void api.scope.remove(r.id).then(setScope)} aria-label="Remove rule" title="Remove rule">
+            <button
+              className="icon-btn sm"
+              onClick={() => {
+                const gen = projectGeneration()
+                void api.scope
+                  .remove(r.id)
+                  .then((rules) => isCurrentProject(gen) && setScope(rules))
+                  .catch((err) => isCurrentProject(gen) && useUi.getState().notify(ipcMessage(err), 'error'))
+              }}
+              aria-label="Remove rule"
+              title="Remove rule"
+            >
               <Icon name="trash" size={12} />
             </button>
           </div>
@@ -406,7 +433,17 @@ function IdentitySettings() {
                 <button className="btn sm ghost" onClick={() => addSessionToNote(s)} title="Link this identity from a note">
                   Note…
                 </button>
-                <button className="btn sm danger" disabled={sessions.length <= 1} onClick={() => void api.session.remove(s.id).then(setSessions)}>
+                <button
+                  className="btn sm danger"
+                  disabled={sessions.length <= 1}
+                  onClick={() => {
+                    const gen = projectGeneration()
+                    void api.session
+                      .remove(s.id)
+                      .then((next) => isCurrentProject(gen) && setSessions(next))
+                      .catch((err) => isCurrentProject(gen) && notify(ipcMessage(err), 'error'))
+                  }}
+                >
                   Delete
                 </button>
               </div>
@@ -427,10 +464,15 @@ function IdentitySettings() {
         onSubmit={(e) => {
           e.preventDefault()
           if (!name.trim()) return
-          void api.session.create(name.trim(), ephemeral).then((s) => {
-            setSessions([...useUi.getState().sessions, s])
-            notify(`Identity “${s.name}” created`, 'success')
-          })
+          const gen = projectGeneration()
+          void api.session
+            .create(name.trim(), ephemeral)
+            .then((s) => {
+              if (!isCurrentProject(gen)) return
+              setSessions([...useUi.getState().sessions, s])
+              notify(`Identity “${s.name}” created`, 'success')
+            })
+            .catch((err) => isCurrentProject(gen) && notify(ipcMessage(err), 'error'))
           setName('')
         }}
       >
@@ -565,10 +607,12 @@ function ProjectSettings() {
         e.preventDefault()
         const next = name.trim()
         if (!next || next === project.name) return
+        const gen = projectGeneration()
         void window.wirestoat.project.rename(project.id, next).then((projects) => {
+          if (!isCurrentProject(gen)) return
           setProjects(projects)
           notify('Project renamed', 'success')
-        }).catch((error) => notify(ipcMessage(error), 'error'))
+        }).catch((error) => isCurrentProject(gen) && notify(ipcMessage(error), 'error'))
       }}>
         <label htmlFor="project-name">Project name</label>
         <div className="set-add">

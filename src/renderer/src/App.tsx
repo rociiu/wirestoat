@@ -13,6 +13,7 @@ import { Workspace } from './components/Workspace'
 import { useUi } from './store'
 import { useTraffic } from './traffic'
 import { applyAppSnapshot } from './lib/snapshot'
+import { isCurrentProject, projectGeneration } from './lib/projectGeneration'
 import { sendToDecoder } from './decoderStore'
 import { useNet } from './netStore'
 import { useWs } from './wsStore'
@@ -54,17 +55,21 @@ export function App() {
   useEffect(() => {
     const api = window.wirestoat
     const { setTabs, openDialog } = useUi.getState()
-    void api.intercept.state().then((s) => useIntercept.getState()._apply(s))
-    void api.authz.state().then((s) => useAuthz.getState()._apply(s))
-    void api.oast.state().then((s) => useOast.getState()._apply(s))
-    void api.proxy.state().then((s) => useProxy.getState()._apply(s))
+    const bootGen = projectGeneration()
+    void api.intercept.state().then((s) => isCurrentProject(bootGen) && useIntercept.getState()._apply(s)).catch(() => {})
+    void api.authz.state().then((s) => isCurrentProject(bootGen) && useAuthz.getState()._apply(s)).catch(() => {})
+    void api.oast.state().then((s) => isCurrentProject(bootGen) && useOast.getState()._apply(s)).catch(() => {})
+    void api.proxy.state().then((s) => useProxy.getState()._apply(s)).catch(() => {})
     const offs = [
       api.on.tabs(({ tabs, activeTabId, detached }) => {
         setTabs(tabs, activeTabId)
         useUi.getState().setBrowserDetached(detached)
         // A session created elsewhere (or restored) may not be known yet.
         const known = useUi.getState().sessions
-        if (tabs.some((t) => !known.some((s) => s.id === t.sessionId))) void api.app.snapshot().then((s) => useUi.getState().setSessions(s.sessions))
+        if (tabs.some((t) => !known.some((s) => s.id === t.sessionId))) {
+          const gen = projectGeneration()
+          void api.app.snapshot().then((s) => isCurrentProject(gen) && useUi.getState().setSessions(s.sessions)).catch(() => {})
+        }
       }),
       api.on.traffic((batch) => useTraffic.getState().upsert(batch)),
       api.on.decoder((text) => sendToDecoder(text)),

@@ -12,6 +12,7 @@ import { useNotes } from '@/notesStore'
 import { useOast } from '@/oastStore'
 import { useProxy } from '@/proxyStore'
 import { ipcMessage, newBlankReplay, sendToReplay, useReplay } from '@/replayStore'
+import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
 import { useRules } from '@/rulesStore'
 import { useSequences } from '@/sequenceStore'
 import { useSites } from '@/sitesStore'
@@ -102,16 +103,18 @@ export function DashboardView() {
     return SEVERITY_ORDER.filter((s) => counts[s] > 0).map((s) => ({ sev: s, n: counts[s] }))
   }, [findings])
 
-  const importOpenApi = () =>
+  const importOpenApi = () => {
+    const gen = projectGeneration()
     void window.wirestoat.replay
       .importOpenApi()
       .then((res) => {
-        if (!res) return
+        if (!res || !isCurrentProject(gen)) return
         for (const r of res.replays) addReplay(r)
         showWorkspace('replay', 'requests')
         notify(`Imported ${res.replays.length} OpenAPI operation(s) into Repeater`, 'success')
       })
-      .catch((e) => notify(ipcMessage(e), 'error'))
+      .catch((e) => isCurrentProject(gen) && notify(ipcMessage(e), 'error'))
+  }
 
   const importItems: MenuItem[] = [
     { label: 'Import HAR Archive…', hint: 'Traffic', onClick: () => void actions.importHar() },

@@ -10,6 +10,7 @@ import { useEnv } from '@/envStore'
 import { useSequences } from '@/sequenceStore'
 import { formatBytes, formatDuration } from '@shared/format'
 import { ipcMessage, newBlankReplay, openReplayAs, useReplay, type ReplayItem } from '@/replayStore'
+import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
 import { openIntruder } from '@/intruderStore'
 import { useUi } from '@/store'
 import { hasScope, isInScope } from '@shared/scope'
@@ -485,15 +486,17 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
   const openDialog = useUi((s) => s.openDialog)
   const notify = useUi((s) => s.notify)
   const item = items.find((i) => i.replay.id === activeId)
-  const importOpenApi = () =>
+  const importOpenApi = () => {
+    const gen = projectGeneration()
     void window.wirestoat.replay
       .importOpenApi()
       .then((res) => {
-        if (!res) return
+        if (!res || !isCurrentProject(gen)) return
         for (const r of res.replays) add(r)
         notify(`Imported ${res.replays.length} OpenAPI operation(s)`, 'success')
       })
-      .catch((e) => notify(ipcMessage(e), 'error'))
+      .catch((e) => isCurrentProject(gen) && notify(ipcMessage(e), 'error'))
+  }
 
   useEffect(() => {
     if (workspaceTab !== 'replay') return

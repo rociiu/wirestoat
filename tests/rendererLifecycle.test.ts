@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { modalFocus } from '../src/renderer/src/lib/modalFocus'
 import { useIntruder } from '../src/renderer/src/intruderStore'
 import { useSequences } from '../src/renderer/src/sequenceStore'
+import { useIntercept } from '../src/renderer/src/interceptStore'
+import { useUi } from '../src/renderer/src/store'
+import { applyAppSnapshot } from '../src/renderer/src/lib/snapshot'
+import { sendToReplay, useReplay } from '../src/renderer/src/replayStore'
+import { nextProjectGeneration } from '../src/renderer/src/lib/projectGeneration'
 
 describe('modalFocus ref-counted inert handling (M-17)', () => {
   it('keeps shared background inert until all stacked modals close and leaves external inert untouched', () => {
@@ -169,5 +174,52 @@ describe('useIntruder and useSequences cancellation & race guards (M-19)', () =>
     await runP
     expect(stopSpy).toHaveBeenCalledWith('seq-run-9')
     expect(useSequences.getState().running).toBe(false)
+  })
+})
+
+describe('projectGeneration guards and snapshot reset (M-20)', () => {
+  it('resets useIntercept and closes project-bound dialogs on applyAppSnapshot, and drops stale sendToReplay', async () => {
+    let resolveCreate!: (r: any) => void
+    ;(globalThis as any).window = {
+      wirestoat: {
+        env: { get: vi.fn().mockResolvedValue([]) },
+        rules: { get: vi.fn().mockResolvedValue([]) },
+        intruder: { runs: vi.fn().mockResolvedValue([]) },
+        sequence: { list: vi.fn().mockResolvedValue([]), runs: vi.fn().mockResolvedValue([]) },
+        authz: { state: vi.fn().mockResolvedValue({ config: {}, entries: [], activeCount: 0 }) },
+        oast: { state: vi.fn().mockResolvedValue({ config: {}, payloads: [], callbacks: [], polling: false }) },
+        intercept: { state: vi.fn().mockResolvedValue({ enabled: false, onlyInScope: true, stage: 'request', queue: [] }) },
+        project: { stats: vi.fn().mockResolvedValue({}) },
+        replay: { create: vi.fn(() => new Promise((r) => { resolveCreate = r })) }
+      }
+    }
+
+    useIntercept.setState({ enabled: true, queue: [{ id: 'q1' } as any] })
+    useUi.setState({ dialog: { kind: 'replayAs', replayId: 'r1' }, paletteOpen: true })
+    applyAppSnapshot({
+      project: { id: 'p2', name: 'P2', createdAt: 1, updatedAt: 1 },
+      projects: [{ id: 'p2', name: 'P2', createdAt: 1, updatedAt: 1 }],
+      sessions: [],
+      tabs: [],
+      activeTabId: null,
+      browserDetached: false,
+      scope: [],
+      requests: [],
+      replays: [],
+      findings: [],
+      notes: [],
+      siteStatus: {}
+    })
+    expect(useIntercept.getState().enabled).toBe(false)
+    expect(useIntercept.getState().queue).toEqual([])
+    expect(useUi.getState().dialog).toBeNull()
+    expect(useUi.getState().paletteOpen).toBe(false)
+
+    // Stale sendToReplay resolving after project switch is ignored
+    const pending = sendToReplay('old-req')
+    nextProjectGeneration()
+    resolveCreate({ id: 'leaked-replay', projectId: 'p1', name: 'Leaked', request: { method: 'GET', url: 'https://a.test', headers: [], body: '' }, createdAt: 1, updatedAt: 1 })
+    expect(await pending).toBeNull()
+    expect(useReplay.getState().items.some((i) => i.replay.id === 'leaked-replay')).toBe(false)
   })
 })

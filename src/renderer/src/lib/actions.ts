@@ -11,6 +11,8 @@ import { useNet } from '@/netStore'
 import { activeTab, useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useWs } from '@/wsStore'
+import { isCurrentProject, projectGeneration } from './projectGeneration'
+import { ipcMessage } from './ipcError'
 
 async function bodyOf(req: NetworkRequest): Promise<string> {
   return req.postData ?? (req.hasPostData ? ((await window.wirestoat.traffic.getPostData(req.id)) ?? '') : '')
@@ -76,14 +78,19 @@ export function filterByHost(req: NetworkRequest): void {
 /* ---- app-level commands shared by menus and the command palette ---------- */
 
 export function clearTraffic(): void {
+  const gen = projectGeneration()
   const { allTabs, select } = useNet.getState()
   const id = allTabs ? undefined : activeTab(useUi.getState())?.id
-  void window.wirestoat.traffic.clear(id).then(() => {
-    useTraffic.getState().clear(id)
-    clearBodyCaches()
-    const { map } = useTraffic.getState()
-    useWs.getState().retain((rid) => map.has(rid))
-  })
+  void window.wirestoat.traffic
+    .clear(id)
+    .then(() => {
+      if (!isCurrentProject(gen)) return
+      useTraffic.getState().clear(id)
+      clearBodyCaches()
+      const { map } = useTraffic.getState()
+      useWs.getState().retain((rid) => map.has(rid))
+    })
+    .catch((e) => isCurrentProject(gen) && useUi.getState().notify(ipcMessage(e), 'error'))
   select(null)
 }
 
@@ -177,6 +184,14 @@ export function currentHost(): string | null {
 }
 
 export function addToScope(pattern: string): void {
+  const gen = projectGeneration()
   const { setScope, notify } = useUi.getState()
-  void window.wirestoat.scope.add(pattern, 'include').then((rules) => (setScope(rules), notify(`${pattern} added to scope`)))
+  void window.wirestoat.scope
+    .add(pattern, 'include')
+    .then((rules) => {
+      if (!isCurrentProject(gen)) return
+      setScope(rules)
+      notify(`${pattern} added to scope`)
+    })
+    .catch((e) => isCurrentProject(gen) && notify(ipcMessage(e), 'error'))
 }
