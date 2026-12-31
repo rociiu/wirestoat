@@ -65,7 +65,7 @@ export function TabStrip() {
               >
                 {t.loading ? (
                   <span className="spinner" />
-                ) : t.favicon ? (
+                ) : t.favicon && /^data:image\/(png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,/i.test(t.favicon) ? (
                   <img className="favicon" src={t.favicon} alt="" />
                 ) : (
                   <span className="favicon" style={{ background: 'var(--bg-active)' }} />

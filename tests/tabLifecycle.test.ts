@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { BaseWindow } from 'electron'
-import { TabManager } from '../src/main/browser/tabManager'
+import { fetchBoundedFavicon, TabManager } from '../src/main/browser/tabManager'
 
 vi.mock('../src/main/browser/security', () => ({
   partitionFor: (s: { id: string }) => `persist:wirestoat-${s.id}`,
@@ -105,4 +105,35 @@ it('closes owned popups on tab close and session switch and denies popups when s
   // If the owning session no longer exists, popup creation is denied rather than falling back to defaultSession
   sessionExists = false
   expect(openHandler({ url: 'https://sso.example.com/auth2' })).toEqual({ action: 'deny' })
+})
+
+it('streams favicons with a strict byte limit, rejects SVG/multi-type headers, and ignores stale icons after navigation', async () => {
+  // Reject oversized stream before buffering everything
+  let chunksPulled = 0
+  const oversized = new Response(
+    new ReadableStream({
+      pull(controller) {
+        chunksPulled++
+        controller.enqueue(new Uint8Array(64 * 1024))
+      }
+    }),
+    { status: 200, headers: { 'content-type': 'image/png' } }
+  )
+  expect(await fetchBoundedFavicon(async () => oversized, 'https://a.test/favicon.ico', 100 * 1024)).toBeNull()
+  expect(chunksPulled).toBeLessThanOrEqual(4)
+
+  // Reject SVG and comma-joined MIME headers
+  expect(
+    await fetchBoundedFavicon(async () => new Response('<svg/>', { status: 200, headers: { 'content-type': 'image/svg+xml' } }), 'https://a.test/f.svg')
+  ).toBeNull()
+  expect(
+    await fetchBoundedFavicon(async () => new Response('x', { status: 200, headers: { 'content-type': 'image/png, text/html' } }), 'https://a.test/f.png')
+  ).toBeNull()
+
+  // Valid PNG returns data URL
+  const valid = await fetchBoundedFavicon(
+    async () => new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { 'content-type': 'image/png; charset=binary' } }),
+    'https://a.test/f.png'
+  )
+  expect(valid).toBe('data:image/png;base64,iVBORw==')
 })

@@ -57,6 +57,74 @@ main{max-width:520px;padding:24px}h1{font-size:16px;font-weight:600;margin:0 0 8
 }
 
 const MAX_POPUPS = 12
+const MAX_FAVICON_BYTES = 100 * 1024
+const FAVICON_TIMEOUT_MS = 5000
+const ALLOWED_FAVICON_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/x-icon',
+  'image/vnd.microsoft.icon'
+])
+
+/** Fetch a favicon with a hard streaming byte limit, timeout, and exact MIME allow-list. */
+export async function fetchBoundedFavicon(
+  fetchFn: (url: string, init?: RequestInit) => Promise<Response>,
+  url: string,
+  maxBytes = MAX_FAVICON_BYTES,
+  timeoutMs = FAVICON_TIMEOUT_MS
+): Promise<string | null> {
+  if (!isHttpUrl(url)) return null
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const res = await fetchFn(url, { signal: ctrl.signal })
+    if (!res.ok) return null
+    const rawType = res.headers.get('content-type') ?? ''
+    // Reject comma-joined multi-Content-Type headers and strip parameters before exact allow-list lookup.
+    if (rawType.includes(',')) return null
+    const mime = rawType.split(';')[0].trim().toLowerCase()
+    if (!ALLOWED_FAVICON_MIMES.has(mime)) return null
+    const cl = Number(res.headers.get('content-length'))
+    if (Number.isFinite(cl) && cl > maxBytes) {
+      ctrl.abort()
+      return null
+    }
+    let buf: Buffer
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader()
+      const chunks: Buffer[] = []
+      let total = 0
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (!value) continue
+          total += value.byteLength
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => {})
+            ctrl.abort()
+            return null
+          }
+          chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      buf = Buffer.concat(chunks, total)
+    } else {
+      buf = Buffer.from(await res.arrayBuffer())
+      if (buf.length > maxBytes) return null
+    }
+    if (!buf.length) return null
+    return `data:${mime};base64,${buf.toString('base64')}`
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 interface ManagedPopup {
   win: BrowserWindow
@@ -572,7 +640,12 @@ export class TabManager {
       s.loading = false
       sync()
     })
-    const onNavigate = (_e: unknown, url: string) => {
+    let navGen = 0
+    const onNavigate = (_e: unknown, url: string, inPage = false) => {
+      if (!inPage) {
+        navGen++
+        s.favicon = null
+      }
       if (url.startsWith('data:text/html') && tab.failedUrl) {
         s.url = tab.failedUrl
         s.secure = false
@@ -586,8 +659,8 @@ export class TabManager {
       this.layout()
       sync()
     }
-    wc.on('did-navigate', onNavigate)
-    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => isMainFrame && onNavigate(null, url))
+    wc.on('did-navigate', (e, url) => onNavigate(e, url, false))
+    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => isMainFrame && onNavigate(null, url, true))
     wc.on('page-title-updated', (_e, title) => {
       s.title = title || s.url
       this.notify()
@@ -595,19 +668,14 @@ export class TabManager {
     wc.on('page-favicon-updated', (_e, icons) => {
       // Fetched by the main process inside the tab's own session and handed to the UI as a
       // data: URL, so the privileged UI never makes a network request on a page's behalf.
-      const icon = icons.find((i) => /^https?:/i.test(i))
+      const icon = icons.find((i) => isHttpUrl(i))
       if (!icon) return
-      void wc.session
-        .fetch(icon)
-        .then(async (res) => {
-          const type = res.headers.get('content-type') ?? ''
-          if (!res.ok || !/^image\/(png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml)/.test(type)) return
-          const buf = Buffer.from(await res.arrayBuffer())
-          if (buf.length > 100 * 1024 || wc.isDestroyed()) return
-          s.favicon = `data:${type.split(';')[0]};base64,${buf.toString('base64')}`
-          this.notify()
-        })
-        .catch(() => {})
+      const gen = navGen
+      void fetchBoundedFavicon((u, init) => wc.session.fetch(u, init), icon).then((dataUrl) => {
+        if (!dataUrl || gen !== navGen || wc.isDestroyed() || this.tabs.get(tab.id)?.view.webContents !== wc) return
+        s.favicon = dataUrl
+        this.notify()
+      })
     })
     wc.on('did-fail-load', (_e, code, description, validatedURL, isMainFrame) => {
       if (!isMainFrame || code === -3 /* ERR_ABORTED */) return
