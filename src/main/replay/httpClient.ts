@@ -8,7 +8,7 @@ import zlib from 'node:zlib'
 import { createHash } from 'node:crypto'
 import type { Header, NetworkSettings, RedirectHop, ReplayRequestSnapshot, ReplayResponseSnapshot } from '@shared/types'
 import { MAX_STORED_BODY_BYTES } from '@shared/types'
-import { getHeader, HOP_BY_HOP, rawPathFromUrl } from '@shared/http'
+import { getHeader, getHeaders, HOP_BY_HOP, rawPathFromUrl } from '@shared/http'
 import { isAuthHeader } from '@shared/identity'
 
 /** Optional mTLS client certificate material loaded from PEM files or a PKCS#12 (.p12/.pfx) bundle. */
@@ -108,17 +108,45 @@ export interface SendResult {
 const BINARY_MIME = /^(image|audio|video|font)\/|octet-stream|zip|pdf|wasm|protobuf/i
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
-async function decompress(buf: Buffer, encoding: string | undefined, maxOutputLength: number): Promise<Buffer> {
-  const enc = (encoding ?? '').toLowerCase().trim()
-  if (['gzip', 'x-gzip', 'deflate', 'br'].includes(enc))
+async function decompressOnce(buf: Buffer, enc: string, maxOutputLength: number): Promise<Buffer> {
+  if (enc === 'br') {
     return new Promise((resolve, reject) => {
-      const callback = (error: Error | null, output: Buffer) => (error ? reject(error) : resolve(output))
-      if (enc === 'br') zlib.brotliDecompress(buf, { maxOutputLength }, callback)
-      else if (enc === 'deflate') zlib.inflate(buf, { maxOutputLength }, callback)
-      else zlib.gunzip(buf, { maxOutputLength }, callback)
+      zlib.brotliDecompress(buf, { maxOutputLength }, (error, output) => (error ? reject(error) : resolve(output)))
     })
-  if (buf.length > maxOutputLength) throw new Error('Decoded response exceeds the byte limit')
+  }
+  if (enc === 'deflate') {
+    return new Promise((resolve, reject) => {
+      zlib.inflate(buf, { maxOutputLength }, (error, output) => {
+        if (!error) return resolve(output)
+        // RFC 1951 raw deflate fallback when server omits zlib header wrapper.
+        zlib.inflateRaw(buf, { maxOutputLength }, (rawErr, rawOut) => (rawErr ? reject(error) : resolve(rawOut)))
+      })
+    })
+  }
+  if (enc === 'gzip' || enc === 'x-gzip') {
+    return new Promise((resolve, reject) => {
+      zlib.gunzip(buf, { maxOutputLength }, (error, output) => (error ? reject(error) : resolve(output)))
+    })
+  }
   return buf
+}
+
+async function decompress(buf: Buffer, encodingHeaders: string[], maxOutputLength: number): Promise<Buffer> {
+  if (buf.length === 0) return buf
+  const encodings = encodingHeaders
+    .flatMap((h) => h.split(','))
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => e && e !== 'identity')
+  let out = buf
+  // Content-Encoding tokens are applied in order, so decode in reverse order (RFC 9110 §8.4).
+  for (let i = encodings.length - 1; i >= 0; i--) {
+    const enc = encodings[i]
+    if (enc === 'gzip' || enc === 'x-gzip' || enc === 'deflate' || enc === 'br') {
+      out = await decompressOnce(out, enc, maxOutputLength)
+    }
+  }
+  if (out.length > maxOutputLength) throw new Error('Decoded response exceeds the byte limit')
+  return out
 }
 
 export function shouldBypassProxy(host: string, bypassList: string | undefined): boolean {
@@ -304,12 +332,17 @@ async function buildResponseSnapshot(
   maxDecodedBytes: number,
   maxBodyBytes: number
 ): Promise<{ response?: ReplayResponseSnapshot; error?: string }> {
-  const encoding = getHeader(respHeaders, 'content-encoding')
+  const encodings = getHeaders(respHeaders, 'content-encoding')
   let decoded: Buffer
-  try {
-    decoded = await decompress(raw, encoding, maxDecodedBytes)
-  } catch (e) {
-    return { error: `Response decoding failed or exceeded the decoded-byte limit: ${e instanceof Error ? e.message : String(e)}` }
+  if (cutOff && encodings.some((e) => /\b(gzip|x-gzip|deflate|br)\b/i.test(e))) {
+    // Truncated compressed stream cannot be safely decompressed; preserve status, headers, and partial wire bytes.
+    decoded = raw
+  } else {
+    try {
+      decoded = await decompress(raw, encodings, maxDecodedBytes)
+    } catch (e) {
+      return { error: `Response decoding failed or exceeded the decoded-byte limit: ${e instanceof Error ? e.message : String(e)}` }
+    }
   }
   const mimeType = (getHeader(respHeaders, 'content-type') ?? '').split(';')[0].trim()
   const isBinary = BINARY_MIME.test(mimeType)
@@ -679,23 +712,119 @@ export function buildRawWireRequest(req: ReplayRequestSnapshot, url: URL): Buffe
   return body ? Buffer.concat([headBuf, body]) : headBuf
 }
 
+/** Find the earliest HTTP header terminator (`\r\n\r\n` or `\n\n`) starting at `from`. */
+function findHeaderEnd(buf: Buffer, from = 0): { idx: number; len: number } | null {
+  const crlf = buf.indexOf('\r\n\r\n', from)
+  const lf = buf.indexOf('\n\n', from)
+  if (crlf === -1 && lf === -1) return null
+  if (crlf !== -1 && (lf === -1 || crlf <= lf)) return { idx: crlf, len: 4 }
+  return { idx: lf, len: 2 }
+}
+
 /** Decode an HTTP/1.1 `Transfer-Encoding: chunked` body buffer. */
 export function decodeChunkedBody(buf: Buffer): Buffer {
   const out: Buffer[] = []
   let off = 0
   while (off < buf.length) {
     const crlf = buf.indexOf('\r\n', off)
-    if (crlf === -1) break
-    const sizeHex = buf.subarray(off, crlf).toString('ascii').split(';')[0].trim()
+    const lf = buf.indexOf('\n', off)
+    let lineEnd = -1
+    let nlLen = 0
+    if (crlf !== -1 && (lf === -1 || crlf < lf)) {
+      lineEnd = crlf
+      nlLen = 2
+    } else if (lf !== -1) {
+      lineEnd = lf
+      nlLen = 1
+    } else {
+      break
+    }
+    const sizeHex = buf.subarray(off, lineEnd).toString('ascii').split(';')[0].trim()
+    if (!/^[0-9a-fA-F]+$/.test(sizeHex)) break
     const size = parseInt(sizeHex, 16)
-    if (!Number.isFinite(size) || size < 0) break
-    off = crlf + 2
+    if (!Number.isSafeInteger(size) || size < 0) break
+    off = lineEnd + nlLen
     if (size === 0) break
     const end = Math.min(buf.length, off + size)
     out.push(buf.subarray(off, end))
-    off = end + 2 // skip trailing \r\n
+    off = end
+    if (buf[off] === 0x0d && buf[off + 1] === 0x0a) off += 2
+    else if (buf[off] === 0x0a) off += 1
+    else break
   }
   return Buffer.concat(out)
+}
+
+/** Incremental O(1)-per-byte HTTP/1.1 chunked framing detector (handles extensions, trailers, and binary payloads). */
+class ChunkedFrameTracker {
+  private mode: 'size' | 'data' | 'data-cr' | 'data-lf' | 'trailer-start' | 'trailer-line' | 'done' = 'size'
+  private lineBuf = ''
+  private remaining = 0
+
+  get finished(): boolean {
+    return this.mode === 'done'
+  }
+
+  feed(buf: Buffer, start = 0): boolean {
+    let i = start
+    while (i < buf.length && this.mode !== 'done') {
+      if (this.mode === 'data') {
+        const skip = Math.min(this.remaining, buf.length - i)
+        this.remaining -= skip
+        i += skip
+        if (this.remaining === 0) this.mode = 'data-cr'
+        continue
+      }
+      const b = buf[i++]
+      if (this.mode === 'data-cr') {
+        if (b === 0x0d) this.mode = 'data-lf'
+        else if (b === 0x0a) this.mode = 'size'
+        else {
+          this.mode = 'done'
+          break
+        }
+      } else if (this.mode === 'data-lf') {
+        if (b === 0x0a) this.mode = 'size'
+        else {
+          this.mode = 'done'
+          break
+        }
+      } else if (this.mode === 'size') {
+        if (b === 0x0a) {
+          const sizeHex = this.lineBuf.replace(/\r$/, '').split(';')[0].trim()
+          this.lineBuf = ''
+          if (!/^[0-9a-fA-F]+$/.test(sizeHex)) {
+            this.mode = 'done'
+            break
+          }
+          const size = parseInt(sizeHex, 16)
+          if (!Number.isSafeInteger(size) || size < 0) {
+            this.mode = 'done'
+            break
+          }
+          if (size === 0) {
+            this.mode = 'trailer-start'
+          } else {
+            this.remaining = size
+            this.mode = 'data'
+          }
+        } else if (this.lineBuf.length < 1024) {
+          this.lineBuf += String.fromCharCode(b)
+        }
+      } else if (this.mode === 'trailer-start') {
+        if (b === 0x0d) {
+          // Expect \n to finish empty trailer line
+        } else if (b === 0x0a) {
+          this.mode = 'done'
+        } else {
+          this.mode = 'trailer-line'
+        }
+      } else if (this.mode === 'trailer-line') {
+        if (b === 0x0a) this.mode = 'trailer-start'
+      }
+    }
+    return this.mode === 'done'
+  }
 }
 
 /** Parse a raw HTTP/1.1 response buffer into a {@link ReplayResponseSnapshot}. */
@@ -705,15 +834,30 @@ export async function parseRawWireResponse(
   maxDecodedBytes: number,
   maxBodyBytes: number
 ): Promise<{ response?: ReplayResponseSnapshot; error?: string }> {
-  let sepIdx = rawWire.indexOf('\r\n\r\n')
-  let sepLen = 4
-  if (sepIdx === -1) {
-    sepIdx = rawWire.indexOf('\n\n')
-    sepLen = 2
+  let offset = 0
+  let sep = findHeaderEnd(rawWire, offset)
+  if (!sep) return { error: 'Incomplete HTTP/1.1 response (no header terminator)' }
+
+  // Skip informational 1xx response blocks (e.g. 100 Continue, 103 Early Hints) if a final response follows.
+  for (;;) {
+    const headPreview = rawWire.subarray(offset, sep.idx).toString('latin1')
+    const firstLine = headPreview.split(/\r?\n/, 1)[0] ?? ''
+    const m = firstLine.match(/^HTTP\/\d+(?:\.\d+)?\s+(\d{3})\b/i)
+    const code = m ? Number(m[1]) : 0
+    if (code >= 100 && code < 200 && code !== 101) {
+      const nextOffset = sep.idx + sep.len
+      const nextSep = findHeaderEnd(rawWire, nextOffset)
+      if (nextSep) {
+        offset = nextOffset
+        sep = nextSep
+        continue
+      }
+    }
+    break
   }
-  if (sepIdx === -1) return { error: 'Incomplete HTTP/1.1 response (no header terminator)' }
-  const headText = rawWire.subarray(0, sepIdx).toString('latin1')
-  const bodySlice = rawWire.subarray(sepIdx + sepLen)
+
+  const headText = rawWire.subarray(offset, sep.idx).toString('latin1')
+  const bodySlice = rawWire.subarray(sep.idx + sep.len)
   const lines = headText.split(/\r?\n/)
   const statusLine = lines[0] ?? ''
   const sm = statusLine.match(/^(HTTP\/\d+(?:\.\d+)?)\s+(\d{3})(?:\s+(.*))?$/i)
@@ -727,11 +871,15 @@ export async function parseRawWireResponse(
     if (colon <= 0) continue
     respHeaders.push([lines[i].slice(0, colon).trim(), lines[i].slice(colon + 1).trim()])
   }
-  const te = (getHeader(respHeaders, 'transfer-encoding') ?? '').toLowerCase()
-  let rawBody = te.includes('chunked') ? decodeChunkedBody(bodySlice) : bodySlice
-  const cl = Number(getHeader(respHeaders, 'content-length'))
-  if (!te.includes('chunked') && Number.isFinite(cl) && cl >= 0 && rawBody.length > cl) {
-    rawBody = rawBody.subarray(0, cl)
+  const teValues = getHeaders(respHeaders, 'transfer-encoding').map((v) => v.toLowerCase())
+  const isChunked = teValues.some((v) => v.includes('chunked'))
+  let rawBody = isChunked ? decodeChunkedBody(bodySlice) : bodySlice
+  const clRaw = getHeader(respHeaders, 'content-length')?.trim()
+  if (!isChunked && clRaw !== undefined && /^\d+$/.test(clRaw)) {
+    const cl = Number(clRaw)
+    if (Number.isSafeInteger(cl) && cl >= 0 && rawBody.length > cl) {
+      rawBody = rawBody.subarray(0, cl)
+    }
   }
   return buildResponseSnapshot(status, statusText, httpVersion, respHeaders, rawBody, cutOff, maxDecodedBytes, maxBodyBytes)
 }
@@ -789,9 +937,10 @@ async function sendRawHttp1Once(
     const chunks: Buffer[] = []
     let read = 0
     let cutOff = false
+    let headerScanOffset = 0
     let headerEnd = -1
     let expectedLen: number | null = null
-    let isChunked = false
+    let chunkTracker: ChunkedFrameTracker | null = null
 
     const done = (r: Omit<SendResult, 'durationMs'>) => {
       if (settled) return
@@ -804,6 +953,7 @@ async function sendRawHttp1Once(
     const finish = async () => {
       if (finishing || settled) return
       finishing = true
+      socket.pause()
       const built = await parseRawWireResponse(Buffer.concat(chunks), cutOff, opts.maxDecodedBytes, opts.maxBodyBytes)
       done(built)
     }
@@ -818,33 +968,57 @@ async function sendRawHttp1Once(
       else if (!settled) done({ error: 'Connection closed before response' })
     })
     socket.on('data', (c: Buffer) => {
+      if (finishing || settled) return
       const remaining = Math.max(0, opts.maxReadBytes - read)
-      chunks.push(c.subarray(0, remaining))
+      const slice = c.length > remaining ? c.subarray(0, remaining) : c
+      chunks.push(slice)
       read += c.length
       if (read > opts.maxReadBytes) {
         cutOff = true
+        socket.pause()
+        socket.destroy()
         void finish()
         return
       }
-      const combined = Buffer.concat(chunks)
+      let newBodyOffsetInSlice = 0
       if (headerEnd === -1) {
-        const idx = combined.indexOf('\r\n\r\n')
-        if (idx !== -1) {
-          headerEnd = idx + 4
-          const head = combined.subarray(0, idx).toString('latin1')
-          const teMatch = head.match(/^transfer-encoding\s*:\s*(.+)$/im)
-          isChunked = !!teMatch && /chunked/i.test(teMatch[1])
-          const clMatch = head.match(/^content-length\s*:\s*(\d+)/im)
-          if (!isChunked && clMatch) expectedLen = Number(clMatch[1])
-          const firstLine = head.split(/\r?\n/)[0] ?? ''
-          if (/^HTTP\/\S+\s+(204|304)\b/i.test(firstLine) || req.method.toUpperCase() === 'HEAD') expectedLen = 0
+        // Only concatenate while searching for the (small) HTTP header block; once found, never concat again until finish().
+        const combined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)
+        for (;;) {
+          const sep = findHeaderEnd(combined, headerScanOffset)
+          if (!sep) break
+          const head = combined.subarray(headerScanOffset, sep.idx).toString('latin1')
+          const firstLine = head.split(/\r?\n/, 1)[0] ?? ''
+          const statusMatch = firstLine.match(/^HTTP\/\S+\s+(\d{3})\b/i)
+          const code = statusMatch ? Number(statusMatch[1]) : 0
+          if (code >= 100 && code < 200 && code !== 101) {
+            // Skip informational 1xx header block and wait for the real response headers.
+            headerScanOffset = sep.idx + sep.len
+            continue
+          }
+          headerEnd = sep.idx + sep.len
+          const teMatches = head.match(/^transfer-encoding\s*:\s*(.+)$/gim) ?? []
+          const isChunked = teMatches.some((line) => /chunked/i.test(line))
+          const clMatch = head.match(/^content-length\s*:\s*(\d+)\s*$/im)
+          if (isChunked) chunkTracker = new ChunkedFrameTracker()
+          else if (clMatch) expectedLen = Number(clMatch[1])
+          if (code === 204 || code === 304 || code === 101 || req.method.toUpperCase() === 'HEAD') expectedLen = 0
+          if (chunkTracker && headerEnd < combined.length) {
+            if (chunkTracker.feed(combined, headerEnd)) {
+              void finish()
+              return
+            }
+          }
+          newBodyOffsetInSlice = slice.length // already fed via combined
+          break
         }
       }
       if (headerEnd !== -1) {
-        const bodySlice = combined.subarray(headerEnd)
-        const bodyBytes = bodySlice.length
-        if (expectedLen !== null && bodyBytes >= expectedLen) void finish()
-        else if (isChunked && (bodySlice.subarray(0, 5).equals(Buffer.from('0\r\n\r\n')) || bodySlice.includes('\r\n0\r\n\r\n'))) void finish()
+        if (expectedLen !== null) {
+          if (read - headerEnd >= expectedLen) void finish()
+        } else if (chunkTracker && newBodyOffsetInSlice < slice.length) {
+          if (chunkTracker.feed(slice, newBodyOffsetInSlice)) void finish()
+        }
       }
     })
 
