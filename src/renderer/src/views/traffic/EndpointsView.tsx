@@ -66,8 +66,12 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [net.endpointKey, endpoints])
 
-  const shown = endpoints.filter(
-    (e) => (!scoped || !inScopeOnly || e.inScope) && (!filter || matchesWords(filter, `${e.method} ${e.host}${e.template} ${e.operation ?? ''} ${e.resource}`))
+  const shown = useMemo(
+    () =>
+      endpoints.filter(
+        (e) => (!scoped || !inScopeOnly || e.inScope) && (!filter || matchesWords(filter, `${e.method} ${e.host}${e.template} ${e.operation ?? ''} ${e.resource}`))
+      ),
+    [endpoints, scoped, inScopeOnly, filter]
   )
   const groups = useMemo(() => groupEndpoints(shown), [shown])
   const selected = shown.find((e) => e.key === net.endpointKey)

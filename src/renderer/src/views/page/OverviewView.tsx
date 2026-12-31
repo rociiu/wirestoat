@@ -22,7 +22,10 @@ interface Card {
 /** Page → Overview: what Wirestoat knows about the current page, in one screen. */
 export function OverviewView({ lead }: { lead?: ReactNode }) {
   const tab = useUi(activeTab)
-  const { sessions, scope, showWorkspace, openSettings } = useUi()
+  const sessions = useUi((s) => s.sessions)
+  const scope = useUi((s) => s.scope)
+  const showWorkspace = useUi((s) => s.showWorkspace)
+  const openSettings = useUi((s) => s.openSettings)
   const all = useAllRequests()
   const obs = useObservations()
   const [storage, setStorage] = useState<{ cookies: number; local: number; session: number } | null>(null)
@@ -44,11 +47,14 @@ export function OverviewView({ lead }: { lead?: ReactNode }) {
   useEffect(() => {
     if (!tabId || !host) return
     let live = true
-    void Promise.all([window.wirestoat.storage.cookies(tabId), window.wirestoat.storage.domStorage(tabId)])
-      .then(([c, d]) => live && setStorage({ cookies: c.length, local: d?.local.length ?? 0, session: d?.session.length ?? 0 }))
-      .catch(() => {})
+    const timer = setTimeout(() => {
+      void Promise.all([window.wirestoat.storage.cookies(tabId), window.wirestoat.storage.domStorage(tabId)])
+        .then(([c, d]) => live && setStorage({ cookies: c.length, local: d?.local.length ?? 0, session: d?.session.length ?? 0 }))
+        .catch(() => {})
+    }, 500)
     return () => {
       live = false
+      clearTimeout(timer)
     }
   }, [tabId, host, tabReqs.length])
 

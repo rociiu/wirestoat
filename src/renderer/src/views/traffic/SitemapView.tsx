@@ -113,22 +113,25 @@ export function SitemapView({ lead }: { lead?: ReactNode }) {
       return next
     })
 
-  const matchFilter = (s: SitemapSite): SitemapSite | null => {
-    if (!filter.trim()) return s
-    if (matchesWords(filter, s.host)) return s
-    const prune = (n: SitemapNode): SitemapNode | null => {
-      const eps = n.endpoints.filter((e) =>
-        matchesWords(filter, `${s.host} ${e.method} ${e.template} ${e.operation ?? ''} ${e.kind}`)
-      )
-      const kids = n.children.map(prune).filter((x): x is SitemapNode => !!x)
-      if (!eps.length && !kids.length) return null
-      const count = eps.length + kids.reduce((sum, c) => sum + c.count, 0)
-      return { ...n, endpoints: eps, children: kids, count }
+  const shownSites = useMemo(() => {
+    const q = filter.trim()
+    if (!q) return sites
+    const matchFilter = (s: SitemapSite): SitemapSite | null => {
+      if (matchesWords(q, s.host)) return s
+      const prune = (n: SitemapNode): SitemapNode | null => {
+        const eps = n.endpoints.filter((e) =>
+          matchesWords(q, `${s.host} ${e.method} ${e.template} ${e.operation ?? ''} ${e.kind}`)
+        )
+        const kids = n.children.map(prune).filter((x): x is SitemapNode => !!x)
+        if (!eps.length && !kids.length) return null
+        const count = eps.length + kids.reduce((sum, c) => sum + c.count, 0)
+        return { ...n, endpoints: eps, children: kids, count }
+      }
+      const root = prune(s.root)
+      return root && root.count > 0 ? { ...s, root, endpoints: root.count } : null
     }
-    const root = prune(s.root)
-    return root && root.count > 0 ? { ...s, root, endpoints: root.count } : null
-  }
-  const shownSites = sites.map(matchFilter).filter((s): s is SitemapSite => !!s)
+    return sites.map(matchFilter).filter((s): s is SitemapSite => !!s)
+  }, [sites, filter])
 
   return (
     <div className="net-view">

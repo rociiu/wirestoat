@@ -77,16 +77,18 @@ function HeaderDiff({ r }: { r: CompareResult }) {
 }
 
 function BodyDiff({ a, b, r }: { a: SideData; b: SideData; r: CompareResult }) {
-  const bothJson = tryParseJson(a.input.body).ok && tryParseJson(b.input.body).ok
+  const bothJson = useMemo(() => tryParseJson(a.input.body).ok && tryParseJson(b.input.body).ok, [a.input.body, b.input.body])
   const [mode, setMode] = useState<'structure' | 'text'>('structure')
-  const ops = useMemo(() => diffLines(a.input.body.split('\n'), b.input.body.split('\n')), [a, b])
-  const textOps = useMemo(() => {
-    if (!bothJson) return ops
-    // For JSON, diff the pretty-printed form so single-line payloads produce readable line diffs.
-    const pretty = (s: string) => JSON.stringify(JSON.parse(s), null, 2).split('\n')
-    return diffLines(pretty(a.input.body), pretty(b.input.body))
-  }, [a, b, bothJson, ops])
   const effective = bothJson ? mode : 'text'
+  // Compute line diffs lazily only when Text diff mode is active.
+  const textOps = useMemo(() => {
+    if (effective !== 'text' || r.body.kind === 'unavailable') return []
+    if (bothJson) {
+      const pretty = (s: string) => JSON.stringify(JSON.parse(s), null, 2).split('\n')
+      return diffLines(pretty(a.input.body), pretty(b.input.body))
+    }
+    return diffLines(a.input.body.split('\n'), b.input.body.split('\n'))
+  }, [a.input.body, b.input.body, bothJson, effective, r.body.kind])
 
   return (
     <section>

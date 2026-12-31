@@ -15,7 +15,7 @@ import { useNotes } from '@/notesStore'
 import { useAuthz } from '@/authzStore'
 import { useIntercept } from '@/interceptStore'
 import { statusText } from '@/lib/requests'
-import { buildEndpoints } from '@shared/endpoints'
+import { buildEndpoints, type Endpoint } from '@shared/endpoints'
 import { endpointLabel } from '@/lib/evidence'
 import * as actions from '@/lib/actions'
 import { useOverlay } from './Menu'
@@ -246,10 +246,9 @@ function searchFindings(query: string): Command[] {
     }))
 }
 
-function searchEndpoints(query: string): Command[] {
+function searchEndpoints(query: string, endpoints: Endpoint[]): Command[] {
   const q = query.trim()
   if (q.length < 2) return []
-  const endpoints = buildEndpoints([...useTraffic.getState().map.values()])
   return endpoints
     .filter((e) => matches(q, `${e.method} ${e.host}${e.template} ${e.operation ?? ''}`))
     .slice(0, 6)
@@ -356,10 +355,12 @@ function PaletteDialog() {
     }
   }, [query])
 
+  const allEndpoints = useMemo(() => buildEndpoints([...useTraffic.getState().map.values()]), [])
+
   const results = useMemo(() => {
     const cmds = commands().filter((c) => !query.trim() || matches(query, `${c.group} ${c.label} ${c.detail ?? ''}`))
-    return [...cmds, ...searchFindings(query), ...searchNotes(query), ...searchEndpoints(query), ...searchReplays(query), ...searchRequests(query), ...bodyHits]
-  }, [query, bodyHits])
+    return [...cmds, ...searchFindings(query), ...searchNotes(query), ...searchEndpoints(query, allEndpoints), ...searchReplays(query), ...searchRequests(query), ...bodyHits]
+  }, [query, bodyHits, allEndpoints])
 
   useEffect(() => setIndex(0), [query])
   useEffect(() => {

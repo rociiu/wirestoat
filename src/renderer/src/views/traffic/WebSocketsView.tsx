@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { formatBytes, formatClock } from '@shared/format'
 import type { NetworkRequest, WsFrame } from '@shared/types'
 import { useUi } from '@/store'
@@ -22,6 +23,53 @@ function preview(f: WsFrame): string {
   if (f.opcode === 2) return `binary · ${formatBytes(f.size)}`
   if (f.opcode !== 1) return `control frame (opcode ${f.opcode})`
   return f.data.replace(/\s+/g, ' ').slice(0, 300)
+}
+
+function VirtualWsFrameList({
+  frames,
+  selectedSeq,
+  onSelect,
+  empty
+}: {
+  frames: WsFrame[]
+  selectedSeq: number | undefined
+  onSelect: (seq: number) => void
+  empty: ReactNode
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const virtualizer = useVirtualizer({
+    count: frames.length,
+    getScrollElement: () => scrollerRef.current,
+    estimateSize: () => 28,
+    overscan: 16
+  })
+  return (
+    <div className="ws-messages" ref={scrollerRef}>
+      {frames.length === 0 ? (
+        empty
+      ) : (
+        <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
+          {virtualizer.getVirtualItems().map((vRow) => {
+            const f = frames[vRow.index]
+            if (!f) return null
+            return (
+              <div
+                key={f.seq}
+                className={`ws-msg${f.seq === selectedSeq ? ' selected' : ''}`}
+                style={{ position: 'absolute', top: 0, left: 0, right: 0, transform: `translateY(${vRow.start}px)` }}
+                onClick={() => onSelect(f.seq)}
+              >
+                <span className={`ws-dir ${f.direction}`}>{f.direction === 'sent' ? '↑' : '↓'}</span>
+                <span className="mtime">{formatClock(f.timestamp)}</span>
+                <span className="ws-preview mono">{preview(f)}</span>
+                <span className="muted small">{formatBytes(f.size)}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
 }
 
 function WsClientPanel({
@@ -164,30 +212,26 @@ function WsClientPanel({
       </div>
 
       <div className="ws-split">
-        <div className="ws-messages">
-          {!active ? (
-            <div className="panel-empty">Connect to an in-scope ws:// or wss:// endpoint above to send and inspect messages.</div>
-          ) : frames.length === 0 ? (
-            <div className="panel-empty">
-              {active.status === 'error'
-                ? active.error
-                : active.status === 'closed'
-                  ? 'Connection closed. No messages were exchanged.'
-                  : active.status === 'connecting'
-                    ? 'Connecting to WebSocket endpoint…'
-                    : 'Connected. Messages sent and received appear here.'}
-            </div>
-          ) : (
-            frames.map((f) => (
-              <div key={f.seq} className={`ws-msg${f.seq === selected?.seq ? ' selected' : ''}`} onClick={() => setSelectedSeq(f.seq)}>
-                <span className={`ws-dir ${f.direction}`}>{f.direction === 'sent' ? '↑' : '↓'}</span>
-                <span className="mtime">{formatClock(f.timestamp)}</span>
-                <span className="ws-preview mono">{preview(f)}</span>
-                <span className="muted small">{formatBytes(f.size)}</span>
+        <VirtualWsFrameList
+          frames={frames}
+          selectedSeq={selected?.seq}
+          onSelect={setSelectedSeq}
+          empty={
+            !active ? (
+              <div className="panel-empty">Connect to an in-scope ws:// or wss:// endpoint above to send and inspect messages.</div>
+            ) : (
+              <div className="panel-empty">
+                {active.status === 'error'
+                  ? active.error
+                  : active.status === 'closed'
+                    ? 'Connection closed. No messages were exchanged.'
+                    : active.status === 'connecting'
+                      ? 'Connecting to WebSocket endpoint…'
+                      : 'Connected. Messages sent and received appear here.'}
               </div>
-            ))
-          )}
-        </div>
+            )
+          }
+        />
         {selected && (
           <div className="ws-detail">
             <div className="detail-bar">
@@ -315,20 +359,12 @@ export function WebSocketsView({ lead }: { lead?: ReactNode }) {
           </MasterPane>
           {conn && (
             <div className="ws-split">
-              <div className="ws-messages">
-                {shown.length === 0 ? (
-                  <div className="panel-empty">{frames.length ? 'No messages match.' : 'No messages on this connection yet.'}</div>
-                ) : (
-                  shown.map((f) => (
-                    <div key={f.seq} className={`ws-msg${f.seq === selected?.seq ? ' selected' : ''}`} onClick={() => net.selectWs(conn.id, f.seq)}>
-                      <span className={`ws-dir ${f.direction}`}>{f.direction === 'sent' ? '↑' : '↓'}</span>
-                      <span className="mtime">{formatClock(f.timestamp)}</span>
-                      <span className="ws-preview mono">{preview(f)}</span>
-                      <span className="muted small">{formatBytes(f.size)}</span>
-                    </div>
-                  ))
-                )}
-              </div>
+              <VirtualWsFrameList
+                frames={shown}
+                selectedSeq={selected?.seq}
+                onSelect={(seq) => net.selectWs(conn.id, seq)}
+                empty={<div className="panel-empty">{frames.length ? 'No messages match.' : 'No messages on this connection yet.'}</div>}
+              />
               {selected && (
                 <div className="ws-detail">
                   <div className="detail-bar">

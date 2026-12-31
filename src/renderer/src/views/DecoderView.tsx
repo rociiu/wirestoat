@@ -43,6 +43,7 @@ function PipelineWorkbench({ input, onUseAsInput }: { input: string; onUseAsInpu
 
   useEffect(() => {
     let live = true
+    const hasAsync = steps.some((s) => ASYNC_OPS.has(s.op))
     const runAll = async () => {
       const next: Array<{ value: string; error?: string }> = []
       let cur = input
@@ -59,9 +60,16 @@ function PipelineWorkbench({ input, onUseAsInput }: { input: string; onUseAsInpu
       }
       if (live) setOutputs(next)
     }
-    void runAll()
+    if (!hasAsync) {
+      void runAll()
+      return () => {
+        live = false
+      }
+    }
+    const timer = setTimeout(() => void runAll(), 150)
     return () => {
       live = false
+      clearTimeout(timer)
     }
   }, [input, steps])
 

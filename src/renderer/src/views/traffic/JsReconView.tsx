@@ -66,10 +66,25 @@ export function JsReconView({ lead }: { lead?: ReactNode }) {
       })
   }, [])
 
+  // Re-run JS Recon only when the count of completed JS/HTML/source-map candidates changes, debounced.
+  const jsCandidateCount = useMemo(() => {
+    let n = 0
+    for (const r of useTraffic.getState().map.values()) {
+      if (!r.finished || !r.response || r.response.status >= 400) continue
+      const mime = (r.response.mimeType || '').toLowerCase()
+      const p = r.path.toLowerCase()
+      if (r.resourceType === 'Script' || r.resourceType === 'Document' || p.endsWith('.map') || p.endsWith('.js') || p.endsWith('.mjs') || /javascript|ecmascript|text\/html/.test(mime)) {
+        n++
+      }
+    }
+    return n
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version, projectId])
+
   useEffect(() => {
-    const t = setTimeout(refresh, 150)
+    const t = setTimeout(refresh, 500)
     return () => clearTimeout(t)
-  }, [version, projectId, refresh])
+  }, [jsCandidateCount, projectId, refresh])
 
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase()

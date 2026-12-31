@@ -59,17 +59,39 @@ export function NetworkView({ lead }: { lead?: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [all, net.allTabs, tab?.id]
   )
-  const visible = useMemo(
-    () => filterRequests(pool, { query: net.query, quick: net.quick, onlyInScope: net.onlyInScope && scoped, identities: names }),
-    [pool, net.query, net.quick, net.onlyInScope, scoped, names]
+  const base = useMemo(
+    () => filterRequests(pool, { query: net.query, quick: 'all', onlyInScope: net.onlyInScope && scoped, identities: names }),
+    [pool, net.query, net.onlyInScope, scoped, names]
   )
-  // Chip counts follow the search and scope filters, so each chip says what clicking it would show.
+  const visible = useMemo(
+    () => (net.quick === 'all' ? base : base.filter((r) => matchesQuick(r, net.quick))),
+    [base, net.quick]
+  )
+  // Compute chip counts in a single pass over `base`.
   const counts = useMemo(() => {
-    const base = filterRequests(pool, { query: net.query, quick: 'all', onlyInScope: net.onlyInScope && scoped, identities: names })
     const c = {} as Record<QuickFilter, number>
-    for (const f of QUICK_FILTERS) c[f.id] = f.id === 'all' ? base.length : base.reduce((n, r) => n + (matchesQuick(r, f.id) ? 1 : 0), 0)
+    for (const f of QUICK_FILTERS) c[f.id] = 0
+    c.all = base.length
+    for (const r of base) {
+      if (matchesQuick(r, 'xhr')) c.xhr++
+      if (matchesQuick(r, 'api')) c.api++
+      if (matchesQuick(r, 'doc')) c.doc++
+      if (matchesQuick(r, 'js')) c.js++
+      if (matchesQuick(r, 'css')) c.css++
+      if (matchesQuick(r, 'img')) c.img++
+      if (matchesQuick(r, 'ws')) c.ws++
+      if (r.response) {
+        const cls = Math.floor(r.response.status / 100)
+        if (cls === 2) c['2xx']++
+        else if (cls === 3) c['3xx']++
+        else if (cls === 4) c['4xx']++
+        else if (cls === 5) c['5xx']++
+      }
+      if (r.tagColor || r.note?.trim()) c.tagged++
+      if (r.source === 'proxy') c.proxy++
+    }
     return c
-  }, [pool, net.query, net.onlyInScope, scoped, names])
+  }, [base])
 
   const jumpToHit = (hit: BodyMatch) => {
     const req = useTraffic.getState().map.get(hit.requestId)
