@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { buildSites, type Site } from '@shared/sites'
 import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useSites } from '@/sitesStore'
 import { Menu, type MenuItem } from '@/components/Menu'
-import * as actions from '@/lib/actions'
+import { clickableRowProps } from '@/lib/a11y'
 import { addSiteToNote } from '@/lib/noteLinks'
 import { formatAge } from '@shared/format'
 
@@ -18,8 +19,15 @@ const STATUS_LABEL: Record<Site['status'], string> = { new: 'New', known: 'Known
  */
 export function SitesView() {
   const version = useTraffic((s) => s.version)
-  const scope = useUi((s) => s.scope)
-  const { siteFilter, setSiteFilter, showWorkspace, openSettings } = useUi()
+  const { scope, siteFilter, setSiteFilter, showWorkspace, openSettings } = useUi(
+    useShallow((s) => ({
+      scope: s.scope,
+      siteFilter: s.siteFilter,
+      setSiteFilter: s.setSiteFilter,
+      showWorkspace: s.showWorkspace,
+      openSettings: s.openSettings
+    }))
+  )
   const status = useSites((s) => s.status)
   const triage = useSites((s) => s.triage)
   const [menu, setMenu] = useState<{ site: Site; x: number; y: number } | null>(null)
@@ -101,6 +109,7 @@ export function SitesView() {
                   className={`${s.host === siteFilter ? 'selected ' : ''}${s.status === 'ignored' ? 'row-dim' : ''}`}
                   onDoubleClick={() => open(s, 'requests')}
                   onClick={() => setSiteFilter(s.host === siteFilter ? null : s.host)}
+                  {...clickableRowProps(() => setSiteFilter(s.host === siteFilter ? null : s.host))}
                   onContextMenu={(e) => (e.preventDefault(), setMenu({ site: s, x: e.clientX, y: e.clientY }))}
                   title="Click to filter every view to this site · double-click to open its traffic"
                 >

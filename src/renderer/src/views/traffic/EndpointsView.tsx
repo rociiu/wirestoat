@@ -9,6 +9,7 @@ import { useTraffic } from '@/traffic'
 import { createReplayFrom, ipcMessage, replayAsFromRequest, sendToReplay } from '@/replayStore'
 import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
 import { Icon } from '@/components/Icon'
+import { clickableRowProps } from '@/lib/a11y'
 import { methodClass } from '@/lib/requests'
 import { endpointLabel, saveEndpoint } from '@/lib/evidence'
 import { addEndpointToNote } from '@/lib/noteLinks'
@@ -149,7 +150,7 @@ export function EndpointsView({ lead }: { lead?: ReactNode }) {
           <div className="mlist">
             {groups.map((g) => (
               <div key={g.host}>
-                <div className="ep-host" onClick={() => toggle(g.host)}>
+                <div className="ep-host" onClick={() => toggle(g.host)} {...clickableRowProps(() => toggle(g.host))}>
                   <span className={`chev${collapsed.has(g.host) ? ' closed' : ''}`}>
                     <Icon name="chevron" size={11} />
                   </span>
@@ -260,7 +261,7 @@ function EndpointRow({ e, sessions, selected, onSelect }: { e: Endpoint; session
     .sort((a, b) => a[0] - b[0])
   const ids = Object.entries(e.identities)
   return (
-    <div className={`mrow ep-row${selected ? ' selected' : ''}`} onClick={onSelect}>
+    <div className={`mrow ep-row${selected ? ' selected' : ''}`} onClick={onSelect} {...clickableRowProps(onSelect)}>
       {e.kind === 'graphql' ? (
         <span className="ep-method gql" title={`GraphQL ${e.operationType}`}>{e.operationType === 'mutation' ? 'MUT' : e.operationType === 'subscription' ? 'SUB' : 'QRY'}</span>
       ) : (

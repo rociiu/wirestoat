@@ -8,6 +8,7 @@ import { useAuthz, authzBypassCount } from '@/authzStore'
 import { useUi } from '@/store'
 import { createReplayFrom } from '@/replayStore'
 import { saveAuthzEntry } from '@/lib/evidence'
+import { clickableRowProps } from '@/lib/a11y'
 import { Icon } from '@/components/Icon'
 import { SideBySide } from './compare/SideBySide'
 
@@ -419,7 +420,7 @@ export function AuthzView() {
               </thead>
               <tbody>
                 {visible.map((e) => (
-                  <tr key={e.id} className={selected?.id === e.id ? 'selected' : ''} onClick={() => select(e.id)}>
+                  <tr key={e.id} className={selected?.id === e.id ? 'selected' : ''} onClick={() => select(e.id)} {...clickableRowProps(() => select(e.id))}>
                     <td>
                       <span className={`c-method m-${e.method.toLowerCase()}`}>{e.method}</span>
                     </td>

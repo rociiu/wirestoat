@@ -1,4 +1,5 @@
 import { WrappingInput } from '@/components/WrappingInput'
+import { useStableRowKeys } from '@/lib/a11y'
 import { useMemo, useState } from 'react'
 import type { Extraction, Sequence, SequenceOptions, SequenceRunRecord, SequenceStep } from '@shared/types'
 import { EXTRACTION_SOURCES, MAX_STEPS, unresolvedVars } from '@shared/sequence'
@@ -229,6 +230,11 @@ function SequenceEditor({
         </div>
       )}
 
+      <datalist id="seq-http-methods">
+        {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
       <div className="seq-steps">
         {seq.steps.map((step, i) => {
           const res = resultFor(step.id)
@@ -259,18 +265,14 @@ function SequenceEditor({
                 </button>
               </div>
               <div className="rp-line" style={{ padding: '6px 10px' }}>
-                <select
+                <input
                   className="select sm mono method"
+                  list="seq-http-methods"
                   value={step.request.method}
+                  spellCheck={false}
                   aria-label="Step HTTP method"
-                  onChange={(e) => setStep(i, (s) => ({ ...s, request: { ...s.request, method: e.target.value } }))}
-                >
-                  {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(e) => setStep(i, (s) => ({ ...s, request: { ...s.request, method: e.target.value.toUpperCase() } }))}
+                />
                 <WrappingInput
                   className="input sm mono grow"
                   value={step.request.url}
@@ -343,7 +345,7 @@ function SequenceEditor({
               ) : selected.response ? (
                 <>
                   <HeadBlock text={`${selected.response.status} ${selected.response.statusText} · ${formatBytes(selected.response.size)} · ${formatDuration(selected.durationMs)}`} />
-                  <BodyView text={selected.response.body} mime={selected.response.mimeType} pretty={pretty} onPretty={setPretty} />
+                  <BodyView text={selected.response.body} bodyBase64={selected.response.bodyBase64} mime={selected.response.mimeType} pretty={pretty} onPretty={setPretty} />
                 </>
               ) : (
                 <div className="muted pad">No response.</div>
@@ -357,17 +359,24 @@ function SequenceEditor({
 }
 
 function Extractions({ step, extracted, onChange }: { step: SequenceStep; extracted?: Record<string, string>; onChange: (e: Extraction[]) => void }) {
+  const { keys, removeKey, appendKey } = useStableRowKeys(step.extractions.length)
   const set = (i: number, fn: (e: Extraction) => Extraction) => onChange(step.extractions.map((e, j) => (j === i ? fn(e) : e)))
   return (
     <div className="seq-extract">
       <div className="seq-extract-head">
         <span>Extract from response</span>
-        <button className="btn xs ghost" onClick={() => onChange([...step.extractions, { name: '', source: 'header', expr: '' }])}>
+        <button
+          className="btn xs ghost"
+          onClick={() => {
+            appendKey()
+            onChange([...step.extractions, { name: '', source: 'header', expr: '' }])
+          }}
+        >
           <Icon name="plus" size={10} /> Capture value
         </button>
       </div>
       {step.extractions.map((ex, i) => (
-        <div className="seq-extract-row" key={i}>
+        <div className="seq-extract-row" key={keys[i]}>
           <input className="input sm mono" placeholder="var name" value={ex.name} spellCheck={false} onChange={(e) => set(i, (x) => ({ ...x, name: e.target.value }))} />
           <select className="select sm" value={ex.source} onChange={(e) => set(i, (x) => ({ ...x, source: e.target.value as Extraction['source'] }))}>
             {EXTRACTION_SOURCES.map((s) => (
@@ -390,7 +399,14 @@ function Extractions({ step, extracted, onChange }: { step: SequenceStep; extrac
               {ex.name.trim() in extracted ? `= ${extracted[ex.name.trim()]}` : 'not found'}
             </span>
           )}
-          <button className="icon-btn sm" title="Remove" onClick={() => onChange(step.extractions.filter((_, j) => j !== i))}>
+          <button
+            className="icon-btn sm"
+            title="Remove"
+            onClick={() => {
+              removeKey(i)
+              onChange(step.extractions.filter((_, j) => j !== i))
+            }}
+          >
             <Icon name="close" size={11} />
           </button>
         </div>

@@ -99,7 +99,7 @@ export function Menu({
                 item.onClick()
               }}
             >
-              <span className="menu-label" aria-description={item.label.trim()}>{item.label}</span>
+              <span className="menu-label">{item.label}</span>
               {item.hint && <span className="hint">{item.hint}</span>}
             </button>
           )

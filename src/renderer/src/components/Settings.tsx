@@ -1,4 +1,5 @@
 import { WrappingInput } from '@/components/WrappingInput'
+import { useStableRowKeys } from '@/lib/a11y'
 import { modalFocus } from '@/lib/modalFocus'
 import { useEnv } from '@/envStore'
 import { VAR_NAME_RE, type EnvVar } from '@shared/env'
@@ -661,6 +662,7 @@ function EnvironmentSettings() {
   const { vars, save } = useEnv()
   const [rows, setRows] = useState(vars)
   useEffect(() => setRows(vars), [vars])
+  const { keys, removeKey, appendKey } = useStableRowKeys(rows.length)
   const bad = rows.filter((r) => r.name && !VAR_NAME_RE.test(r.name.trim()))
   const dirty = JSON.stringify(rows) !== JSON.stringify(vars)
   const set = (i: number, patch: Partial<EnvVar>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
@@ -672,18 +674,31 @@ function EnvironmentSettings() {
       </p>
       <div className="env-rows">
         {rows.map((r, i) => (
-          <div className="env-row" key={i}>
+          <div className="env-row" key={keys[i]}>
             <input type="checkbox" checked={r.enabled} onChange={(e) => set(i, { enabled: e.target.checked })} aria-label="Enabled" />
             <WrappingInput className={`input mono${bad.includes(r) ? ' invalid' : ''}`} value={r.name} aria-label="Variable name" placeholder="base_url" spellCheck={false} onChange={(text) => set(i, { name: text })} />
             <WrappingInput className="input mono" value={r.value} aria-label="Variable value" placeholder="https://api.example.com" spellCheck={false} onChange={(text) => set(i, { value: text })} />
-            <button className="icon-btn sm" aria-label="Remove variable" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+            <button
+              className="icon-btn sm"
+              aria-label="Remove variable"
+              onClick={() => {
+                removeKey(i)
+                setRows(rows.filter((_, j) => j !== i))
+              }}
+            >
               <Icon name="close" size={11} />
             </button>
           </div>
         ))}
       </div>
       <div className="env-actions">
-        <button className="btn sm ghost" onClick={() => setRows([...rows, { name: '', value: '', enabled: true }])}>
+        <button
+          className="btn sm ghost"
+          onClick={() => {
+            appendKey()
+            setRows([...rows, { name: '', value: '', enabled: true }])
+          }}
+        >
           <Icon name="plus" size={11} /> Add variable
         </button>
         <span className="grow" />

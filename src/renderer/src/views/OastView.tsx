@@ -3,6 +3,7 @@ import { formatAge, formatClock } from '@shared/format'
 import { useOast } from '@/oastStore'
 import { useUi } from '@/store'
 import { copyText } from '@/lib/clipboard'
+import { clickableRowProps } from '@/lib/a11y'
 import { Icon } from '@/components/Icon'
 
 /** Utilities → OAST: BYO callback / webhook monitor & correlation inbox. */
@@ -94,7 +95,7 @@ export function OastView() {
                 </thead>
                 <tbody>
                   {callbacks.map((c) => (
-                    <tr key={c.id} className={selected?.id === c.id ? 'selected' : ''} onClick={() => setSelectedId(c.id)}>
+                    <tr key={c.id} className={selected?.id === c.id ? 'selected' : ''} onClick={() => setSelectedId(c.id)} {...clickableRowProps(() => setSelectedId(c.id))}>
                       <td className="mono small muted">{formatClock(c.timestamp).slice(0, 8)}</td>
                       <td>
                         <span className="tag mono">{c.protocol.toUpperCase()}</span>

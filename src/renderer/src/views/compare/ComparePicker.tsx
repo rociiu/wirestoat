@@ -55,9 +55,9 @@ function ComparePickerDialog({ from }: { from: CompareSource }) {
         <input className="input full" placeholder="Filter responses…" value={filter} onChange={(e) => setFilter(e.target.value)} data-initial-focus />
         <div className="picker-list">
           {list.length === 0 && <div className="muted pad">Nothing to compare with yet. Send a Repeater request or browse more.</div>}
-          {list.map((s, i) => (
+          {list.map((s) => (
             <button
-              key={i}
+              key={JSON.stringify(s.src)}
               className="picker-item"
               onClick={() => {
                 setPair(from, s.src)

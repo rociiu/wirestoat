@@ -6,6 +6,7 @@ import { useUi } from '@/store'
 import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
 import { saveObservation } from '@/lib/evidence'
+import { clickableRowProps } from '@/lib/a11y'
 import { Icon } from '@/components/Icon'
 import { Toggle } from '../network/parts'
 import { RequestSplit, useAllRequests } from '../network/RequestSplit'
@@ -114,7 +115,7 @@ export function ObservationsView({ lead }: { lead?: ReactNode }) {
 
 function ObservationRow({ o, selected, onSelect }: { o: Observation; selected: boolean; onSelect: () => void }) {
   return (
-    <div className={`mrow ep-row${selected ? ' selected' : ''}`} onClick={onSelect} title={o.detail}>
+    <div className={`mrow ep-row${selected ? ' selected' : ''}`} onClick={onSelect} {...clickableRowProps(onSelect)} title={o.detail}>
       <span className={`lvl lvl-${o.level}`} title={o.level === 'notice' ? 'Worth a look' : 'Context'} />
       <span className="mlabel">{o.title}</span>
       <span className="muted small mono nowrap">{o.host}</span>

@@ -5,6 +5,7 @@ import { useUi } from '@/store'
 import { useTraffic } from '@/traffic'
 import { createReplayFrom } from '@/replayStore'
 import { copyText } from '@/lib/clipboard'
+import { clickableRowProps } from '@/lib/a11y'
 import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
 import { Icon } from '@/components/Icon'
 import { CodeView } from '@/components/CodeView'
@@ -180,6 +181,7 @@ export function JsReconView({ lead }: { lead?: ReactNode }) {
                     key={f.path}
                     className={`mrow${activeSource?.path === f.path ? ' selected' : ''}`}
                     onClick={() => setSelectedFile(f.path)}
+                    {...clickableRowProps(() => setSelectedFile(f.path))}
                     aria-description={f.path}
                   >
                     <span className="mlabel mono small">{f.path}</span>

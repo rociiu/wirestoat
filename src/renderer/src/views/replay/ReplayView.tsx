@@ -17,6 +17,7 @@ import { hasScope, isInScope } from '@shared/scope'
 import { Icon } from '@/components/Icon'
 import { useMenu, type MenuItem } from '@/components/Menu'
 import { copyText } from '@/lib/clipboard'
+import { clickableRowProps } from '@/lib/a11y'
 import { formatShortcut } from '@/lib/theme'
 import { BodyView, HeadBlock, KeyValueTable } from '../network/parts'
 import { usePicker } from '../compare/pickerStore'
@@ -274,7 +275,7 @@ function IdentityMatrix({ item, attempt }: { item: ReplayItem; attempt: ReplayAt
             const detail =
               verdict === 'different' ? (statusChanged ? 'status differs' : 'body differs') : verdict === 'inconclusive' ? 'Incomplete response body' : verdict === 'error' ? a.error : ''
             return (
-              <tr key={a.id} className={`${cls}${a.id === attempt.id ? ' selected' : ''}`} onClick={() => selectAttempt(item.replay.id, a.id)}>
+              <tr key={a.id} className={`${cls}${a.id === attempt.id ? ' selected' : ''}`} onClick={() => selectAttempt(item.replay.id, a.id)} {...clickableRowProps(() => selectAttempt(item.replay.id, a.id))}>
                 <td className="im-who">
                   <span className="dot" style={{ background: a.identity!.color }} />
                   {a.identity!.name}
@@ -426,7 +427,7 @@ function Attempts({ item }: { item: ReplayItem }) {
           const s = attemptSummary(a)
           const cls = !a.response ? 's-err' : a.response.status >= 500 ? 's-5xx' : a.response.status >= 400 ? 's-4xx' : a.response.status >= 300 ? 's-3xx' : 's-2xx'
           return (
-            <div key={a.id} className={`attempt ${cls}${a.id === item.selectedAttemptId ? ' selected' : ''}`} onClick={() => selectAttempt(item.replay.id, a.id)} title={new Date(a.sentAt).toLocaleString()}>
+            <div key={a.id} className={`attempt ${cls}${a.id === item.selectedAttemptId ? ' selected' : ''}`} onClick={() => selectAttempt(item.replay.id, a.id)} {...clickableRowProps(() => selectAttempt(item.replay.id, a.id))} title={new Date(a.sentAt).toLocaleString()}>
               <input type="checkbox" checked={checked.includes(a.id)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(a.id)} aria-label={`Select ${s.label} for compare`} />
               <span className="an">{s.label}</span>
               <span className="c-status">{s.status}</span>
@@ -538,7 +539,7 @@ export function ReplayView({ lead }: { lead?: ReactNode }) {
       <div className="rp-tabs">
         {lead && <div className="rp-lead">{lead}</div>}
         {items.map((i) => (
-          <div key={i.replay.id} className={`rp-tab${i.replay.id === activeId ? ' on' : ''}`} onClick={() => setActive(i.replay.id)}>
+          <div key={i.replay.id} className={`rp-tab${i.replay.id === activeId ? ' on' : ''}`} onClick={() => setActive(i.replay.id)} {...clickableRowProps(() => setActive(i.replay.id))}>
             <input
               className="rp-name"
               aria-description={i.replay.name}

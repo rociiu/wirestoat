@@ -7,6 +7,7 @@ import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
 import { replayAsFromRequest, sendToIntruder, sendToReplay } from '@/replayStore'
 import { Icon } from '@/components/Icon'
+import { clickableRowProps } from '@/lib/a11y'
 import { methodClass } from '@/lib/requests'
 import { endpointLabel, saveEndpoint } from '@/lib/evidence'
 import { addEndpointToNote } from '@/lib/noteLinks'
@@ -22,7 +23,7 @@ function statusCls(s: number): string {
 function EndpointLeaf({ e, selected, onSelect, depth }: { e: Endpoint; selected: boolean; onSelect: () => void; depth: number }) {
   const statuses = Object.keys(e.statuses).map(Number).sort((a, b) => a - b)
   return (
-    <div className={`mrow sm-leaf${selected ? ' selected' : ''}`} style={{ paddingLeft: 10 + depth * 14 }} onClick={onSelect}>
+    <div className={`mrow sm-leaf${selected ? ' selected' : ''}`} style={{ paddingLeft: 10 + depth * 14 }} onClick={onSelect} {...clickableRowProps(onSelect)}>
       {e.kind === 'graphql' ? (
         <span className="ep-method gql">{e.operationType === 'mutation' ? 'MUT' : e.operationType === 'subscription' ? 'SUB' : 'QRY'}</span>
       ) : (
@@ -55,7 +56,12 @@ function TreeNode({ siteHost, node, depth, selectedKey, onSelect, collapsed, tog
   return (
     <>
       {node.path !== '' && (hasChildren || node.endpoints.length !== 1) && (
-        <div className={hasChildren ? 'sm-branch clickable' : 'sm-branch'} style={{ paddingLeft: 6 + depth * 14 }} onClick={() => hasChildren && toggle(nodeKey)}>
+        <div
+          className={hasChildren ? 'sm-branch clickable' : 'sm-branch'}
+          style={{ paddingLeft: 6 + depth * 14 }}
+          onClick={() => hasChildren && toggle(nodeKey)}
+          {...(hasChildren ? clickableRowProps(() => toggle(nodeKey)) : {})}
+        >
           {hasChildren ? (
             <span className={`chev${open ? '' : ' closed'}`}><Icon name="chevron" size={11} /></span>
           ) : (
@@ -151,7 +157,7 @@ export function SitemapView({ lead }: { lead?: ReactNode }) {
           <div className="mlist sitemap">
             {shownSites.map((s) => (
               <div key={s.host}>
-                <div className="ep-host" onClick={() => toggle(`site:${s.host}`)}>
+                <div className="ep-host" onClick={() => toggle(`site:${s.host}`)} {...clickableRowProps(() => toggle(`site:${s.host}`))}>
                   <span className={`chev${collapsed.has(`site:${s.host}`) ? ' closed' : ''}`}><Icon name="chevron" size={11} /></span>
                   <Icon name="server" size={12} />
                   <span className="mono">{s.host}</span>

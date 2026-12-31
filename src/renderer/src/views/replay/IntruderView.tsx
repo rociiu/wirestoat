@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { clickableRowProps, useStableRowKeys } from '@/lib/a11y'
 import type { IntruderResult } from '@shared/types'
 import { formatRawRequest } from '@shared/http'
 import { formatBytes, formatDuration, formatAge } from '@shared/format'
@@ -105,8 +106,10 @@ function PayloadListTools({
     setGenOpen(false)
   }
 
+  const { keys: procKeys, removeKey: removeProcKey, appendKey: appendProcKey } = useStableRowKeys(processors.length)
   const addProc = (kind: ProcessorKind) => {
     const info = PROCESSOR_KINDS.find((p) => p.kind === kind)
+    appendProcKey()
     onProcessors([...processors, { kind, ...(info?.needsArg ? { arg: '' } : {}) }])
   }
 
@@ -197,7 +200,7 @@ function PayloadListTools({
           {processors.map((p, pi) => {
             const info = PROCESSOR_KINDS.find((k) => k.kind === p.kind)
             return (
-              <span className="in-proc-chip" key={pi}>
+              <span className="in-proc-chip" key={procKeys[pi]}>
                 <span>{info?.label ?? p.kind}</span>
                 {info?.needsArg && (
                   <input
@@ -212,7 +215,10 @@ function PayloadListTools({
                 <button
                   className="icon-btn xs"
                   aria-label="Remove transform"
-                  onClick={() => onProcessors(processors.filter((_, j) => j !== pi))}
+                  onClick={() => {
+                    removeProcKey(pi)
+                    onProcessors(processors.filter((_, j) => j !== pi))
+                  }}
                 >
                   <Icon name="close" size={9} />
                 </button>
@@ -842,7 +848,7 @@ export function IntruderView() {
                       const r = visibleResults[vr.index]
                       const fp = fingerprints.get(r.id) ?? ''
                       return (
-                        <tr key={r.id} className={`${statusClass(r)}${r.id === selectedId ? ' selected' : ''}${summary.anomalies.has(r.id) ? ' anomaly' : ''}`} onClick={() => select(r.id)}>
+                        <tr key={r.id} className={`${statusClass(r)}${r.id === selectedId ? ' selected' : ''}${summary.anomalies.has(r.id) ? ' anomaly' : ''}`} onClick={() => select(r.id)} {...clickableRowProps(() => select(r.id))}>
                           <td onClick={(e) => e.stopPropagation()}>
                             <input
                               type="checkbox"
@@ -910,7 +916,7 @@ export function IntruderView() {
                     ) : selected.response ? (
                       <>
                         <HeadBlock text={`${selected.response.status} ${selected.response.statusText} · ${formatBytes(selected.response.size)} · ${formatDuration(selected.durationMs)}`} />
-                        <BodyView text={selected.response.body} mime={selected.response.mimeType} pretty={pretty} onPretty={setPretty} />
+                        <BodyView text={selected.response.body} bodyBase64={selected.response.bodyBase64} mime={selected.response.mimeType} pretty={pretty} onPretty={setPretty} />
                       </>
                     ) : (
                       <div className="muted pad">No response.</div>

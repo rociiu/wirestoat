@@ -8,6 +8,7 @@ import { useWs } from '@/wsStore'
 import { sendToDecoder } from '@/decoderStore'
 import { ipcMessage } from '@/replayStore'
 import { copyText } from '@/lib/clipboard'
+import { clickableRowProps } from '@/lib/a11y'
 import { saveWsFrame } from '@/lib/evidence'
 import { addWsFrameToNote } from '@/lib/noteLinks'
 import { isCurrentProject, projectGeneration } from '@/lib/projectGeneration'
@@ -58,6 +59,7 @@ function VirtualWsFrameList({
                 className={`ws-msg${f.seq === selectedSeq ? ' selected' : ''}`}
                 style={{ position: 'absolute', top: 0, left: 0, right: 0, transform: `translateY(${vRow.start}px)` }}
                 onClick={() => onSelect(f.seq)}
+                {...clickableRowProps(() => onSelect(f.seq))}
               >
                 <span className={`ws-dir ${f.direction}`}>{f.direction === 'sent' ? '↑' : '↓'}</span>
                 <span className="mtime">{formatClock(f.timestamp)}</span>
@@ -408,7 +410,7 @@ export function WebSocketsView({ lead }: { lead?: ReactNode }) {
 function ConnRow({ c, count, selected, identity, onSelect }: { c: NetworkRequest; count: number; selected: boolean; identity?: { color: string; name: string }; onSelect: () => void }) {
   const open = !c.finished
   return (
-    <div className={`mrow${selected ? ' selected' : ''}`} onClick={onSelect} aria-description={c.url}>
+    <div className={`mrow${selected ? ' selected' : ''}`} onClick={onSelect} {...clickableRowProps(onSelect)} aria-description={c.url}>
       <span className={`kind-pill ${open ? 'k-open' : 'k-closed'}`}>{open ? 'Open' : 'Closed'}</span>
       {identity && <span className="id-dot" style={{ background: identity.color }} title={`Identity: ${identity.name}`} />}
       <span className="mlabel mono">

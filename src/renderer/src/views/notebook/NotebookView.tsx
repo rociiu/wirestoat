@@ -11,6 +11,7 @@ import { useNotebook } from '@/notebookStore'
 import { ipcMessage } from '@/replayStore'
 import { openEvidence } from '@/lib/evidence'
 import { copyText } from '@/lib/clipboard'
+import { clickableRowProps } from '@/lib/a11y'
 import { useOverlay } from '@/components/Menu'
 import { Icon } from '@/components/Icon'
 import { WrappingInput } from '@/components/WrappingInput'
@@ -329,7 +330,7 @@ export function NotebookView() {
         </div>
         <div className="mlist">
           {findings.map((f) => (
-            <div key={f.id} className={`nb-item${f.id === selected?.id ? ' selected' : ''}`} onClick={() => select(f.id)}>
+            <div key={f.id} className={`nb-item${f.id === selected?.id ? ' selected' : ''}`} onClick={() => select(f.id)} {...clickableRowProps(() => select(f.id))}>
               <div className="nb-item-title">{f.title}</div>
               <div className="nb-item-meta">
                 {f.severity && <span className={`sev-pill sev-${f.severity.toLowerCase()}`}>{f.severity}</span>}

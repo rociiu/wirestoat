@@ -6,6 +6,7 @@ import { activeTab, useUi } from '@/store'
 import { useNet } from '@/netStore'
 import { useTraffic } from '@/traffic'
 import { Icon } from '@/components/Icon'
+import { clickableRowProps } from '@/lib/a11y'
 import { hostOf, RequestSplit, useAllRequests } from '../network/RequestSplit'
 import { MasterPane, matchesWords } from './MasterPane'
 
@@ -90,7 +91,7 @@ export function ActionsView({ lead }: { lead?: ReactNode }) {
 
 function ActionRow({ a, selected, identity, onSelect }: { a: BrowserAction; selected: boolean; identity?: { color: string; name: string }; onSelect: () => void }) {
   return (
-    <div className={`mrow${selected ? ' selected' : ''}`} onClick={onSelect} aria-description={a.detail}>
+    <div className={`mrow${selected ? ' selected' : ''}`} onClick={onSelect} {...clickableRowProps(onSelect)} aria-description={a.detail}>
       <span className={`kind-pill k-${a.kind}`}>{KIND_LABEL[a.kind]}</span>
       {identity && <span className="id-dot" style={{ background: identity.color }} title={`Identity: ${identity.name}`} />}
       <span className="mlabel">{a.label}</span>

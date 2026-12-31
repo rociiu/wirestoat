@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DomEventKind, DomMonitorState } from '@shared/types'
 import { formatClock } from '@shared/format'
 import { activeTab, useUi } from '@/store'
+import { clickableRowProps } from '@/lib/a11y'
 import { ipcMessage } from '@/replayStore'
 import { Toggle } from '../network/parts'
 
@@ -129,7 +130,7 @@ export function DomMonitorView({ lead }: { lead?: ReactNode }) {
               </thead>
               <tbody>
                 {events.map((e) => (
-                  <tr key={e.id} className={selected?.id === e.id ? 'selected' : ''} onClick={() => setSelectedId(e.id)}>
+                  <tr key={e.id} className={selected?.id === e.id ? 'selected' : ''} onClick={() => setSelectedId(e.id)} {...clickableRowProps(() => setSelectedId(e.id))}>
                     <td className="mono small muted">{formatClock(e.timestamp).slice(0, 8)}</td>
                     <td>
                       <span className={`js-kind k-${e.kind === 'dom-sink' ? 'secret' : e.kind === 'postMessage-listener' ? 'bucket' : 'endpoint'}`}>

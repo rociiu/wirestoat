@@ -17,6 +17,7 @@ import { useUi } from '@/store'
 import { interceptActions, useIntercept } from '@/interceptStore'
 import { createReplayFrom, useReplay } from '@/replayStore'
 import { openIntruder } from '@/intruderStore'
+import { clickableRowProps } from '@/lib/a11y'
 import { RequestFields } from '@/components/request/RequestFields'
 import { Icon } from '@/components/Icon'
 import { formatShortcut } from '@/lib/theme'
@@ -434,7 +435,7 @@ export function InterceptView() {
               {queue.map((q) => {
                 const who = sessions.find((s) => s.id === q.sessionId)
                 return (
-                  <li key={q.id} className={q.id === selected?.id ? 'on' : ''} onClick={() => select(q.id)}>
+                  <li key={q.id} className={q.id === selected?.id ? 'on' : ''} onClick={() => select(q.id)} {...clickableRowProps(() => select(q.id))}>
                     <span className={`ic-stage ${q.stage}`}>
                       {q.stage === 'response' ? `RES ${q.response?.status ?? ''}` : 'REQ'}
                     </span>
