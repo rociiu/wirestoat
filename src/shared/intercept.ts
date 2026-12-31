@@ -1,6 +1,7 @@
 import type { Header, ReplayRequestSnapshot } from './types'
 import { headersFromObject } from './http'
 import { matchStatus } from './filter'
+import { compileSafeRegex } from './safeRegex'
 
 /** Stage(s) at which Intercept should hold traffic. */
 export type InterceptStage = 'request' | 'response' | 'both'
@@ -137,18 +138,18 @@ export function shouldPause(opts: {
   const pat = f?.urlPattern?.trim()
   if (pat) {
     if (f?.urlRegex) {
-      try {
-        if (!new RegExp(pat, 'i').test(opts.url)) return false
-      } catch {
-        return false
-      }
+      const re = compileSafeRegex(pat, 'i')
+      if (!re || !re.test(opts.url)) return false
     } else if (!opts.url.toLowerCase().includes(pat.toLowerCase())) {
       return false
     }
   }
   const sf = f?.statusFilter?.trim()
   if (sf && opts.status !== undefined) {
-    const clauses = sf.split(/[,\s]+/).filter(Boolean)
+    const normalizedSf = sf
+      .replace(/([<>]=?)\s+(\d)/g, '$1$2')
+      .replace(/(\d)\s*-\s*(\d)/g, '$1-$2')
+    const clauses = normalizedSf.split(/[,\s]+/).filter(Boolean)
     if (clauses.length && !clauses.some((c) => matchStatus(opts.status, c))) return false
   }
   return true
@@ -175,12 +176,19 @@ export function continueOverrides(original: ReplayRequestSnapshot, edited: Repla
   const out: Record<string, unknown> = {}
   if (edited.url !== original.url) out.url = edited.url
   if (edited.method !== original.method) out.method = edited.method
-  if (edited.body !== original.body) out.postData = utf8Base64(edited.body)
+  if (edited.bodyBase64 !== original.bodyBase64 || edited.body !== original.body) {
+    out.postData = edited.bodyBase64 !== undefined ? edited.bodyBase64 : utf8Base64(edited.body)
+  }
   const sameHeaders =
     edited.headers.length === original.headers.length && edited.headers.every(([n, v], i) => n === original.headers[i][0] && v === original.headers[i][1])
   if (!sameHeaders || out.postData !== undefined)
-    // Chromium recomputes Content-Length; a stale one would corrupt the request.
-    out.headers = edited.headers.filter(([n]) => n.toLowerCase() !== 'content-length').map(([name, value]) => ({ name, value }))
+    // Chromium recomputes Content-Length and rejects empty names or HTTP/2 ':' pseudo-headers.
+    out.headers = edited.headers
+      .filter(([n]) => {
+        const clean = n.trim()
+        return !!clean && !clean.startsWith(':') && clean.toLowerCase() !== 'content-length'
+      })
+      .map(([name, value]) => ({ name: name.trim(), value }))
   return Object.keys(out).length ? out : null
 }
 
@@ -205,10 +213,10 @@ export function fulfillParams(res: InterceptResponseSnapshot): {
   const code = Number.isFinite(res.status) && res.status >= 100 && res.status <= 599 ? Math.round(res.status) : 200
   const headers = res.headers
     .filter(([n]) => {
-      const k = n.toLowerCase()
-      return k && k !== 'content-length' && k !== 'content-encoding' && k !== 'transfer-encoding'
+      const k = n.trim().toLowerCase()
+      return !!k && !k.startsWith(':') && k !== 'content-length' && k !== 'content-encoding' && k !== 'transfer-encoding'
     })
-    .map(([name, value]) => ({ name, value }))
+    .map(([name, value]) => ({ name: name.trim(), value }))
   const body = res.base64Encoded ? res.body : utf8Base64(res.body)
   return {
     responseCode: code,
@@ -240,7 +248,9 @@ export function parseRawResponse(raw: string, fallback?: InterceptResponseSnapsh
     const name = line.slice(0, colon).trim()
     if (name) headers.push([name, line.slice(colon + 1).trim()])
   }
-  return { status, statusText, headers, body, base64Encoded: !!fallback?.base64Encoded }
+  // Keep base64Encoded only when the body text was left untouched (e.g. header-only edit on binary response).
+  const base64Encoded = !!fallback?.base64Encoded && body === fallback.body
+  return { status, statusText, headers, body, base64Encoded }
 }
 
 export function utf8Base64(text: string): string {

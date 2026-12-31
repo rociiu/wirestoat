@@ -191,33 +191,50 @@ export function parseMultipart(body: string, contentType: string | undefined): M
   return parseMultipartBytes(enc.encode(body), contentType, { preserveBinary: false })
 }
 
+const HTTP_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+
 /** Build a valid RFC 7578 CRLF `multipart/form-data` body (supports binary file parts via `base64`). */
 export function buildMultipart(
   parts: MultipartPart[],
   boundary = '----WirestoatFormBoundary7MA4YWxkTrZu0gW'
 ): { contentType: string; body: string; bodyBase64?: string } {
+  const partPayloads: Array<{ bytes: Uint8Array; isBinary: boolean }> = parts.map((p) =>
+    p.base64 ? { bytes: base64ToBytes(p.base64), isBinary: true } : { bytes: enc.encode(p.value), isBinary: false }
+  )
+  let safeBoundary = boundary.replace(/[\r\n]+/g, '').trim() || '----WirestoatFormBoundary7MA4YWxkTrZu0gW'
+  // Ensure the boundary does not collide with any part payload bytes.
+  let suffix = 1
+  while (
+    partPayloads.some(({ bytes }) => indexOfBytes(bytes, enc.encode(`--${safeBoundary}`)) !== -1) &&
+    suffix < 1000
+  ) {
+    safeBoundary = `${safeBoundary.slice(0, 56)}_${suffix++}`
+  }
+
   const chunks: Uint8Array[] = []
   let hasBinary = false
-  for (const p of parts) {
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i]
+    const payload = partPayloads[i]
     const safeName = p.name.replace(/["\r\n]/g, '')
     let disp = `Content-Disposition: form-data; name="${safeName}"`
-    if (p.filename !== undefined && p.filename !== '') {
+    if (p.filename !== undefined) {
       disp += `; filename="${p.filename.replace(/["\r\n]/g, '')}"`
     }
-    const headers = [`--${boundary}`, disp]
-    if (p.contentType?.trim()) headers.push(`Content-Type: ${p.contentType.trim()}`)
+    const headers = [`--${safeBoundary}`, disp]
+    const cleanCt = p.contentType?.replace(/[\r\n]+/g, '').trim()
+    if (cleanCt) headers.push(`Content-Type: ${cleanCt}`)
     chunks.push(enc.encode(`${headers.join('\r\n')}\r\n\r\n`))
-    if (p.base64) {
-      hasBinary = true
-      chunks.push(base64ToBytes(p.base64))
-    } else {
-      chunks.push(enc.encode(p.value))
-    }
+    if (payload.isBinary) hasBinary = true
+    chunks.push(payload.bytes)
     chunks.push(enc.encode('\r\n'))
   }
-  chunks.push(enc.encode(`--${boundary}--\r\n`))
+  chunks.push(enc.encode(`--${safeBoundary}--\r\n`))
   const bytes = concatBytes(chunks)
-  const contentType = `multipart/form-data; boundary=${boundary}`
+  const boundaryParam = HTTP_TOKEN_RE.test(safeBoundary)
+    ? safeBoundary
+    : `"${safeBoundary.replace(/[\\"]/g, '\\$&')}"`
+  const contentType = `multipart/form-data; boundary=${boundaryParam}`
   if (hasBinary) {
     return {
       contentType,

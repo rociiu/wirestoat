@@ -80,6 +80,18 @@ describe('Multipart builder, Hex dump, and sandboxed HTML preview', () => {
     const reparsed = parseMultipart(textBuilt.body, textBuilt.contentType)
     expect(reparsed).toHaveLength(1)
     expect(reparsed[0]).toMatchObject({ name: 'k', value: 'v1' })
+
+    // Collision-free boundary, CRLF stripping in Content-Type, quoting non-token boundary, and preserving filename=""
+    const colliding = buildMultipart(
+      [{ id: '1', name: 'note', value: 'contains --MY=BOUND inside', filename: '', contentType: 'text/plain\r\nX-Evil: 1' }],
+      'MY=BOUND'
+    )
+    expect(colliding.contentType).toMatch(/boundary="MY=BOUND_\d+"/)
+    expect(colliding.body).toContain('filename=""')
+    expect(colliding.body).not.toContain('\r\nX-Evil: 1')
+    const parsedColliding = parseMultipart(colliding.body, colliding.contentType)
+    expect(parsedColliding).toHaveLength(1)
+    expect(parsedColliding[0]).toMatchObject({ name: 'note', value: 'contains --MY=BOUND inside', filename: '' })
   })
 
   it('formats 16-byte hex dumps and injects offline CSP into sandboxed HTML previews', () => {
