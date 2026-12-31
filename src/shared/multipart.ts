@@ -15,13 +15,18 @@ export interface MultipartPart {
 
 const enc = new TextEncoder()
 const dec = new TextDecoder('utf-8')
+const fatalDec = new TextDecoder('utf-8', { fatal: true })
 
 function base64ToBytes(b64: string): Uint8Array {
   const clean = b64.replace(/\s+/g, '')
-  const bin = atob(clean)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
+  try {
+    const bin = atob(clean)
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+    return out
+  } catch {
+    return new Uint8Array(0)
+  }
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -42,31 +47,105 @@ function concatBytes(chunks: Uint8Array[]): Uint8Array {
   return out
 }
 
+function indexOfBytes(haystack: Uint8Array, needle: Uint8Array, from = 0): number {
+  if (!needle.length) return from
+  const limit = haystack.length - needle.length
+  outer: for (let i = Math.max(0, from); i <= limit; i++) {
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) continue outer
+    }
+    return i
+  }
+  return -1
+}
+
+function findHeaderSplit(bytes: Uint8Array): { idx: number; len: number } | null {
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 0x0d && bytes[i + 1] === 0x0a && bytes[i + 2] === 0x0d && bytes[i + 3] === 0x0a) {
+      return { idx: i, len: 4 }
+    }
+    if (bytes[i] === 0x0a && bytes[i + 1] === 0x0a) {
+      return { idx: i, len: 2 }
+    }
+  }
+  return null
+}
+
+function isBinaryPayload(valBytes: Uint8Array, filename: string | undefined, ct: string | undefined): boolean {
+  if (!valBytes.length) return false
+  if (valBytes.includes(0)) return true
+  try {
+    fatalDec.decode(valBytes)
+  } catch {
+    return true
+  }
+  if (filename !== undefined && (!ct || !/^(text\/)|json|xml|javascript|ecmascript|html|css|svg/i.test(ct))) {
+    return true
+  }
+  return false
+}
+
 export function extractBoundary(contentType: string | undefined): string | null {
   if (!contentType) return null
   const m = contentType.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i)
   return (m?.[1] ?? m?.[2] ?? '').trim() || null
 }
 
-/** Parse a UTF-8 `multipart/form-data` body into editable parts. */
-export function parseMultipart(body: string, contentType: string | undefined): MultipartPart[] {
+/**
+ * Byte-accurate `multipart/form-data` parser. Anchors delimiters to line starts and
+ * preserves raw binary part bytes as `base64` when `preserveBinary` is true.
+ */
+export function parseMultipartBytes(
+  bytes: Uint8Array,
+  contentType: string | undefined,
+  opts?: { preserveBinary?: boolean }
+): MultipartPart[] {
   const boundary = extractBoundary(contentType)
-  if (!boundary || !body) return []
-  const delim = `--${boundary}`
-  const segments = body.split(delim)
-  const parts: MultipartPart[] = []
-  for (let i = 1; i < segments.length; i++) {
-    let seg = segments[i]
-    if (seg.startsWith('--')) break // closing delimiter
-    if (seg.startsWith('\r\n')) seg = seg.slice(2)
-    else if (seg.startsWith('\n')) seg = seg.slice(1)
-    if (seg.endsWith('\r\n')) seg = seg.slice(0, -2)
-    else if (seg.endsWith('\n')) seg = seg.slice(0, -1)
+  if (!boundary || !bytes.length) return []
+  const delim = enc.encode(`--${boundary}`)
 
-    const sep = seg.match(/\r?\n\r?\n/)
-    if (!sep || sep.index === undefined) continue
-    const head = seg.slice(0, sep.index)
-    const val = seg.slice(sep.index + sep[0].length)
+  // Locate all line-anchored occurrences of `--boundary` followed by CRLF, LF, or `--`.
+  const positions: Array<{ start: number; afterDelim: number; closing: boolean }> = []
+  let search = 0
+  while (search <= bytes.length - delim.length) {
+    const idx = indexOfBytes(bytes, delim, search)
+    if (idx === -1) break
+    const atLineStart = idx === 0 || bytes[idx - 1] === 0x0a
+    const after = idx + delim.length
+    const isClose = bytes[after] === 0x2d && bytes[after + 1] === 0x2d
+    const isLineEnd =
+      after === bytes.length ||
+      bytes[after] === 0x0a ||
+      (bytes[after] === 0x0d && bytes[after + 1] === 0x0a)
+    if (atLineStart && (isClose || isLineEnd)) {
+      positions.push({ start: idx, afterDelim: after, closing: isClose })
+      if (isClose) break
+      search = after
+    } else {
+      search = idx + 1
+    }
+  }
+
+  const parts: MultipartPart[] = []
+  for (let i = 0; i < positions.length; i++) {
+    const cur = positions[i]
+    if (cur.closing) break
+    const next = positions[i + 1]
+    let partStart = cur.afterDelim
+    if (bytes[partStart] === 0x0d && bytes[partStart + 1] === 0x0a) partStart += 2
+    else if (bytes[partStart] === 0x0a) partStart += 1
+
+    let partEnd = next ? next.start : bytes.length
+    if (partEnd >= partStart + 2 && bytes[partEnd - 2] === 0x0d && bytes[partEnd - 1] === 0x0a) partEnd -= 2
+    else if (partEnd >= partStart + 1 && bytes[partEnd - 1] === 0x0a) partEnd -= 1
+    if (partEnd < partStart) continue
+
+    const seg = bytes.subarray(partStart, partEnd)
+    const split = findHeaderSplit(seg)
+    if (!split) continue
+    const head = dec.decode(seg.subarray(0, split.idx))
+    const valBytes = seg.subarray(split.idx + split.len)
+
     let name = ''
     let filename: string | undefined
     let ct: string | undefined
@@ -76,23 +155,40 @@ export function parseMultipart(body: string, contentType: string | undefined): M
       const k = line.slice(0, colon).trim().toLowerCase()
       const v = line.slice(colon + 1).trim()
       if (k === 'content-disposition') {
-        const nm = v.match(/\bname="([^"]*)"/i)
-        const fn = v.match(/\bfilename="([^"]*)"/i)
-        if (nm) name = nm[1]
-        if (fn) filename = fn[1]
+        const nm = v.match(/\bname=(?:"([^"]*)"|([^;\s]+))/i)
+        const fn = v.match(/\bfilename=(?:"([^"]*)"|([^;\s]+))/i)
+        if (nm) name = nm[1] ?? nm[2] ?? ''
+        if (fn) filename = fn[1] ?? fn[2] ?? ''
       } else if (k === 'content-type') {
         ct = v
       }
     }
+
+    const keepBase64 = opts?.preserveBinary === true && isBinaryPayload(valBytes, filename, ct)
     parts.push({
-      id: `part-${i}`,
+      id: `part-${i + 1}`,
       name,
-      value: val,
+      value: keepBase64 ? '' : dec.decode(valBytes),
+      ...(keepBase64 ? { base64: bytesToBase64(valBytes) } : {}),
       ...(filename !== undefined ? { filename } : {}),
       ...(ct ? { contentType: ct } : {})
     })
   }
   return parts
+}
+
+/** Parse a `multipart/form-data` request body, using raw `bodyBase64` bytes when available to preserve binary attachments. */
+export function parseMultipartBody(body: string, contentType: string | undefined, bodyBase64?: string): MultipartPart[] {
+  if (bodyBase64) {
+    const raw = base64ToBytes(bodyBase64)
+    if (raw.length) return parseMultipartBytes(raw, contentType, { preserveBinary: true })
+  }
+  return parseMultipartBytes(enc.encode(body), contentType, { preserveBinary: false })
+}
+
+/** Parse a UTF-8 `multipart/form-data` body into editable parts. */
+export function parseMultipart(body: string, contentType: string | undefined): MultipartPart[] {
+  return parseMultipartBytes(enc.encode(body), contentType, { preserveBinary: false })
 }
 
 /** Build a valid RFC 7578 CRLF `multipart/form-data` body (supports binary file parts via `base64`). */

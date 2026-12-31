@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { formatRawRequest, parseRawRequest, rawPathFromUrl } from '@shared/http'
-import { buildMultipart, formatHexDump, parseMultipart, sandboxHtmlPreview } from '@shared/multipart'
+import { buildMultipart, formatHexDump, parseMultipart, parseMultipartBody, sandboxHtmlPreview } from '@shared/multipart'
 import { buildRawWireRequest, decodeChunkedBody, parseRawWireResponse } from '../src/main/replay/httpClient'
 import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
@@ -64,6 +64,16 @@ describe('Multipart builder, Hex dump, and sandboxed HTML preview', () => {
     expect(built.bodyBase64).toBeDefined()
     const rawBuf = Buffer.from(built.bodyBase64!, 'base64')
     expect(rawBuf.includes(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true)
+
+    // Byte-level round-trip preserves exact binary part bytes across tab switch & sibling field edits
+    const reparsedBin = parseMultipartBody(built.body, built.contentType, built.bodyBase64)
+    expect(reparsedBin).toHaveLength(2)
+    expect(reparsedBin[0]).toMatchObject({ name: 'title', value: 'hello' })
+    expect(reparsedBin[0].base64).toBeUndefined()
+    expect(reparsedBin[1].base64).toBe(Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64'))
+    const edited = buildMultipart([{ ...reparsedBin[0], value: 'updated' }, reparsedBin[1]], 'BOUND123')
+    expect(edited.bodyBase64).toBeDefined()
+    expect(Buffer.from(edited.bodyBase64!, 'base64').includes(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true)
 
     const textBuilt = buildMultipart([{ id: '1', name: 'k', value: 'v1' }], 'B2')
     expect(textBuilt.bodyBase64).toBeUndefined()

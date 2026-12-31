@@ -5,7 +5,7 @@ import { buildCookieHeader, buildQueryString, formatRawRequest, getHeader, getHe
 import { utf8Base64 } from '@shared/intercept'
 import { decodeJwt, looksLikeJwt } from '@shared/jwt'
 import { formatGraphqlBody, isGraphqlRequest, parseGraphqlBody } from '@shared/graphql'
-import { buildMultipart, extractBoundary, formatHexDump, parseMultipart, type MultipartPart } from '@shared/multipart'
+import { buildMultipart, extractBoundary, formatHexDump, parseMultipartBody, type MultipartPart } from '@shared/multipart'
 import { formatBytes } from '@shared/format'
 import { varsInRequest } from '@shared/env'
 import { useEnv } from '@/envStore'
@@ -177,7 +177,7 @@ export function RequestFields({
   const contentType = getHeader(value.headers, 'content-type')
   const notify = useUi((s) => s.notify)
   const isMultipart = /multipart\/form-data/i.test(contentType ?? '')
-  const [mpParts, setMpParts] = useState<MultipartPart[]>(() => (isMultipart ? parseMultipart(value.body, contentType) : []))
+  const [mpParts, setMpParts] = useState<MultipartPart[]>(() => (isMultipart ? parseMultipartBody(value.body, contentType, value.bodyBase64) : []))
   const mpLocalEditRef = useRef(false)
   const used = useMemo(() => varsInRequest(value), [value])
   const undefinedVars = used.filter((n) => !(n === 'oast' && oastConfigured) && !env.some((v) => v.enabled && v.name === n))
@@ -189,8 +189,14 @@ export function RequestFields({
       mpLocalEditRef.current = false
       return
     }
-    if (isMultipart) setMpParts(parseMultipart(value.body, contentType))
-  }, [resetKey, isMultipart, value.body, contentType])
+    if (isMultipart) setMpParts(parseMultipartBody(value.body, contentType, value.bodyBase64))
+    else setMpParts([])
+  }, [resetKey, isMultipart, value.body, value.bodyBase64, contentType])
+
+  useEffect(() => {
+    if (tab === 'graphql' && (!showGql || !gqlParsed)) setTab('body')
+    else if (tab === 'multipart' && !isMultipart && !mpLocalEditRef.current) setTab('body')
+  }, [resetKey, showGql, gqlParsed, isMultipart, tab])
 
   const commitMultipart = (nextParts: MultipartPart[]) => {
     mpLocalEditRef.current = true
