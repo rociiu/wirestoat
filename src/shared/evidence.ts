@@ -1,9 +1,14 @@
 import type { EvidenceSnapshot } from './types'
 import { formatRawRequest } from './http'
 
+function safeIso(ts: unknown): string {
+  const n = typeof ts === 'number' && Number.isFinite(ts) && Math.abs(ts) <= 8.64e15 ? ts : Date.now()
+  return new Date(n).toISOString()
+}
+
 /** A portable, readable rendering of an immutable snapshot. Binary bodies remain base64. */
 export function evidenceSnapshotText(s: EvidenceSnapshot): string {
-  const parts = [`Saved at: ${new Date(s.savedAt).toISOString()}`]
+  const parts = [`Saved at: ${safeIso(s.savedAt)}`]
   for (const error of s.unavailable) parts.push(`Incomplete evidence: ${error}`)
   if (s.request) {
     parts.push(formatRawRequest({ method: s.request.method, url: s.request.url, headers: s.request.headers, body: s.requestBody ?? s.request.postData ?? '' }))
@@ -23,7 +28,10 @@ export function evidenceSnapshotText(s: EvidenceSnapshot): string {
 }
 
 export function fencedEvidence(text: string): string {
-  const longest = Math.max(2, ...Array.from(text.matchAll(/`+/g), (m) => m[0].length))
+  let longest = 2
+  for (const m of text.matchAll(/`+/g)) {
+    if (m[0].length > longest) longest = m[0].length
+  }
   const fence = '`'.repeat(longest + 1)
   return `${fence}text\n${text}\n${fence}`
 }

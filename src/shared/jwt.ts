@@ -10,7 +10,7 @@ export interface DecodedJwt {
   notes: string[]
 }
 
-const JWT_RE = /^[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*$/
+const JWT_RE = /^[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]*$/
 
 export function looksLikeJwt(value: string): boolean {
   const v = value.trim()
@@ -20,7 +20,7 @@ export function looksLikeJwt(value: string): boolean {
 
 /** Extract the first JWT-looking token from arbitrary text (e.g. an Authorization header). */
 export function findJwt(text: string): string | null {
-  const m = text.match(/eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/)
+  const m = text.match(/eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]*/)
   return m ? m[0] : null
 }
 
@@ -119,15 +119,26 @@ export function decodeJwt(token: string, now = Date.now()): DecodedJwt {
       const v = claims[claim]
       if (typeof v === 'number' && Number.isFinite(v)) {
         const ms = v * 1000
-        times.push({ claim, iso: new Date(ms).toISOString(), relative: relativeTime(ms, now) })
-        if (claim === 'exp' && ms < now) notes.push('Token has expired')
-        if (claim === 'nbf' && ms > now) notes.push('Token is not valid yet (nbf in the future)')
+        if (Math.abs(ms) <= 8.64e15) {
+          times.push({ claim, iso: new Date(ms).toISOString(), relative: relativeTime(ms, now) })
+          if (claim === 'exp' && ms < now) notes.push('Token has expired')
+          if (claim === 'nbf' && ms > now) notes.push('Token is not valid yet (nbf in the future)')
+        } else {
+          notes.push(`Claim "${claim}" timestamp is out of range`)
+        }
       }
     }
   }
   const alg = (header.value as Record<string, unknown> | null)?.alg
   if (typeof alg === 'string' && alg.toLowerCase() === 'none') notes.push('alg is "none": the token is unsigned')
-  const sigBytes = parts[2] ? base64UrlDecode(parts[2]).length : 0
+  let sigBytes = 0
+  if (parts[2]) {
+    try {
+      sigBytes = base64UrlDecode(parts[2]).length
+    } catch {
+      notes.push('Signature is not valid base64url')
+    }
+  }
   return {
     header: header.value,
     payload: payload.value,

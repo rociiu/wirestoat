@@ -33,7 +33,7 @@ export function headersFromObject(obj: Record<string, string> | undefined): Head
   const out: Header[] = []
   if (!obj) return out
   for (const [k, v] of Object.entries(obj)) {
-    for (const line of String(v).split('\n')) out.push([k, line])
+    for (const line of String(v).split(/\r?\n/)) out.push([k, line])
   }
   return out
 }
@@ -62,7 +62,8 @@ function safeDecode(s: string): string {
 }
 
 function encodeParamComponent(s: string): string {
-  return encodeURIComponent(s).replace(/%7B%7B([^%]+?)%7D%7D/gi, '{{$1}}')
+  const parts = s.split(/(\{\{\s*[A-Za-z_][\w.-]*\s*\}\})/g)
+  return parts.map((p, idx) => (idx % 2 === 1 ? p : encodeURIComponent(p))).join('')
 }
 
 export function buildQueryString(params: Param[]): string {
@@ -95,10 +96,11 @@ export function paramsOf(url: string): Param[] {
 export function parseCookieHeader(value: string): Array<[string, string]> {
   return value
     .split(/;\s*/)
+    .map((p) => p.trim())
     .filter(Boolean)
     .map((part) => {
       const i = part.indexOf('=')
-      return i === -1 ? ([part, ''] as [string, string]) : ([part.slice(0, i), part.slice(i + 1)] as [string, string])
+      return i === -1 ? ([part.trim(), ''] as [string, string]) : ([part.slice(0, i).trim(), part.slice(i + 1).trim()] as [string, string])
     })
 }
 
@@ -114,15 +116,19 @@ export interface ParsedSetCookie {
 }
 
 export function parseSetCookie(raw: string): ParsedSetCookie {
-  const [pair, ...attrs] = raw.split(/;\s*/)
+  const [pairRaw = '', ...attrs] = raw.split(/;\s*/)
+  const pair = pairRaw.trim()
   const i = pair.indexOf('=')
   return {
-    name: i === -1 ? pair : pair.slice(0, i),
-    value: i === -1 ? '' : pair.slice(i + 1),
-    attributes: attrs.map((a) => {
-      const j = a.indexOf('=')
-      return (j === -1 ? [a, ''] : [a.slice(0, j), a.slice(j + 1)]) as [string, string]
-    }),
+    name: i === -1 ? pair : pair.slice(0, i).trim(),
+    value: i === -1 ? '' : pair.slice(i + 1).trim(),
+    attributes: attrs
+      .map((a) => a.trim())
+      .filter(Boolean)
+      .map((a) => {
+        const j = a.indexOf('=')
+        return (j === -1 ? [a, ''] : [a.slice(0, j).trim(), a.slice(j + 1).trim()]) as [string, string]
+      }),
     raw
   }
 }
@@ -196,7 +202,7 @@ export function parseRawRequest(
   } else if (opts?.keepBaseOrigin) {
     url = `${base.protocol}//${base.host}${target.startsWith('/') ? target : `/${target}`}`
   } else {
-    const host = getHeader(headers, 'host') ?? base.host
+    const host = getHeader(headers, 'host')?.trim() || base.host
     url = `${base.protocol}//${host}${target.startsWith('/') ? target : `/${target}`}`
   }
   // Preserve rawPath when the raw request target contains non-normalized sequences (e.g. /../ or raw escapes).
@@ -250,10 +256,24 @@ export function toCurl(req: ReplayRequestSnapshot): string {
   const lines = [`curl -i -s -g -X ${shqMethod(req.method)} ${shq(targetUrl)}`]
   if (req.options?.ignoreTlsErrors) lines[0] += ' -k'
   if (req.options?.followRedirects) lines[0] += ' -L'
+  const hasExplicitHost = req.headers.some(([k]) => k.toLowerCase() === 'host')
+  if (req.target && !hasExplicitHost) {
+    try {
+      const origHost = new URL(req.url).host
+      if (origHost) lines.push(`-H ${shq(`Host: ${origHost}`)}`)
+    } catch {
+      /* ignore */
+    }
+  }
   for (const [k, v] of req.headers) {
     const lower = k.toLowerCase()
     if (lower === 'content-length' || lower.startsWith(':')) continue
-    lines.push(`-H ${shq(`${k}: ${v}`)}`)
+    // In curl, `-H 'Name;'` transmits an empty header value whereas `-H 'Name: '` drops it.
+    lines.push(`-H ${shq(v === '' ? `${k};` : `${k}: ${v}`)}`)
+  }
+  if (req.bodyBase64) {
+    lines.push('--data-binary @-')
+    return `printf %s ${shq(req.bodyBase64)} | base64 -d | ${lines.join(' \\\n  ')}`
   }
   if (req.body) lines.push(`--data-raw ${shq(req.body)}`)
   return lines.join(' \\\n  ')

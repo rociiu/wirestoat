@@ -1,6 +1,7 @@
-import type { ReplayRequestSnapshot, ReplayResponseSnapshot, Extraction, SequenceStep, Sequence } from './types'
+import type { ReplayRequestSnapshot, ReplayResponseSnapshot, RequestTarget, TransportOptions, Extraction, SequenceStep, Sequence } from './types'
 import { buildCookieHeader, parseCookieHeader, setHeader } from './http'
 import { isPublicSuffixDomain } from './identity'
+import { varsIn } from './env'
 
 /** How many steps a sequence may hold, so a stray import can't launch a runaway chain. */
 export const MAX_STEPS = 50
@@ -20,18 +21,19 @@ function headerValue(response: ReplayResponseSnapshot, name: string): string | n
   return null
 }
 
-/** Extract a named cookie value from any `Set-Cookie` response header. */
+/** Extract a named cookie value from `Set-Cookie` response headers (last matching header wins per RFC 6265). */
 export function extractSetCookie(response: ReplayResponseSnapshot, name: string): string | null {
   const target = name.trim()
   if (!target) return null
+  let found: string | null = null
   for (const [k, v] of response.headers) {
     if (k.toLowerCase() !== 'set-cookie') continue
     const first = v.split(';')[0]?.trim() ?? ''
     const eq = first.indexOf('=')
     if (eq <= 0) continue
-    if (first.slice(0, eq).trim() === target) return first.slice(eq + 1).trim()
+    if (first.slice(0, eq).trim() === target) found = first.slice(eq + 1).trim()
   }
-  return null
+  return found
 }
 
 /** Simple per-run cookie jar keyed by `host` (host-only) or `.domain` (subdomain-scoped) -> `cookieName -> value`. */
@@ -238,11 +240,33 @@ export function extractValue(ex: Extraction, response: ReplayResponseSnapshot): 
 export function applyExtractions(step: SequenceStep, response: ReplayResponseSnapshot): Record<string, string> {
   const out: Record<string, string> = {}
   for (const ex of step.extractions) {
-    if (!ex.name.trim()) continue
+    const key = ex.name.trim()
+    if (!key || FORBIDDEN_JSON_KEYS.has(key)) continue
     const v = extractValue(ex, response)
-    if (v !== null) out[ex.name.trim()] = v
+    if (v !== null) out[key] = v
   }
   return out
+}
+
+function sanitizeStepTarget(raw: unknown): RequestTarget | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const t = raw as Record<string, unknown>
+  if ((t.protocol !== 'http:' && t.protocol !== 'https:') || typeof t.host !== 'string' || !t.host.trim()) return undefined
+  const port = typeof t.port === 'number' && Number.isInteger(t.port) && t.port >= 1 && t.port <= 65535 ? t.port : undefined
+  return { protocol: t.protocol, host: t.host.trim().slice(0, 255), ...(port !== undefined ? { port } : {}) }
+}
+
+function sanitizeStepOptions(raw: unknown): TransportOptions | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const o = raw as Record<string, unknown>
+  const out: TransportOptions = {}
+  if (typeof o.ignoreTlsErrors === 'boolean') out.ignoreTlsErrors = o.ignoreTlsErrors
+  if (typeof o.followRedirects === 'boolean') out.followRedirects = o.followRedirects
+  if (typeof o.maxRedirects === 'number' && Number.isInteger(o.maxRedirects) && o.maxRedirects >= 0 && o.maxRedirects <= 20) out.maxRedirects = o.maxRedirects
+  if (typeof o.http2 === 'boolean') out.http2 = o.http2
+  if (typeof o.timeoutMs === 'number' && Number.isFinite(o.timeoutMs) && o.timeoutMs > 0) out.timeoutMs = Math.min(300_000, Math.round(o.timeoutMs))
+  if (typeof o.rawWire === 'boolean') out.rawWire = o.rawWire
+  return Object.keys(out).length ? out : undefined
 }
 
 function sanitizeExtraction(v: unknown): Extraction | null {
@@ -257,22 +281,27 @@ export function sanitizeSteps(v: unknown): SequenceStep[] {
   if (!Array.isArray(v)) return []
   return v
     .filter((s) => s && typeof s === 'object' && (s as SequenceStep).request && typeof (s as SequenceStep).request === 'object')
-    .map((s: SequenceStep) => ({
-      id: typeof s.id === 'string' ? s.id : '',
-      name: typeof s.name === 'string' ? s.name.slice(0, 120) : 'Step',
-      request: {
-        method: typeof s.request.method === 'string' ? s.request.method : 'GET',
-        url: typeof s.request.url === 'string' ? s.request.url : '',
-        headers: Array.isArray(s.request.headers)
-          ? s.request.headers.filter((h): h is [string, string] => Array.isArray(h) && h.length === 2 && typeof h[0] === 'string' && typeof h[1] === 'string')
-          : [],
-        body: typeof s.request.body === 'string' ? s.request.body : '',
-        ...(typeof s.request.bodyBase64 === 'string' ? { bodyBase64: s.request.bodyBase64 } : {}),
-        ...(s.request.target && typeof s.request.target === 'object' ? { target: s.request.target } : {}),
-        ...(s.request.options && typeof s.request.options === 'object' ? { options: s.request.options } : {})
-      },
-      extractions: Array.isArray(s.extractions) ? s.extractions.map(sanitizeExtraction).filter((e): e is Extraction => !!e).slice(0, 20) : []
-    }))
+    .map((s: SequenceStep) => {
+      const target = sanitizeStepTarget(s.request.target)
+      const options = sanitizeStepOptions(s.request.options)
+      return {
+        id: typeof s.id === 'string' ? s.id : '',
+        name: typeof s.name === 'string' ? s.name.slice(0, 120) : 'Step',
+        request: {
+          method: typeof s.request.method === 'string' ? s.request.method : 'GET',
+          url: typeof s.request.url === 'string' ? s.request.url : '',
+          ...(typeof s.request.rawPath === 'string' ? { rawPath: s.request.rawPath } : {}),
+          headers: Array.isArray(s.request.headers)
+            ? s.request.headers.filter((h): h is [string, string] => Array.isArray(h) && h.length === 2 && typeof h[0] === 'string' && typeof h[1] === 'string')
+            : [],
+          body: typeof s.request.body === 'string' ? s.request.body : '',
+          ...(typeof s.request.bodyBase64 === 'string' ? { bodyBase64: s.request.bodyBase64 } : {}),
+          ...(target ? { target } : {}),
+          ...(options ? { options } : {})
+        },
+        extractions: Array.isArray(s.extractions) ? s.extractions.map(sanitizeExtraction).filter((e): e is Extraction => !!e).slice(0, 20) : []
+      }
+    })
     .slice(0, MAX_STEPS)
 }
 
@@ -280,11 +309,14 @@ export function sanitizeSteps(v: unknown): SequenceStep[] {
 export function unresolvedVars(seq: Pick<Sequence, 'steps'>, defined: Set<string>): string[] {
   const known = new Set(defined)
   const missing = new Set<string>()
-  const scan = (text: string) => {
-    for (const m of text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) if (!known.has(m[1])) missing.add(m[1])
+  const scan = (text: string | undefined) => {
+    if (!text) return
+    for (const name of varsIn(text)) if (!known.has(name)) missing.add(name)
   }
   for (const step of seq.steps) {
     scan(step.request.url)
+    scan(step.request.rawPath)
+    scan(step.request.target?.host)
     scan(step.request.method)
     scan(step.request.body)
     for (const [k, v] of step.request.headers) (scan(k), scan(v))

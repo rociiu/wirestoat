@@ -61,16 +61,38 @@ function filterReportFindings(findings: Finding[], includeClosed = true): Findin
   return sortFindingsBySeverity(list)
 }
 
+function safeIsoDate(ts: unknown): string {
+  const n = typeof ts === 'number' && Number.isFinite(ts) && Math.abs(ts) <= 8.64e15 ? ts : Date.now()
+  return new Date(n).toISOString()
+}
+
+function mdLine(s: string): string {
+  return s.replace(/[\r\n]+/g, ' ').trim()
+}
+
+function mdInlineCode(s: string): string {
+  const clean = mdLine(s)
+  let maxTicks = 0
+  for (const m of clean.matchAll(/`+/g)) if (m[0].length > maxTicks) maxTicks = m[0].length
+  const fence = '`'.repeat(maxTicks + 1)
+  const pad = clean.startsWith('`') || clean.endsWith('`') ? ' ' : ''
+  return `${fence}${pad}${clean}${pad}${fence}`
+}
+
+function safeMdRelFile(file: string): string {
+  return file.replace(/[\r\n()[\]<>\\]/g, '').replace(/^\.+\//, '')
+}
+
 /** A finding as structured Markdown ready for security reports or bug bounty submission. */
 export function findingToMarkdown(f: Finding, opts?: MarkdownExportOptions): string {
-  const lines = [`## ${f.title}`, '']
-  const meta: string[] = [`**Status:** ${f.status}`]
-  if (f.severity) meta.push(`**Severity:** ${f.severity}${f.cvssScore !== undefined ? ` (CVSS ${f.cvssScore.toFixed(1)})` : ''}`)
-  if (f.cwe) meta.push(`**CWE:** ${f.cwe}`)
-  if (f.asset) meta.push(`**Asset:** \`${f.asset}\``)
+  const lines = [`## ${mdLine(f.title)}`, '']
+  const meta: string[] = [`**Status:** ${mdLine(f.status)}`]
+  if (f.severity) meta.push(`**Severity:** ${mdLine(f.severity)}${typeof f.cvssScore === 'number' && Number.isFinite(f.cvssScore) ? ` (CVSS ${f.cvssScore.toFixed(1)})` : ''}`)
+  if (f.cwe) meta.push(`**CWE:** ${mdLine(f.cwe)}`)
+  if (f.asset) meta.push(`**Asset:** ${mdInlineCode(f.asset)}`)
   lines.push(meta.join(' · '))
-  if (f.cvssVector) lines.push(`**CVSS Vector:** \`${f.cvssVector}\``)
-  if (f.tags.length) lines.push(`**Tags:** ${f.tags.join(', ')}`)
+  if (f.cvssVector) lines.push(`**CVSS Vector:** ${mdInlineCode(f.cvssVector)}`)
+  if (f.tags.length) lines.push(`**Tags:** ${f.tags.map(mdLine).join(', ')}`)
 
   if (f.notes.trim()) {
     if (f.steps?.trim() || f.impact?.trim() || f.remediation?.trim()) lines.push('', '### Summary', '', f.notes.trim())
@@ -83,13 +105,13 @@ export function findingToMarkdown(f: Finding, opts?: MarkdownExportOptions): str
   if (f.evidence.length) {
     lines.push('', '### Evidence', '')
     for (const e of f.evidence) {
-      const where = e.kind === 'request' ? ` — ${e.url}` : ''
+      const where = e.kind === 'request' ? ` — ${mdLine(e.url)}` : ''
       if (e.kind === 'screenshot') {
         const file = opts?.screenshotFiles?.get(e.id)
         if (file) {
-          lines.push(`- **${KIND_LABEL[e.kind]}:** ${e.summary.replace(/\n+/g, ' ')} (${e.url})`, '', `![${e.summary.replace(/[\[\]\n]+/g, ' ')}](./${file})`, '')
+          lines.push(`- **${KIND_LABEL[e.kind]}:** ${e.summary.replace(/\n+/g, ' ')} (${mdLine(e.url)})`, '', `![${e.summary.replace(/[\[\]\r\n]+/g, ' ')}](./${safeMdRelFile(file)})`, '')
         } else {
-          lines.push(`- **${KIND_LABEL[e.kind]}:** ${e.summary.replace(/\n+/g, ' ')} (screenshot of ${e.url})`)
+          lines.push(`- **${KIND_LABEL[e.kind]}:** ${e.summary.replace(/\n+/g, ' ')} (screenshot of ${mdLine(e.url)})`)
         }
       } else {
         lines.push(`- **${KIND_LABEL[e.kind]}:** ${e.summary.replace(/\n+/g, ' ')}${where}`)
@@ -106,16 +128,20 @@ const mdCell = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').tri
 /** Full multi-finding engagement report in structured Markdown with severity summary table. */
 export function projectReportToMarkdown(findings: Finding[], opts: ProjectReportOptions): string {
   const ordered = filterReportFindings(findings, opts.includeClosed !== false)
-  const generated = new Date(opts.generatedAt ?? Date.now()).toISOString()
+  const generated = safeIsoDate(opts.generatedAt)
+  const doRedact = opts.redact !== false
   const counts: Record<string, number> = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, Unrated: 0 }
-  for (const f of ordered) counts[f.severity ?? 'Unrated']++
+  for (const f of ordered) {
+    const sev = f.severity && VALID_SEVERITIES.has(f.severity) ? f.severity : 'Unrated'
+    counts[sev]++
+  }
 
   const lines: string[] = [
-    `# Security Assessment Report — ${opts.projectName}`,
+    `# Security Assessment Report — ${mdLine(opts.projectName)}`,
     '',
     `**Generated:** ${generated} · **Findings:** ${ordered.length}`
   ]
-  if (opts.scopePatterns?.length) lines.push(`**Scope:** ${opts.scopePatterns.map((p) => `\`${p}\``).join(', ')}`)
+  if (opts.scopePatterns?.length) lines.push(`**Scope:** ${opts.scopePatterns.map((p) => mdInlineCode(p)).join(', ')}`)
   lines.push(
     '',
     '## Executive Summary',
@@ -131,7 +157,7 @@ export function projectReportToMarkdown(findings: Finding[], opts: ProjectReport
       '| # | Severity | CVSS | Status | CWE | Finding | Asset |',
       '|---:|---|---:|---|---|---|---|',
       ...ordered.map((f, idx) =>
-        `| ${idx + 1} | ${f.severity ?? 'Unrated'} | ${f.cvssScore !== undefined ? f.cvssScore.toFixed(1) : '—'} | ${mdCell(f.status)} | ${mdCell(f.cwe ?? '—')} | ${mdCell(f.title)} | ${f.asset ? `\`${mdCell(f.asset)}\`` : '—'} |`
+        `| ${idx + 1} | ${f.severity && VALID_SEVERITIES.has(f.severity) ? f.severity : 'Unrated'} | ${typeof f.cvssScore === 'number' && Number.isFinite(f.cvssScore) ? f.cvssScore.toFixed(1) : '—'} | ${mdCell(f.status)} | ${mdCell(f.cwe ?? '—')} | ${mdCell(f.title)} | ${f.asset ? mdInlineCode(mdCell(f.asset)) : '—'} |`
       ),
       '',
       '---',
@@ -147,7 +173,7 @@ export function projectReportToMarkdown(findings: Finding[], opts: ProjectReport
   }
 
   const raw = lines.join('\n').trimEnd() + '\n'
-  return opts.redact ? redactText(raw, opts.redactionOptions).text : raw
+  return doRedact ? redactText(raw, opts.redactionOptions).text : raw
 }
 
 function escapeHtml(s: string): string {
@@ -164,7 +190,7 @@ function safeDataImageUrl(url: string): string | null {
  */
 export function projectReportToHtml(findings: Finding[], opts: ProjectReportOptions): string {
   const ordered = filterReportFindings(findings, opts.includeClosed !== false)
-  const generated = new Date(opts.generatedAt ?? Date.now()).toISOString()
+  const generated = safeIsoDate(opts.generatedAt)
   const doRedact = opts.redact !== false
   const cleanText = (s: string) => (doRedact ? redactText(s, opts.redactionOptions).text : s)
   const counts: Record<string, number> = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, Unrated: 0 }

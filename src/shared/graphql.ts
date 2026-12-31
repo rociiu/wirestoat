@@ -41,6 +41,18 @@ fragment TypeRef on __Type {
       ofType {
         kind
         name
+        ofType {
+          kind
+          name
+          ofType {
+            kind
+            name
+            ofType {
+              kind
+              name
+            }
+          }
+        }
       }
     }
   }
@@ -84,16 +96,17 @@ export interface GraphqlSchemaSummary {
 }
 
 /** Format a nested GraphQL TypeRef into SDL syntax (e.g. `[ID!]!`). */
-export function formatTypeRef(ref: GqlTypeRef | null | undefined): string {
-  if (!ref) return 'String'
-  if (ref.kind === 'NON_NULL') return `${formatTypeRef(ref.ofType)}!`
-  if (ref.kind === 'LIST') return `[${formatTypeRef(ref.ofType)}]`
+export function formatTypeRef(ref: GqlTypeRef | null | undefined, depth = 0): string {
+  if (!ref || depth > 16) return 'String'
+  if (ref.kind === 'NON_NULL') return `${formatTypeRef(ref.ofType, depth + 1)}!`
+  if (ref.kind === 'LIST') return `[${formatTypeRef(ref.ofType, depth + 1)}]`
   return ref.name ?? 'String'
 }
 
 function unwrapTypeName(ref: GqlTypeRef | null | undefined): string | null {
   let cur = ref
-  while (cur) {
+  let depth = 0
+  while (cur && depth++ < 16) {
     if (cur.name) return cur.name
     cur = cur.ofType
   }
@@ -124,9 +137,10 @@ export function parseIntrospection(raw: unknown, url = ''): GraphqlSchemaSummary
   return { url, queryTypeName, mutationTypeName, subscriptionTypeName, queries, mutations, types: userTypes }
 }
 
-function sampleValueForType(ref: GqlTypeRef, typesByName: Map<string, GqlType>, depth = 0): unknown {
-  if (ref.kind === 'NON_NULL' && ref.ofType) return sampleValueForType(ref.ofType, typesByName, depth)
-  if (ref.kind === 'LIST' && ref.ofType) return [sampleValueForType(ref.ofType, typesByName, depth + 1)]
+function sampleValueForType(ref: GqlTypeRef | null | undefined, typesByName: Map<string, GqlType>, depth = 0, seen = new Set<string>()): unknown {
+  if (!ref || depth > 6) return ''
+  if (ref.kind === 'NON_NULL' && ref.ofType) return sampleValueForType(ref.ofType, typesByName, depth + 1, seen)
+  if (ref.kind === 'LIST' && ref.ofType) return [sampleValueForType(ref.ofType, typesByName, depth + 1, seen)]
   const name = ref.name ?? 'String'
   if (name === 'Int') return 1
   if (name === 'Float') return 1.0
@@ -134,23 +148,31 @@ function sampleValueForType(ref: GqlTypeRef, typesByName: Map<string, GqlType>, 
   if (name === 'ID') return '1'
   if (name === 'String') return 'example'
   const t = typesByName.get(name)
-  if (!t || depth > 2) return ''
+  if (!t || depth > 3 || seen.has(name)) return ''
   if (t.kind === 'ENUM') return t.enumValues?.[0]?.name ?? 'VALUE'
-  if (t.kind === 'INPUT_OBJECT' && t.inputFields) {
+  if (t.kind === 'INPUT_OBJECT' && Array.isArray(t.inputFields)) {
+    const nextSeen = new Set(seen)
+    nextSeen.add(name)
     const obj: Record<string, unknown> = {}
-    for (const f of t.inputFields.slice(0, 8)) obj[f.name] = sampleValueForType(f.type, typesByName, depth + 1)
+    for (const f of t.inputFields.slice(0, 8)) {
+      if (f && typeof f.name === 'string') obj[f.name] = sampleValueForType(f.type, typesByName, depth + 1, nextSeen)
+    }
     return obj
   }
   return ''
 }
 
-function selectionSet(ref: GqlTypeRef, typesByName: Map<string, GqlType>, depth = 0, seen = new Set<string>()): string {
+function selectionSet(ref: GqlTypeRef | null | undefined, typesByName: Map<string, GqlType>, depth = 0, seen = new Set<string>()): string {
   const name = unwrapTypeName(ref)
   if (!name) return ''
   const t = typesByName.get(name)
-  if (!t?.fields?.length) return ''
+  if (!t) return ''
   const indent = '  '.repeat(depth + 2)
   const close = '  '.repeat(depth + 1)
+  if (t.kind === 'UNION' || (t.kind === 'INTERFACE' && !t.fields?.length)) {
+    return ` {\n${indent}__typename\n${close}}`
+  }
+  if (!t.fields?.length) return ''
   if (depth > 2 || seen.has(name)) {
     return ` {\n${indent}__typename\n${close}}`
   }
@@ -190,15 +212,25 @@ export function buildSampleOperation(
   return { query, variables: JSON.stringify(varsObj, null, 2), operationName: opName }
 }
 
+function firstGraphqlObject(parsed: unknown): { query?: unknown; variables?: unknown; operationName?: unknown } | null {
+  if (!parsed || typeof parsed !== 'object') return null
+  if (Array.isArray(parsed)) {
+    const first = parsed.find((x) => x && typeof x === 'object' && typeof (x as { query?: unknown }).query === 'string')
+    return (first as { query?: unknown; variables?: unknown; operationName?: unknown } | undefined) ?? null
+  }
+  return parsed as { query?: unknown; variables?: unknown; operationName?: unknown }
+}
+
 /** True when a Repeater request appears to be a GraphQL JSON request (so the contextual GraphQL tab is shown). */
 export function isGraphqlRequest(req: Pick<ReplayRequestSnapshot, 'url' | 'headers' | 'body'>): boolean {
   if (/graphql/i.test(req.url)) return true
   const ct = getHeader(req.headers, 'content-type') ?? ''
   if (ct.includes('application/graphql')) return true
-  if (req.body.trim().startsWith('{')) {
+  const trimmed = req.body.trim()
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
-      const p = JSON.parse(req.body) as { query?: unknown }
-      if (typeof p.query === 'string' && /^\s*(query|mutation|subscription|\{)/.test(p.query)) return true
+      const p = firstGraphqlObject(JSON.parse(trimmed))
+      if (typeof p?.query === 'string' && /^\s*(#[^\n]*\n\s*)*(query|mutation|subscription|\{)/.test(p.query)) return true
     } catch {
       /* not json */
     }
@@ -208,7 +240,8 @@ export function isGraphqlRequest(req: Pick<ReplayRequestSnapshot, 'url' | 'heade
 
 export function parseGraphqlBody(body: string): { query: string; variables: string; operationName: string } {
   try {
-    const p = JSON.parse(body) as { query?: unknown; variables?: unknown; operationName?: unknown }
+    const p = firstGraphqlObject(JSON.parse(body))
+    if (!p) return { query: body, variables: '{}', operationName: '' }
     return {
       query: typeof p.query === 'string' ? p.query : '',
       variables: p.variables && typeof p.variables === 'object' ? JSON.stringify(p.variables, null, 2) : typeof p.variables === 'string' ? p.variables : '{}',

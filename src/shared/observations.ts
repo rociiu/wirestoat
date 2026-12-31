@@ -46,8 +46,12 @@ function checkCookies(r: NetworkRequest, res: Header[], emit: Emit): void {
     if (!raw.trim()) continue
     const c = parseSetCookie(raw)
     const attrs = new Map(c.attributes.map(([k, v]) => [k.toLowerCase(), v]))
-    // Deletions (empty value / expired) are not interesting.
-    if (!c.value || attrs.get('max-age') === '0') continue
+    // Deletions (empty value, non-positive Max-Age, or past Expires) are not interesting.
+    const maxAgeRaw = attrs.get('max-age')
+    const maxAgeNum = maxAgeRaw !== undefined && maxAgeRaw !== '' ? Number(maxAgeRaw) : NaN
+    const expiresRaw = attrs.get('expires')
+    const expiresMs = expiresRaw ? Date.parse(expiresRaw) : NaN
+    if (!c.value || (Number.isFinite(maxAgeNum) && maxAgeNum <= 0) || (!Number.isNaN(expiresMs) && expiresMs <= Date.now())) continue
     const sensitive = SENSITIVE_COOKIE.test(c.name)
     const subject = c.name
     if (isHttps(r) && !attrs.has('secure'))
@@ -73,16 +77,17 @@ function checkCookies(r: NetworkRequest, res: Header[], emit: Emit): void {
 
 function checkDocumentHeaders(r: NetworkRequest, res: Header[], emit: Emit): void {
   const missing: string[] = []
-  const csp = getHeader(res, 'content-security-policy')
+  const cspHeaders = getHeaders(res, 'content-security-policy').filter((v) => v.trim())
+  const csp = cspHeaders.join('; ')
   if (!csp) missing.push('Content-Security-Policy')
   if (isHttps(r) && !getHeader(res, 'strict-transport-security')) missing.push('Strict-Transport-Security')
   if (getHeader(res, 'x-content-type-options')?.toLowerCase() !== 'nosniff') missing.push('X-Content-Type-Options: nosniff')
   if (!getHeader(res, 'referrer-policy')) missing.push('Referrer-Policy')
-  if (!csp?.includes('frame-ancestors') && !getHeader(res, 'x-frame-options')) missing.push('frame protection (X-Frame-Options / frame-ancestors)')
+  if (!/\bframe-ancestors\b/i.test(csp) && !getHeader(res, 'x-frame-options')) missing.push('frame protection (X-Frame-Options / frame-ancestors)')
   if (missing.length)
     emit({ key: 'doc-headers', category: 'Headers', level: 'info', title: 'Pages without common security headers', detail: `Missing: ${missing.join(', ')}.` }, r)
-  if (csp && /'unsafe-inline'|'unsafe-eval'|(^|\s)\*(\s|;|$)/.test(csp))
-    emit({ key: 'csp-weak', category: 'Headers', level: 'notice', title: 'Permissive Content-Security-Policy', detail: `The policy allows ${[/'unsafe-inline'/.test(csp) && "'unsafe-inline'", /'unsafe-eval'/.test(csp) && "'unsafe-eval'", /(^|\s)\*(\s|;|$)/.test(csp) && 'wildcard sources'].filter(Boolean).join(', ')}.` }, r)
+  if (csp && /'unsafe-inline'|'unsafe-eval'|(^|\s)\*(\s|;|$)/i.test(csp))
+    emit({ key: 'csp-weak', category: 'Headers', level: 'notice', title: 'Permissive Content-Security-Policy', detail: `The policy allows ${[/'unsafe-inline'/i.test(csp) && "'unsafe-inline'", /'unsafe-eval'/i.test(csp) && "'unsafe-eval'", /(^|\s)\*(\s|;|$)/.test(csp) && 'wildcard sources'].filter(Boolean).join(', ')}.` }, r)
 }
 
 function safeOriginHost(origin: string): string | null {
@@ -179,6 +184,9 @@ function checkBountyLeads(r: NetworkRequest, res: Header[], emit: Emit, body?: s
   if (r.query) {
     const params = new URLSearchParams(r.query)
     const interesting: string[] = []
+    const mime = (r.response?.mimeType || '').toLowerCase()
+    const checkReflection = !!body && !!r.response && r.response.status < 400 && (mime.includes('html') || mime.includes('javascript') || mime.includes('xml'))
+    const bodyPreview = checkReflection ? body.slice(0, 128 * 1024) : ''
     for (const [k, v] of params.entries()) {
       if (REDIRECT_PARAM_RE.test(k) && (/^(https?:)?\/\//i.test(v) || v.startsWith('/'))) {
         emit(
@@ -196,21 +204,18 @@ function checkBountyLeads(r: NetworkRequest, res: Header[], emit: Emit, body?: s
       if (INTERESTING_PARAM_RE.test(k)) interesting.push(k)
 
       // 2. Reflected query input in HTML / text response body
-      if (body && r.response && r.response.status < 400 && v.length >= 5 && v.length <= 120 && /[a-zA-Z]/.test(v) && !/^(true|false|null|undefined|https?)$/i.test(v)) {
-        const mime = (r.response.mimeType || '').toLowerCase()
-        if ((mime.includes('html') || mime.includes('javascript') || mime.includes('xml')) && body.slice(0, 128 * 1024).includes(v)) {
-          emit(
-            {
-              key: `reflected:${k.toLowerCase()}`,
-              category: 'Parameters',
-              level: 'notice',
-              tier: 'lead',
-              title: `Query parameter “${k}” reflected in response`,
-              detail: `Value of “${k}” appears verbatim in ${r.response.mimeType || 'response'} on ${r.path}. Check output encoding.`
-            },
-            r
-          )
-        }
+      if (checkReflection && v.length >= 5 && v.length <= 120 && /[a-zA-Z]/.test(v) && !/^(true|false|null|undefined|https?)$/i.test(v) && bodyPreview.includes(v)) {
+        emit(
+          {
+            key: `reflected:${k.toLowerCase()}`,
+            category: 'Parameters',
+            level: 'notice',
+            tier: 'lead',
+            title: `Query parameter “${k}” reflected in response`,
+            detail: `Value of “${k}” appears verbatim in ${r.response!.mimeType || 'response'} on ${r.path}. Check output encoding.`
+          },
+          r
+        )
       }
     }
     if (interesting.length) {
