@@ -137,6 +137,15 @@ describe('Open-source security hardening', () => {
     const textareaBypass = sandboxHtmlPreview('<!DOCTYPE html><textarea><head></textarea><script>alert(1)</script>')
     expect(textareaBypass.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(textareaBypass.indexOf('<textarea>'))
     expect(textareaBypass.toLowerCase().match(/<!doctype/g)).toHaveLength(1)
+
+    const metaRefresh = sandboxHtmlPreview(
+      '<meta http-equiv="refresh" content="0;url=https://evil.test/exfil"><META HTTP-EQUIV=Refresh CONTENT="1;url=https://evil2.test"><base href="https://evil.test/"><p>ok</p>'
+    )
+    expect(metaRefresh).not.toMatch(/http-equiv\s*=\s*["']?refresh/i)
+    expect(metaRefresh).not.toMatch(/<base\b/i)
+    expect(metaRefresh).toContain("frame-src 'none'")
+    expect(metaRefresh).toContain("base-uri 'none'")
+    expect(metaRefresh).toContain('<p>ok</p>')
   })
 
   it('caps DomMonitor payload size and throttles rapid binding bursts', () => {

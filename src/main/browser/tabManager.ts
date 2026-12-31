@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Bounds } from '@shared/ipc'
 import type { BrowserAuthPrompt, BrowserSession, BrowserTab } from '@shared/types'
 import { normalizeAddress } from '@shared/url'
-import { partitionFor, prepareSession } from './security'
+import { isAllowedPageNavigation, isHttpUrl, partitionFor, prepareSession } from './security'
 
 export interface ManagedTab {
   id: string
@@ -473,7 +473,13 @@ export class TabManager {
       childWin.webContents.setWindowOpenHandler(popupHandler)
       childWin.webContents.on('did-create-window', wirePopup)
       childWin.webContents.on('will-navigate', (e, url) => {
-        if (url !== 'about:blank' && !/^https?:\/\//i.test(url)) e.preventDefault()
+        if (!isAllowedPageNavigation(url, { allowBlank: true })) e.preventDefault()
+      })
+      childWin.webContents.on('will-frame-navigate', (details) => {
+        if (!isAllowedPageNavigation(details.url, { allowBlank: true, allowSrcdoc: true })) details.preventDefault()
+      })
+      childWin.webContents.on('will-redirect', (details) => {
+        if (!isHttpUrl(details.url)) details.preventDefault()
       })
       childWin.webContents.on('certificate-error', (e, url, error, _cert, callback) => {
         let host = ''
@@ -517,6 +523,17 @@ export class TabManager {
 
     wc.setWindowOpenHandler(popupHandler)
     wc.on('did-create-window', wirePopup)
+    wc.on('will-navigate', (e, url) => {
+      if (!isAllowedPageNavigation(url, { allowBlank: true, allowErrorDataPage: !!tab.failedUrl })) e.preventDefault()
+    })
+    wc.on('will-frame-navigate', (details) => {
+      if (!isAllowedPageNavigation(details.url, { allowBlank: true, allowSrcdoc: true, allowErrorDataPage: details.isMainFrame && !!tab.failedUrl })) {
+        details.preventDefault()
+      }
+    })
+    wc.on('will-redirect', (details) => {
+      if (!isHttpUrl(details.url)) details.preventDefault()
+    })
 
     wc.on('did-start-loading', () => {
       s.loading = true

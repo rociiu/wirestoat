@@ -62,3 +62,42 @@ export function resolveDevRendererUrl(isPackaged: boolean, rawUrl: string | unde
     return null
   }
 }
+
+/** True only for http:// or https:// URLs. */
+export function isHttpUrl(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'http:' || u.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/** Allow-list for inspected tab / popup navigations (blocks file:, chrome:, and OS protocol launchers). */
+export function isAllowedPageNavigation(
+  url: string,
+  opts?: { allowBlank?: boolean; allowSrcdoc?: boolean; allowErrorDataPage?: boolean }
+): boolean {
+  if (opts?.allowBlank && url === 'about:blank') return true
+  if (opts?.allowSrcdoc && url === 'about:srcdoc') return true
+  if (opts?.allowErrorDataPage && url.startsWith('data:text/html')) return true
+  return isHttpUrl(url)
+}
+
+/** Allow-list for network requests originating from the privileged shell UI session. */
+export function isAllowedShellRequestUrl(url: string, devRendererUrl: string | null): boolean {
+  try {
+    const u = new URL(url)
+    if (u.protocol === 'file:' || u.protocol === 'devtools:' || u.protocol === 'data:' || u.protocol === 'blob:') {
+      return true
+    }
+    if (devRendererUrl) {
+      const dev = new URL(devRendererUrl)
+      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.origin === dev.origin) return true
+      if ((u.protocol === 'ws:' || u.protocol === 'wss:') && u.host === dev.host) return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}

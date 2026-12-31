@@ -18,7 +18,7 @@ import { sanitizeNetworkSettings } from '../src/shared/importExport'
 import { WirestoatDb } from '../src/main/db/database'
 import { loadClientTlsFromSettings } from '../src/main/replay/httpClient'
 import { TabManager } from '../src/main/browser/tabManager'
-import { resolveDevRendererUrl } from '../src/main/browser/security'
+import { isAllowedPageNavigation, isAllowedShellRequestUrl, resolveDevRendererUrl } from '../src/main/browser/security'
 import { Controller } from '../src/main/controller'
 import { CH } from '../src/shared/ipc'
 
@@ -218,5 +218,20 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
     expect(resolveDevRendererUrl(false, 'file:///etc/passwd')).toBeNull()
     expect(resolveDevRendererUrl(false, 'http://localhost:5173')).toBe('http://localhost:5173/')
     expect(resolveDevRendererUrl(false, 'http://127.0.0.1:5173/index.html')).toBe('http://127.0.0.1:5173/index.html')
+
+    // Navigation & shell request allow-lists
+    expect(isAllowedPageNavigation('https://target.test/a')).toBe(true)
+    expect(isAllowedPageNavigation('about:blank', { allowBlank: true })).toBe(true)
+    expect(isAllowedPageNavigation('file:///etc/passwd')).toBe(false)
+    expect(isAllowedPageNavigation('javascript:alert(1)')).toBe(false)
+    expect(isAllowedPageNavigation('custom-scheme://launch')).toBe(false)
+    expect(isAllowedPageNavigation('data:text/html,<h1>err</h1>', { allowErrorDataPage: false })).toBe(false)
+    expect(isAllowedPageNavigation('data:text/html,<h1>err</h1>', { allowErrorDataPage: true })).toBe(true)
+
+    expect(isAllowedShellRequestUrl('file:///app/out/renderer/index.html', null)).toBe(true)
+    expect(isAllowedShellRequestUrl('https://attacker.example/beacon', null)).toBe(false)
+    expect(isAllowedShellRequestUrl('https://attacker.example/beacon', 'http://localhost:5173/')).toBe(false)
+    expect(isAllowedShellRequestUrl('http://localhost:5173/src/main.tsx', 'http://localhost:5173/')).toBe(true)
+    expect(isAllowedShellRequestUrl('ws://localhost:5173/', 'http://localhost:5173/')).toBe(true)
   })
 })

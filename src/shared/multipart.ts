@@ -179,12 +179,16 @@ export function formatHexDump(
 
 /**
  * Wrap untrusted HTML with an offline-only CSP meta tag for rendering inside `<iframe sandbox="">`.
- * Scripts, forms, popups, same-origin access, and external network fetches are all disabled.
+ * Scripts, forms, popups, same-origin access, meta-refresh redirects, and external network fetches are disabled.
  * Emits the CSP `<meta>` ahead of all untrusted bytes so HTML comments (`<!--<head>-->`) or raw-text
  * tags cannot trap or suppress the policy.
  */
 export function sandboxHtmlPreview(html: string): string {
-  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">`
-  const body = html.replace(/^\uFEFF?\s*<!doctype[^>]*>/i, '')
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; base-uri 'none'; form-action 'none';">`
+  // Neutralize <meta http-equiv="refresh"> and <base> tags, which CSP default-src does not block on self-navigation.
+  const body = html
+    .replace(/^\uFEFF?\s*<!doctype[^>]*>/i, '')
+    .replace(/<meta\b[^>]*http-equiv\s*=\s*(?:"[^"]*refresh[^"]*"|'[^']*refresh[^']*'|[^\s>]*refresh[^\s>]*)[^>]*>/gi, '')
+    .replace(/<base\b[^>]*>/gi, '')
   return `<!doctype html><meta charset="utf-8">${cspMeta}${body}`
 }

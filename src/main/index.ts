@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import { Controller } from './controller'
-import { resolveDevRendererUrl } from './browser/security'
+import { isAllowedShellRequestUrl, isHttpUrl, resolveDevRendererUrl } from './browser/security'
 import { WirestoatDb } from './db/database'
 import { registerIpc } from './ipc'
 import { installMenu } from './menu'
@@ -101,14 +101,39 @@ function createWindow(): void {
     saveWindowState(statePath, lastNormalBounds)
   })
 
-  // The privileged UI never navigates and never opens windows.
+  const devRendererUrl = resolveDevRendererUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL)
+
+  // The privileged UI never navigates, never opens windows, and never makes outbound network requests.
   ui.webContents.on('will-navigate', (e, url) => {
     if (url !== ui.webContents.getURL()) e.preventDefault()
   })
+  ui.webContents.on('will-frame-navigate', (details) => {
+    if (details.url !== 'about:blank' && details.url !== 'about:srcdoc' && details.url !== ui.webContents.getURL()) {
+      details.preventDefault()
+    }
+  })
+  ui.webContents.on('will-redirect', (details) => {
+    details.preventDefault()
+  })
   ui.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) void shell.openExternal(url)
+    if (isHttpUrl(url)) void shell.openExternal(url).catch(() => {})
     return { action: 'deny' }
   })
+  ui.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: !isAllowedShellRequestUrl(details.url, devRendererUrl) })
+  })
+  if (devRendererUrl) {
+    const devOrigin = new URL(devRendererUrl).origin
+    ui.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+      const headers = { ...(details.responseHeaders ?? {}) }
+      if (details.url.startsWith(devOrigin)) {
+        headers['Content-Security-Policy'] = [
+          "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; frame-src 'none'; base-uri 'none'; form-action 'none'"
+        ]
+      }
+      callback({ responseHeaders: headers })
+    })
+  }
 
   const db = new WirestoatDb(join(app.getPath('userData'), 'wirestoat.db'))
   controller = new Controller(db, ui, undefined, join(app.getPath('userData'), 'ca'))
@@ -150,7 +175,6 @@ function createWindow(): void {
     if (process.env.WIRESTOAT_START_URL && c.tabs.activeTabId) c.tabs.navigate(c.tabs.activeTabId, process.env.WIRESTOAT_START_URL)
   })
 
-  const devRendererUrl = resolveDevRendererUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL)
   const loadShell = () => (devRendererUrl ? ui.loadURL(devRendererUrl) : ui.loadFile(join(__dirname, '../renderer/index.html')))
 
   ui.webContents.on('render-process-gone', () => {
@@ -184,6 +208,11 @@ function createWindow(): void {
 }
 
 if (hasLock) {
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-attach-webview', (event) => {
+      event.preventDefault()
+    })
+  })
   app.whenReady().then(() => {
     if (process.platform === 'darwin') {
       if (devIcon) app.dock?.setIcon(devIcon)
