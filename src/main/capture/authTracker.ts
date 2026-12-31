@@ -8,14 +8,38 @@ import { authHeadersOf, type SeenAuth } from '@shared/identity'
  */
 export class AuthTracker {
   private seen = new Map<string, Map<string, SeenAuth>>()
+  /** Per-(session, origin, lowercase header name) latest timestamp so out-of-order requests with distinct auth headers do not drop each other. */
+  private headerUpdatedAt = new Map<string, Map<string, Map<string, number>>>()
 
   constructor(
     private persist: (sessionId: string, host: string, changed: Header[], at: number) => void,
     private customHeaders: () => string[] = () => []
   ) {}
 
+  private headerTimesFor(sessionId: string, origin: string): Map<string, number> {
+    let bySession = this.headerUpdatedAt.get(sessionId)
+    if (!bySession) this.headerUpdatedAt.set(sessionId, (bySession = new Map()))
+    let byOrigin = bySession.get(origin)
+    if (!byOrigin) bySession.set(origin, (byOrigin = new Map()))
+    return byOrigin
+  }
+
   reset(data: Map<string, SeenAuth[]>): void {
-    this.seen = new Map([...data].map(([sid, recs]) => [sid, new Map(recs.map((r) => [r.host, { ...r, headers: r.headers.map(([k, v]): Header => [k.toLowerCase(), v]) }]))]))
+    this.seen = new Map()
+    this.headerUpdatedAt = new Map()
+    for (const [sid, recs] of data) {
+      const originMap = new Map<string, SeenAuth>()
+      const tsByOrigin = new Map<string, Map<string, number>>()
+      for (const r of recs) {
+        const lowerHeaders = r.headers.map(([k, v]): Header => [k.toLowerCase(), v])
+        originMap.set(r.host, { ...r, headers: lowerHeaders })
+        const hdrTs = new Map<string, number>()
+        for (const [k] of lowerHeaders) hdrTs.set(k, r.updatedAt)
+        tsByOrigin.set(r.host, hdrTs)
+      }
+      this.seen.set(sid, originMap)
+      this.headerUpdatedAt.set(sid, tsByOrigin)
+    }
   }
 
   observe(req: Pick<NetworkRequest, 'sessionId' | 'host' | 'headers' | 'timestamp'> & { url?: string }): void {
@@ -33,18 +57,23 @@ export class AuthTracker {
     if (!bySession) this.seen.set(req.sessionId, (bySession = new Map()))
     let rec = bySession.get(origin)
     if (!rec) bySession.set(origin, (rec = { host: origin, headers: [], updatedAt: 0 }))
-    if (req.timestamp < rec.updatedAt) return
+    const hdrTimes = this.headerTimesFor(req.sessionId, origin)
     const changed: Header[] = []
     for (const [k, v] of auth) {
       const name = k.toLowerCase()
+      const prevTs = hdrTimes.get(name) ?? -Infinity
+      if (req.timestamp < prevTs) continue
+      hdrTimes.set(name, req.timestamp)
       const cur = rec.headers.find(([n]) => n === name)
       if (cur?.[1] === v) continue
       if (cur) cur[1] = v
       else rec.headers.push([name, v])
       changed.push([name, v])
     }
-    rec.updatedAt = Math.max(rec.updatedAt, req.timestamp)
-    if (changed.length) this.persist(req.sessionId, origin, changed, rec.updatedAt)
+    if (changed.length) {
+      rec.updatedAt = Math.max(rec.updatedAt, req.timestamp)
+      this.persist(req.sessionId, origin, changed, rec.updatedAt)
+    }
   }
 
   records(sessionId: string): SeenAuth[] {
@@ -60,6 +89,8 @@ export class AuthTracker {
     if (!bySession) this.seen.set(sessionId, (bySession = new Map()))
     let rec = bySession.get(cleanOrigin)
     if (!rec) bySession.set(cleanOrigin, (rec = { host: cleanOrigin, headers: [], updatedAt: at }))
+    const hdrTimes = this.headerTimesFor(sessionId, cleanOrigin)
+    hdrTimes.set(cleanName, Math.max(hdrTimes.get(cleanName) ?? 0, at))
     const cur = rec.headers.find(([n]) => n === cleanName)
     if (cur) cur[1] = value
     else rec.headers.push([cleanName, value])
@@ -73,14 +104,20 @@ export class AuthTracker {
     const cleanOrigin = origin.trim().replace(/\/+$/, '').toLowerCase()
     const bySession = this.seen.get(sessionId)
     if (!bySession) return []
+    const byOriginTs = this.headerUpdatedAt.get(sessionId)
     if (!name) {
       bySession.delete(cleanOrigin)
+      byOriginTs?.delete(cleanOrigin)
     } else {
       const rec = bySession.get(cleanOrigin)
       if (rec) {
         const lower = name.trim().toLowerCase()
         rec.headers = rec.headers.filter(([n]) => n !== lower)
-        if (!rec.headers.length) bySession.delete(cleanOrigin)
+        byOriginTs?.get(cleanOrigin)?.delete(lower)
+        if (!rec.headers.length) {
+          bySession.delete(cleanOrigin)
+          byOriginTs?.delete(cleanOrigin)
+        }
       }
     }
     return this.records(sessionId)
@@ -88,5 +125,6 @@ export class AuthTracker {
 
   forget(sessionId: string): void {
     this.seen.delete(sessionId)
+    this.headerUpdatedAt.delete(sessionId)
   }
 }

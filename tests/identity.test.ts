@@ -123,6 +123,29 @@ describe('seen headers', () => {
     t.forget('s1')
     expect(t.records('s1')).toEqual([])
   })
+
+  it('tracks timestamps per header so out-of-order concurrent requests do not drop distinct auth headers', () => {
+    const t = new AuthTracker(() => {})
+    t.observe({
+      sessionId: 's1',
+      host: 'api.example.com',
+      url: 'https://api.example.com/csrf',
+      headers: [['X-CSRF-Token', 'csrf-new']],
+      timestamp: 1005
+    })
+    t.observe({
+      sessionId: 's1',
+      host: 'api.example.com',
+      url: 'https://api.example.com/profile',
+      headers: [['Authorization', 'Bearer jwt-from-1000'], ['X-CSRF-Token', 'csrf-stale']],
+      timestamp: 1000
+    })
+    const rec = pickSeenHeaders(t.records('s1'), 'https://api.example.com')
+    expect(rec?.headers).toEqual([
+      ['x-csrf-token', 'csrf-new'],
+      ['authorization', 'Bearer jwt-from-1000']
+    ])
+  })
 })
 
 describe('identityMatrix', () => {

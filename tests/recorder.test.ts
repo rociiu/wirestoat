@@ -132,6 +132,71 @@ describe('NetworkRecorder', () => {
     r2.handle('Network.requestWillBeSent', willBeSent('1', 'https://example.com/api/cart'))
     expect([...r2.records.values()][0].initiator.dom?.selector).toBe('#add-to-cart')
   })
+
+  it('updates request and response headers on 401 auth retries and 103 Early Hints', () => {
+    // 401 retry on same requestId
+    rec.handle('Network.requestWillBeSent', willBeSent('auth1', 'https://example.com/protected'))
+    rec.handle('Network.requestWillBeSentExtraInfo', { requestId: 'auth1', headers: { Accept: '*/*' } })
+    rec.handle('Network.responseReceivedExtraInfo', { requestId: 'auth1', statusCode: 401, headers: { 'www-authenticate': 'Basic realm="x"' } })
+    rec.handle('Network.requestWillBeSentExtraInfo', { requestId: 'auth1', headers: { Authorization: 'Basic dXNlcjpwYXNz' } })
+    rec.handle('Network.responseReceivedExtraInfo', { requestId: 'auth1', statusCode: 200, headers: { 'set-cookie': 'sid=ok' } })
+    rec.handle('Network.responseReceived', { requestId: 'auth1', response: { status: 200, headers: {}, mimeType: 'application/json' } })
+    const rAuth = [...rec.records.values()][0]
+    expect(rAuth.headers).toEqual([['Authorization', 'Basic dXNlcjpwYXNz']])
+    expect(rAuth.response!.headers).toEqual([['set-cookie', 'sid=ok']])
+
+    // 103 Early Hints followed by 200
+    rec.handle('Network.requestWillBeSent', willBeSent('eh1', 'https://example.com/page'))
+    rec.handle('Network.responseReceivedExtraInfo', { requestId: 'eh1', statusCode: 103, headers: { link: '</app.css>; rel=preload' } })
+    rec.handle('Network.responseReceivedExtraInfo', { requestId: 'eh1', statusCode: 200, headers: { 'content-type': 'text/html', 'x-final': 'yes' } })
+    rec.handle('Network.responseReceived', { requestId: 'eh1', response: { status: 200, headers: {}, mimeType: 'text/html' } })
+    const rHints = [...rec.records.values()][1]
+    expect(rHints.response!.headers).toEqual([['content-type', 'text/html'], ['x-final', 'yes']])
+  })
+
+  it('preserves early Hop-2 responseExtra when Hop-1 already has responseExtra, handles requestId reuse, non-http redirects, and requestServedFromCache', () => {
+    // 1. Early Hop-2 responseExtra preserved when Hop-1 already has responseExtra
+    rec.handle('Network.requestWillBeSent', willBeSent('redir1', 'https://example.com/a'))
+    rec.handle('Network.requestWillBeSentExtraInfo', { requestId: 'redir1', headers: { Cookie: 'a=1' } })
+    rec.handle('Network.responseReceivedExtraInfo', { requestId: 'redir1', statusCode: 302, headers: { location: 'https://example.com/b' } })
+    // Hop-2 extras arrive before Hop-2 requestWillBeSent
+    rec.handle('Network.requestWillBeSentExtraInfo', { requestId: 'redir1', headers: { Cookie: 'b=2' } })
+    rec.handle('Network.responseReceivedExtraInfo', { requestId: 'redir1', statusCode: 200, headers: { 'x-hop2': 'kept' } })
+    rec.handle('Network.requestWillBeSent', {
+      ...willBeSent('redir1', 'https://example.com/b', { timestamp: 101 }),
+      redirectResponse: { status: 302, statusText: 'Found', headers: { location: 'https://example.com/b' }, mimeType: '' }
+    })
+    rec.handle('Network.responseReceived', { requestId: 'redir1', response: { status: 200, headers: {}, mimeType: 'text/plain' } })
+    const [hop1, hop2] = [...rec.records.values()]
+    expect(hop1.response!.headers).toEqual([['location', 'https://example.com/b']])
+    expect(hop2.headers).toEqual([['Cookie', 'b=2']])
+    expect(hop2.response!.headers).toEqual([['x-hop2', 'kept']])
+
+    // 2. Non-redirect requestId reuse replaces the chain instead of attaching ExtraInfo to stale hops
+    rec.handle('Network.requestWillBeSent', willBeSent('reuse', 'https://example.com/first'))
+    rec.handle('Network.requestWillBeSent', willBeSent('reuse', 'https://example.com/second'))
+    rec.handle('Network.requestWillBeSentExtraInfo', { requestId: 'reuse', headers: { Authorization: 'Bearer second' } })
+    const reuseRecs = [...rec.records.values()].filter((r) => r.cdpId === 'reuse')
+    expect(reuseRecs[0].headers).not.toContainEqual(['Authorization', 'Bearer second'])
+    expect(reuseRecs[1].headers).toEqual([['Authorization', 'Bearer second']])
+
+    // 3. Redirect to non-captured scheme still finalizes Hop 1
+    rec.handle('Network.requestWillBeSent', willBeSent('nonhttp', 'https://example.com/to-data'))
+    rec.handle('Network.requestWillBeSent', {
+      ...willBeSent('nonhttp', 'data:text/plain,hello', { timestamp: 102 }),
+      redirectResponse: { status: 302, statusText: 'Found', headers: { location: 'data:text/plain,hello' }, mimeType: '' }
+    })
+    const nonHttpHop = [...rec.records.values()].find((r) => r.cdpId === 'nonhttp')!
+    expect(nonHttpHop.finished).toBe(true)
+    expect(nonHttpHop.response?.status).toBe(302)
+
+    // 4. requestServedFromCache arriving before responseReceived sets fromCache = true
+    rec.handle('Network.requestWillBeSent', willBeSent('cached', 'https://example.com/app.js'))
+    rec.handle('Network.requestServedFromCache', { requestId: 'cached' })
+    rec.handle('Network.responseReceived', { requestId: 'cached', response: { status: 200, headers: {}, mimeType: 'application/javascript' } })
+    const cachedRec = [...rec.records.values()].find((r) => r.cdpId === 'cached')!
+    expect(cachedRec.response?.fromCache).toBe(true)
+  })
 })
 
 describe('NetworkRecorder memory bounds', () => {

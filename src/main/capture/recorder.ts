@@ -38,7 +38,21 @@ interface Hop {
   rawTiming?: RawTiming
   requestExtraReceived?: boolean
   responseExtra?: Header[]
+  responseExtraStatus?: number
+  servedFromCache?: boolean
   extraExpected?: boolean
+}
+
+function isRedirectExtra(hop: Hop): boolean {
+  if (typeof hop.responseExtraStatus === 'number') {
+    return hop.responseExtraStatus >= 300 && hop.responseExtraStatus < 400
+  }
+  return !!hop.responseExtra?.some(([k]) => k.toLowerCase() === 'location')
+}
+
+function isInterimOrAuthExtra(status?: number): boolean {
+  if (typeof status !== 'number') return false
+  return status < 200 || status === 401 || status === 407
 }
 
 interface Extra {
@@ -130,7 +144,10 @@ export class NetworkRecorder {
         return this.onData(p)
       case 'Network.requestServedFromCache': {
         const hop = this.hops.get(p.requestId)
-        if (hop) this.touch(hop, (r) => void (r.response ? (r.response.fromCache = true) : undefined))
+        if (hop) {
+          hop.servedFromCache = true
+          if (hop.req.response) this.touch(hop, (r) => { r.response!.fromCache = true })
+        }
         return
       }
       case 'Network.loadingFinished':
@@ -190,7 +207,12 @@ export class NetworkRecorder {
     this.emit(hop.req)
   }
 
-  private create(cdpId: string, base: Partial<NetworkRequest> & { url: string; method: string }, t0: number): Hop {
+  private create(
+    cdpId: string,
+    base: Partial<NetworkRequest> & { url: string; method: string },
+    t0: number,
+    isRedirect = false
+  ): Hop {
     const parts = splitUrl(base.url)
     const extra = this.extras.get(cdpId)
     this.extras.delete(cdpId)
@@ -214,7 +236,7 @@ export class NetworkRecorder {
     }
     if (extra?.reqHeaders) req.headers = extra.reqHeaders
     const hop: Hop = { req, t0, requestExtraReceived: !!extra?.reqHeaders, responseExtra: extra?.resHeaders }
-    this.chains.set(cdpId, [...(this.chains.get(cdpId) ?? []), hop])
+    this.chains.set(cdpId, isRedirect ? [...(this.chains.get(cdpId) ?? []), hop] : [hop])
     this.hops.set(cdpId, hop)
     this.records.set(req.id, req)
     if (this.records.size > MAX_RECORDS) this.prune()
@@ -223,7 +245,6 @@ export class NetworkRecorder {
 
   private onRequest(p: any): void {
     const url: string = p.request?.url ?? ''
-    if (!CAPTURED_SCHEMES.test(url)) return
     const prev = this.hops.get(p.requestId)
     let redirectedFrom: string | undefined
     if (prev && p.redirectResponse) {
@@ -234,6 +255,10 @@ export class NetworkRecorder {
       prev.req.duration = Math.max(0, (p.timestamp - prev.t0) * 1000)
       this.finalizeTiming(prev)
       this.emit(prev.req)
+    }
+    if (!CAPTURED_SCHEMES.test(url)) {
+      if (prev && p.redirectResponse) this.hops.delete(p.requestId)
+      return
     }
     const wallMs = typeof p.wallTime === 'number' ? p.wallTime * 1000 : Date.now()
     const initiator = flattenInitiator(p.initiator, (id) => this.hops.get(id)?.req.id)
@@ -252,7 +277,8 @@ export class NetworkRecorder {
         timestamp: wallMs,
         redirectedFrom
       },
-      p.timestamp
+      p.timestamp,
+      Boolean(prev && p.redirectResponse)
     )
     this.emit(hop.req)
   }
@@ -270,7 +296,16 @@ export class NetworkRecorder {
 
   private onRequestExtra(p: any): void {
     const headers = cleanHeaders(headersFromObject(p.headers))
-    const hop = this.chains.get(p.requestId)?.find((h) => !h.requestExtraReceived && h.extraExpected !== false)
+    const chain = this.chains.get(p.requestId)
+    let hop = chain?.find((h) => !h.requestExtraReceived && h.extraExpected !== false)
+    if (!hop && chain?.length) {
+      const cur = chain[chain.length - 1]
+      // Repeat requestWillBeSentExtraInfo on the same unfinished hop (e.g. HTTP 401/407 auth retry)
+      // updates its headers in place unless the hop already received a 3xx redirect extra.
+      if (!cur.req.finished && cur.extraExpected !== false && !isRedirectExtra(cur)) {
+        hop = cur
+      }
+    }
     if (hop) {
       hop.requestExtraReceived = true
       this.touch(hop, (r) => (r.headers = headers))
@@ -281,20 +316,22 @@ export class NetworkRecorder {
 
   private applyResponse(hop: Hop, res: any): void {
     const extra = this.extras.get(hop.req.cdpId)
+    const useBufferedRes = !hop.responseExtra && !!extra?.resHeaders
     const t: RawTiming | undefined = res.timing
     hop.rawTiming = t
     hop.req.response = {
       status: res.status,
       statusText: res.statusText ?? '',
       protocol: res.protocol ?? '',
-      headers: hop.responseExtra ?? extra?.resHeaders ?? headersFromObject(res.headers),
+      headers: hop.responseExtra ?? (useBufferedRes ? extra!.resHeaders! : headersFromObject(res.headers)),
       mimeType: res.mimeType ?? '',
       remoteAddress: res.remoteIPAddress ? `${res.remoteIPAddress}:${res.remotePort ?? ''}` : undefined,
-      fromCache: !!res.fromDiskCache || !!res.fromServiceWorker || !!res.fromPrefetchCache,
+      fromCache: !!hop.servedFromCache || !!res.fromDiskCache || !!res.fromServiceWorker || !!res.fromPrefetchCache,
       size: typeof res.encodedDataLength === 'number' && res.encodedDataLength > 0 ? res.encodedDataLength : undefined,
       bodySize: 0
     }
-    if (extra) {
+    if (useBufferedRes && extra) {
+      hop.responseExtra = extra.resHeaders
       extra.resHeaders = undefined
     }
   }
@@ -311,9 +348,20 @@ export class NetworkRecorder {
 
   private onResponseExtra(p: any): void {
     const headers = headersFromObject(p.headers)
-    const hop = this.chains.get(p.requestId)?.find((h) => !h.responseExtra && h.extraExpected !== false)
+    const statusCode = typeof p.statusCode === 'number' ? p.statusCode : undefined
+    const chain = this.chains.get(p.requestId)
+    let hop = chain?.find((h) => !h.responseExtra && h.extraExpected !== false)
+    if (!hop && chain?.length) {
+      const cur = chain[chain.length - 1]
+      // Repeat responseReceivedExtraInfo on the same unfinished hop (e.g. 103 Early Hints or 401/407 auth retry)
+      // replaces the interim/challenge headers instead of spilling into `extras`.
+      if (!cur.req.finished && cur.extraExpected !== false && (isInterimOrAuthExtra(cur.responseExtraStatus) || (!cur.req.response && !isRedirectExtra(cur)))) {
+        hop = cur
+      }
+    }
     if (hop) {
       hop.responseExtra = headers
+      hop.responseExtraStatus = statusCode
       if (hop.req.response) this.touch(hop, (r) => (r.response!.headers = headers))
     } else {
       this.rememberExtra(p.requestId, { resHeaders: headers, resStatusText: p.statusText })
