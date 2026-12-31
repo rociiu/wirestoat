@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { NetworkRequest } from '@shared/types'
 import { siteOf } from '@shared/sites'
+import { useWs } from './wsStore'
 
 /**
  * Captured traffic lives in a mutable Map (thousands of entries, updated in
@@ -67,6 +68,7 @@ export const useTraffic = create<TrafficState>((set, get) => ({
         if (old && decSite(siteCounts, old.url)) sitesChanged = true
         map.delete(id)
       }
+      useWs.getState().retain((rid) => map.has(rid))
     }
     set((s) => ({
       version: s.version + 1,

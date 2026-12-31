@@ -3,6 +3,7 @@ import { modalFocus } from '../src/renderer/src/lib/modalFocus'
 import { useIntruder } from '../src/renderer/src/intruderStore'
 import { useSequences } from '../src/renderer/src/sequenceStore'
 import { useIntercept } from '../src/renderer/src/interceptStore'
+import { useWs } from '../src/renderer/src/wsStore'
 import { useUi } from '../src/renderer/src/store'
 import { applyAppSnapshot } from '../src/renderer/src/lib/snapshot'
 import { sendToReplay, useReplay } from '../src/renderer/src/replayStore'
@@ -221,5 +222,39 @@ describe('projectGeneration guards and snapshot reset (M-20)', () => {
     resolveCreate({ id: 'leaked-replay', projectId: 'p1', name: 'Leaked', request: { method: 'GET', url: 'https://a.test', headers: [], body: '' }, createdAt: 1, updatedAt: 1 })
     expect(await pending).toBeNull()
     expect(useReplay.getState().items.some((i) => i.replay.id === 'leaked-replay')).toBe(false)
+  })
+})
+
+describe('wsStore hydration, pruning, and client connection merge (M-21)', () => {
+  it('tracks hydrated separately from live frames, prunes hydrated on retain, and merges live clientConns', async () => {
+    useWs.getState().reset()
+    useWs.getState().add([{ requestId: 'ws-1', seq: 5, direction: 'received', opcode: 1, data: 'live', size: 4, truncated: false, timestamp: 5 }])
+    expect(useWs.getState().hydrated.has('ws-1')).toBe(false)
+    useWs.getState().load('ws-1', [{ requestId: 'ws-1', seq: 1, direction: 'sent', opcode: 1, data: 'old', size: 3, truncated: false, timestamp: 1 }])
+    expect(useWs.getState().hydrated.has('ws-1')).toBe(true)
+    expect(useWs.getState().frames.get('ws-1')?.map((f) => f.seq)).toEqual([1, 5])
+
+    useWs.getState().retain(() => false)
+    expect(useWs.getState().frames.size).toBe(0)
+    expect(useWs.getState().hydrated.size).toBe(0)
+
+    let resolveList!: (conns: any[]) => void
+    ;(globalThis as any).window = {
+      wirestoat: {
+        wsClient: {
+          list: vi.fn(() => new Promise((r) => { resolveList = r })),
+          frames: vi.fn().mockResolvedValue([])
+        }
+      }
+    }
+    const loadP = useWs.getState().loadClientState()
+    // Live connection arrives while wsClient.list is in flight
+    useWs.getState().ingestClient({
+      connectionId: 'c-live',
+      connection: { id: 'c-live', url: 'wss://live.test', status: 'open', createdAt: 20 }
+    })
+    resolveList([{ id: 'c-old', url: 'wss://old.test', status: 'closed', createdAt: 10 }])
+    await loadP
+    expect(useWs.getState().clientConns.map((c) => c.id)).toEqual(['c-live', 'c-old'])
   })
 })

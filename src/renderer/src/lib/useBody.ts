@@ -30,7 +30,10 @@ export function useResponseBody(req: NetworkRequest | undefined): BodyState {
   const load = useCallback(() => setForced(id ?? null), [id])
 
   useEffect(() => {
-    if (!id) return
+    if (!id) {
+      setState({ status: 'pending' })
+      return
+    }
     const hit = cache.get(id)
     if (hit) return setState({ status: 'ready', body: hit })
     if (!finished || !hasResponse) return setState({ status: 'pending' })
@@ -38,14 +41,21 @@ export function useResponseBody(req: NetworkRequest | undefined): BodyState {
     let live = true
     const generation = cacheGeneration
     setState({ status: 'loading' })
-    void window.wirestoat.traffic.getBody(id).then((r) => {
-      if (!live || generation !== cacheGeneration) return
-      if ('error' in r) setState({ status: 'error', error: r.error })
-      else {
-        cache.set(id, r, r.body.length * 2)
-        setState({ status: 'ready', body: r })
-      }
-    })
+    void window.wirestoat.traffic
+      .getBody(id)
+      .then((r) => {
+        if (!live || generation !== cacheGeneration) return
+        if ('error' in r) setState({ status: 'error', error: r.error })
+        else {
+          cache.set(id, r, r.body.length * 2)
+          setState({ status: 'ready', body: r })
+        }
+      })
+      .catch((e) => {
+        if (!live || generation !== cacheGeneration) return
+        const msg = e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)
+        setState({ status: 'error', error: msg || 'Failed to load response body' })
+      })
     return () => {
       live = false
     }
@@ -63,19 +73,30 @@ export function useRequestBody(req: NetworkRequest | undefined): { loading: bool
   const has = req?.hasPostData
 
   useEffect(() => {
-    if (!id) return
+    if (!id) {
+      setBody(null)
+      setLoading(false)
+      return
+    }
     if (inline !== undefined) return setBody(inline), setLoading(false)
     if (!has) return setBody(null), setLoading(false)
     if (postCache.has(id)) return setBody(postCache.get(id) ?? null), setLoading(false)
     let live = true
     const generation = cacheGeneration
     setLoading(true)
-    void window.wirestoat.traffic.getPostData(id).then((r) => {
-      if (!live || generation !== cacheGeneration) return
-      postCache.set(id, r, (r?.length ?? 0) * 2 + 32)
-      setBody(r)
-      setLoading(false)
-    })
+    void window.wirestoat.traffic
+      .getPostData(id)
+      .then((r) => {
+        if (!live || generation !== cacheGeneration) return
+        postCache.set(id, r, (r?.length ?? 0) * 2 + 32)
+        setBody(r)
+        setLoading(false)
+      })
+      .catch(() => {
+        if (!live || generation !== cacheGeneration) return
+        setBody(null)
+        setLoading(false)
+      })
     return () => {
       live = false
     }

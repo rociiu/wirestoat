@@ -15,6 +15,8 @@ function mergeFrames(existing: WsFrame[] | undefined, incoming: WsFrame[]): WsFr
 /** WebSocket messages (captured + standalone WS client connections). */
 interface WsState {
   frames: Map<string, WsFrame[]>
+  /** Request IDs whose historical frames have already been hydrated from the main process. */
+  hydrated: Set<string>
   clientConns: WsClientConnection[]
   clientFrames: Map<string, WsFrame[]>
   version: number
@@ -28,6 +30,7 @@ interface WsState {
 
 export const useWs = create<WsState>((set, get) => ({
   frames: new Map(),
+  hydrated: new Set(),
   clientConns: [],
   clientFrames: new Map(),
   version: 0,
@@ -43,14 +46,26 @@ export const useWs = create<WsState>((set, get) => ({
   },
   /** Merge hydrated frames from the main process with any live frames received in flight. */
   load: (requestId, list) => {
-    const { frames } = get()
-    frames.set(requestId, mergeFrames(frames.get(requestId), list))
+    const { frames, hydrated } = get()
+    hydrated.add(requestId)
+    if (list.length || frames.has(requestId)) {
+      frames.set(requestId, mergeFrames(frames.get(requestId), list))
+    }
     set({ version: get().version + 1 })
   },
   retain: (keep) => {
-    const { frames } = get()
-    for (const id of [...frames.keys()]) if (!keep(id)) frames.delete(id)
-    set({ version: get().version + 1 })
+    const { frames, hydrated } = get()
+    let changed = false
+    for (const id of [...frames.keys()]) {
+      if (!keep(id)) {
+        frames.delete(id)
+        changed = true
+      }
+    }
+    for (const id of [...hydrated]) {
+      if (!keep(id)) hydrated.delete(id)
+    }
+    if (changed) set({ version: get().version + 1 })
   },
   ingestClient: (ev) => {
     const state = get()
@@ -72,20 +87,26 @@ export const useWs = create<WsState>((set, get) => ({
   loadClientState: async () => {
     const gen = projectGeneration()
     try {
-      const clientConns = await window.wirestoat.wsClient.list()
+      const loadedConns = await window.wirestoat.wsClient.list()
       if (!isCurrentProject(gen)) return
       const frameEntries = await Promise.all(
-        clientConns.map(async (c) => [c.id, await window.wirestoat.wsClient.frames(c.id).catch(() => [] as WsFrame[])] as const)
+        loadedConns.map(async (c) => [c.id, await window.wirestoat.wsClient.frames(c.id).catch(() => [] as WsFrame[])] as const)
       )
       if (!isCurrentProject(gen)) return
-      const clientFrames = get().clientFrames
+      const cur = get()
+      const clientFrames = cur.clientFrames
       for (const [id, list] of frameEntries) {
         clientFrames.set(id, mergeFrames(clientFrames.get(id), list))
       }
-      set({ clientConns, version: get().version + 1 })
+      // Merge loaded connections with any live connections ingested while awaiting IPC.
+      const byId = new Map<string, WsClientConnection>()
+      for (const c of loadedConns) byId.set(c.id, c)
+      for (const c of cur.clientConns) byId.set(c.id, c)
+      const mergedConns = [...byId.values()].sort((a, b) => b.createdAt - a.createdAt)
+      set({ clientConns: mergedConns, version: cur.version + 1 })
     } catch {
       /* ignore during boot */
     }
   },
-  reset: () => set({ frames: new Map(), clientConns: [], clientFrames: new Map(), version: get().version + 1 })
+  reset: () => set({ frames: new Map(), hydrated: new Set(), clientConns: [], clientFrames: new Map(), version: get().version + 1 })
 }))

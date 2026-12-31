@@ -204,7 +204,14 @@ function WsClientPanel({
               </button>
             </div>
             <div className="pane-scroll">
-              <BodyView text={selected.data} mime={selected.opcode === 1 ? undefined : 'application/octet-stream'} pretty={pretty} onPretty={setPretty} label="Message" />
+              <BodyView
+                text={selected.data}
+                bodyBase64={selected.opcode === 2 ? selected.data : undefined}
+                mime={selected.opcode === 1 ? undefined : 'application/octet-stream'}
+                pretty={pretty}
+                onPretty={setPretty}
+                label="Message"
+              />
             </div>
           </div>
         )}
@@ -237,15 +244,15 @@ export function WebSocketsView({ lead }: { lead?: ReactNode }) {
   const shown = frames.filter((f) => (dir === 'all' || f.direction === dir) && (!filter || matchesWords(filter, f.data)))
   const selected = frames.find((f) => f.seq === net.wsSeq)
 
-  // Hydrate persisted/cached frames from the main process on demand.
+  // Hydrate persisted/cached frames from the main process on demand (even if live frames arrived first).
   useEffect(() => {
-    if (!conn || useWs.getState().frames.has(conn.id)) return
+    if (!conn || useWs.getState().hydrated.has(conn.id)) return
     const gen = projectGeneration()
     const targetId = conn.id
     void window.wirestoat.traffic
       .wsFrames(targetId)
       .then((f) => {
-        if (isCurrentProject(gen) && f.length) useWs.getState().load(targetId, f)
+        if (isCurrentProject(gen)) useWs.getState().load(targetId, f)
       })
       .catch(() => {})
   }, [conn])
@@ -343,7 +350,14 @@ export function WebSocketsView({ lead }: { lead?: ReactNode }) {
                   </div>
                   <div className="pane-scroll">
                     {selected.opcode === 2 ? <div className="notice">Binary message, shown as Base64.</div> : null}
-                    <BodyView text={selected.data} mime={selected.opcode === 1 ? undefined : 'application/octet-stream'} pretty={pretty} onPretty={setPretty} label="Message" />
+                    <BodyView
+                      text={selected.data}
+                      bodyBase64={selected.opcode === 2 ? selected.data : undefined}
+                      mime={selected.opcode === 1 ? undefined : 'application/octet-stream'}
+                      pretty={pretty}
+                      onPretty={setPretty}
+                      label="Message"
+                    />
                   </div>
                 </div>
               )}
