@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
-import { app, BaseWindow, dialog, session as electronSession, type BrowserWindow, type Session, type WebContents } from 'electron'
+import { join } from 'node:path'
+import { app, BaseWindow, dialog, session as electronSession, type BrowserWindow, type WebContents } from 'electron'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import type {
   AppSnapshot,
@@ -10,8 +10,10 @@ import type {
   BrowserAuthPrompt,
   BrowserSession,
   CookieInfo,
+  DomMonitorState,
   DomStorageSnapshot,
   EvidenceInput,
+  ExtendedStorageSnapshot,
   Header,
   LocalProxyConfig,
   LocalProxyState,
@@ -78,7 +80,7 @@ import { applyResponseRules, applyRules, hasLiveRequestRules, hasLiveResponseRul
 import { buildHar, DEFAULT_NETWORK_SETTINGS, parseHar } from '@shared/importExport'
 import { parseOpenApi } from '@shared/openapi'
 import { publishBundle, publishProjectBundle, publishProjectHtml } from './reportBundle'
-import type { Note, NoteLinkInput } from '@shared/types'
+import type { Note } from '@shared/types'
 import {
   applyPayloadProcessors,
   applyPayloads,
@@ -100,7 +102,6 @@ import { applyCookieJar, applyExtractions, collectSetCookies, type SequenceCooki
 import { buildEndpoints } from '@shared/endpoints'
 import { buildCookieHeader } from '@shared/http'
 import type { Sequence, SequenceStepResult, SequenceRunProgress, WsClientConnection } from '@shared/types'
-import type { TransformOp } from '@shared/decode'
 import { applySessionUserAgent, partitionFor, unprepareSession } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
@@ -113,10 +114,27 @@ import { NodeHttpEngine, type HttpEngine } from './replay/engine'
 import { loadClientTlsFromSettings, type ClientTlsCredentials } from './replay/httpClient'
 import { WsClientManager } from './replay/wsClient'
 import { LocalProxyServer, type ProxyRequestDecision, type ProxyResponseDecision } from './proxy/localProxy'
-import { runDecoderStepAsync, signJwt, signJwtHs256, verifyJwt, verifyJwtHs256, type JwtSignAlg } from './decoder/crypto'
 import { InteractshClient } from './oast/interactsh'
 import { ByteLru } from './util/lru'
 import { Workspace } from './workspace'
+import { ProjectLifecycleCoordinator } from './projectLifecycle'
+import { StorageService } from './storageService'
+import { buildControllerIpcHandlers } from './controllerIpc'
+import {
+  addBounded,
+  bodyError,
+  checkEvidence,
+  checkResponseSnapshot,
+  checkSnapshot,
+  cookieUrl,
+  inferAttachmentMimeType,
+  isTerminalCdpError,
+  readBoundedFile,
+  restored,
+  sanitizeDownloadFilename
+} from './controllerHelpers'
+
+export { readBoundedFile, sanitizeDownloadFilename }
 
 /** How many persisted requests are restored into memory when a project opens. */
 const RESTORE_LIMIT = 20_000
@@ -136,21 +154,6 @@ const MAX_REPLAY_FILE_BYTES = 10 * 1024 * 1024
 const MAX_HAR_FILE_BYTES = 50 * 1024 * 1024
 const MAX_OPENAPI_FILE_BYTES = 20 * 1024 * 1024
 const MAX_INTRUDER_LIST_BYTES = 10 * 1024 * 1024
-
-function addBounded(set: Set<string>, value: string, max: number): void {
-  set.add(value)
-  while (set.size > max) set.delete(set.values().next().value!)
-}
-
-export async function readBoundedFile(filePath: string, maxBytes: number, label: string): Promise<Buffer> {
-  const info = await stat(filePath)
-  if (!info.isFile()) throw new Error(`${label} must be a regular file.`)
-  const mb = Math.round(maxBytes / (1024 * 1024))
-  if (info.size > maxBytes) throw new Error(`${label} exceeds the ${mb} MB limit.`)
-  const buf = await readFile(filePath)
-  if (buf.length > maxBytes) throw new Error(`${label} exceeds the ${mb} MB limit.`)
-  return buf
-}
 
 export class Controller {
   readonly workspace: Workspace
@@ -205,8 +208,8 @@ export class Controller {
   private oastTimer: NodeJS.Timeout | null = null
   private oastPollInFlight: { projectId: string; promise: Promise<OastState> } | null = null
   private interactsh = new InteractshClient()
-  /** Tabs with DOM Monitor enabled (preserved across blank tabs and session switches). */
-  private domMonitorTabs = new Set<string>()
+  private readonly lifecycle = new ProjectLifecycleCoordinator()
+  private readonly storage: StorageService
   /** Pending HTTP Basic/Digest/Proxy auth prompts awaiting user response, keyed by prompt id and owning tab/popup id. */
   private pendingAuth = new Map<string, { ownerId: string; callback: (username?: string, password?: string) => void }>()
   /** Partitions that already have download and cert-verify hooks attached, mapped to their cleanup callback. */
@@ -288,6 +291,13 @@ export class Controller {
       changed: (state) => this.send(CH.tabs, state),
       sendToDecoder: (text) => this.send(CH.decoder, text)
     })
+    this.storage = this.lifecycle.register(
+      new StorageService({
+        tabs: this.tabs,
+        captures: this.captures,
+        send: (channel, payload) => this.send(channel, payload)
+      })
+    )
     this.proxyReady = this.syncSessionProxies()
   }
 
@@ -539,7 +549,7 @@ export class Controller {
       await capture.start()
       const mode = this.desiredFetchMode()
       if (mode !== 'off') await capture.setIntercept(mode)
-      if (this.domMonitorTabs.has(tab.id)) {
+      if (this.storage?.hasDomMonitor(tab.id)) {
         const state = await capture.setDomMonitor(true)
         this.send(CH.domMonitor, state)
       }
@@ -673,6 +683,18 @@ export class Controller {
 
   rules(): Rule[] {
     return this.db?.getRules?.(this.workspace.project.id) ?? []
+  }
+
+  async setRules(rules: Rule[]): Promise<Rule[]> {
+    const saved = this.db.setRules(this.workspace.project.id, rules)
+    await this.syncFetch()
+    return saved
+  }
+
+  clearBodyCache(): { count: number; bytes: number } {
+    this.bodies.clear()
+    this.db.clearResponseBodies(this.workspace.project.id)
+    return this.db.responseBodyStats(this.workspace.project.id)
   }
 
   networkSettings(): NetworkSettings {
@@ -1348,7 +1370,7 @@ export class Controller {
     const path = !rawPath ? '/' : rawPath.startsWith('/') ? rawPath : `/${rawPath}`
     const ses = electronSession.fromPartition(partitionFor(session))
     await ses.cookies.set({
-      url: this.cookieUrl({ ...c, domain, path }),
+      url: cookieUrl({ ...c, domain, path }),
       name: c.name.trim(),
       value: typeof c.value === 'string' ? c.value : '',
       domain: domain.startsWith('.') ? domain : undefined,
@@ -1363,7 +1385,7 @@ export class Controller {
   async removeIdentityCookie(sessionId: string, c: CookieInfo): Promise<void> {
     const session = this.workspace.session(sessionId)
     if (!session) throw new Error('Identity not found')
-    await electronSession.fromPartition(partitionFor(session)).cookies.remove(this.cookieUrl(c), c.name)
+    await electronSession.fromPartition(partitionFor(session)).cookies.remove(cookieUrl(c), c.name)
   }
 
   /** Close a session's tabs, drop it, and erase its cookies / storage / cache. */
@@ -1490,7 +1512,7 @@ export class Controller {
       this.paused.clear()
       this.broadcastIntercept()
     }
-    this.domMonitorTabs?.clear()
+    this.lifecycle?.beforeProjectSwitch()
     this.popupOwners?.clear()
     this.requestCaptureKey?.clear()
     this.bodies.clear()
@@ -1524,6 +1546,7 @@ export class Controller {
       this.syncOastPoller?.()
       this.broadcastOast?.()
     }
+    this.lifecycle?.afterProjectSwitch(this.workspace.project.id)
     this.proxyReady = this.syncSessionProxies()
     this.ensureTab()
     return this.snapshot()
@@ -2060,24 +2083,8 @@ export class Controller {
     return { dataUrl: `data:image/jpeg;base64,${img.toJPEG(72).toString('base64')}`, url: tab.state.url }
   }
 
-  private checkNoteLink(l: unknown): NoteLinkInput {
-    const link = l as NoteLinkInput
-    const kinds = ['request', 'attempt', 'identityRun', 'endpoint', 'wsFrame', 'observation', 'finding', 'site', 'session']
-    if (!link || typeof link !== 'object' || !kinds.includes(link.kind) || typeof link.summary !== 'string') throw new Error('Invalid note link')
-    return { ...link, summary: link.summary.slice(0, 500) }
-  }
-
-  private checkEvidence(e: unknown): EvidenceInput {
-    const ev = e as EvidenceInput
-    const kinds = ['request', 'attempt', 'identityRun', 'authz', 'endpoint', 'wsFrame', 'screenshot', 'observation', 'session']
-    if (!ev || typeof ev !== 'object' || !kinds.includes(ev.kind) || typeof ev.summary !== 'string') throw new Error('Invalid evidence')
-    if (ev.kind === 'screenshot' && (!/^data:image\/(jpeg|png);base64,/.test(ev.dataUrl) || ev.dataUrl.length > 4 * 1024 * 1024))
-      throw new Error('Invalid screenshot')
-    return { ...ev, snapshot: undefined, summary: ev.summary.slice(0, 500) }
-  }
-
   private async preserveEvidence(input: unknown): Promise<EvidenceInput> {
-    const ev = this.checkEvidence(input)
+    const ev = checkEvidence(input)
     if (ev.kind === 'screenshot') return ev
     const snapshot: NonNullable<EvidenceInput['snapshot']> = { savedAt: Date.now(), unavailable: [] }
     if (ev.kind === 'request' || ev.kind === 'wsFrame') {
@@ -2268,26 +2275,9 @@ export class Controller {
     const filePath = res.filePaths[0]
     const buf = await readBoundedFile(filePath, MAX_REPLAY_FILE_BYTES, 'Upload attachment')
     const name = filePath.split(/[/\\]/).pop() ?? 'file.bin'
-    const ext = name.split('.').pop()?.toLowerCase() ?? ''
-    const mimeByExt: Record<string, string> = {
-      txt: 'text/plain',
-      json: 'application/json',
-      xml: 'application/xml',
-      html: 'text/html',
-      htm: 'text/html',
-      csv: 'text/csv',
-      svg: 'image/svg+xml',
-      png: 'image/png',
-      jpg: 'image/jpeg',
-      jpeg: 'image/jpeg',
-      gif: 'image/gif',
-      webp: 'image/webp',
-      pdf: 'application/pdf',
-      zip: 'application/zip'
-    }
     return {
       name,
-      mimeType: mimeByExt[ext] ?? 'application/octet-stream',
+      mimeType: inferAttachmentMimeType(name),
       base64: buf.toString('base64'),
       size: buf.length
     }
@@ -3416,313 +3406,49 @@ export class Controller {
 
   // ---- storage ---------------------------------------------------------------
 
-  private tabSession(tabId: string): { ses: Session; url: string } | null {
-    const tab = this.tabs.get(tabId)
-    if (!tab || tab.view.webContents.isDestroyed()) return null
-    return { ses: tab.view.webContents.session, url: tab.state.url }
+  getCookies(tabId: string, all = false): Promise<CookieInfo[]> {
+    return this.storage.getCookies(tabId, all)
   }
 
-  async getCookies(tabId: string, all = false): Promise<CookieInfo[]> {
-    const t = this.tabSession(tabId)
-    if (!t) return []
-    const cookies = await t.ses.cookies.get(all || !/^https?:/.test(t.url) ? {} : { url: t.url })
-    return cookies.map((c) => ({
-      name: c.name,
-      value: c.value,
-      domain: c.domain ?? '',
-      path: c.path ?? '/',
-      secure: !!c.secure,
-      httpOnly: !!c.httpOnly,
-      sameSite: c.sameSite === 'no_restriction' ? 'None' : c.sameSite === 'lax' ? 'Lax' : c.sameSite === 'strict' ? 'Strict' : '',
-      expires: c.session || c.expirationDate === undefined ? undefined : Math.round(c.expirationDate * 1000)
-    }))
+  setCookie(tabId: string, c: CookieInfo): Promise<void> {
+    return this.storage.setCookie(tabId, c)
   }
 
-  private cookieUrl(c: CookieInfo): string {
-    const domain = typeof c.domain === 'string' ? c.domain.trim().replace(/^\./, '') : ''
-    if (!domain) throw new Error('Cookie domain is required')
-    const rawPath = typeof c.path === 'string' ? c.path.trim() : ''
-    const path = !rawPath ? '/' : rawPath.startsWith('/') ? rawPath : `/${rawPath}`
-    return `${c.secure ? 'https' : 'http'}://${domain}${path}`
+  removeCookie(tabId: string, c: CookieInfo): Promise<void> {
+    return this.storage.removeCookie(tabId, c)
   }
 
-  async setCookie(tabId: string, c: CookieInfo): Promise<void> {
-    const t = this.tabSession(tabId)
-    if (!t) return
-    if (!c || typeof c.name !== 'string' || !c.name.trim()) throw new Error('Cookie name is required')
-    const domain = typeof c.domain === 'string' ? c.domain.trim() : ''
-    if (!domain) throw new Error('Cookie domain is required')
-    const rawPath = typeof c.path === 'string' ? c.path.trim() : ''
-    const path = !rawPath ? '/' : rawPath.startsWith('/') ? rawPath : `/${rawPath}`
-    await t.ses.cookies.set({
-      url: this.cookieUrl({ ...c, domain, path }),
-      name: c.name.trim(),
-      value: typeof c.value === 'string' ? c.value : '',
-      // Only domain-scoped cookies (leading dot) carry an explicit domain; host-only ones must not.
-      domain: domain.startsWith('.') ? domain : undefined,
-      path,
-      secure: !!c.secure,
-      httpOnly: !!c.httpOnly,
-      sameSite: c.sameSite === 'None' ? 'no_restriction' : c.sameSite === 'Lax' ? 'lax' : c.sameSite === 'Strict' ? 'strict' : 'unspecified',
-      expirationDate: c.expires ? c.expires / 1000 : undefined
-    })
+  domStorage(tabId: string): Promise<DomStorageSnapshot | null> {
+    return this.storage.domStorage(tabId)
   }
 
-  async removeCookie(tabId: string, c: CookieInfo): Promise<void> {
-    const t = this.tabSession(tabId)
-    if (t) await t.ses.cookies.remove(this.cookieUrl(c), c.name)
+  extendedStorage(tabId: string): Promise<ExtendedStorageSnapshot | null> {
+    return this.storage.extendedStorage(tabId)
   }
 
-  private originOf(tabId: string): string | null {
-    const url = this.tabs.get(tabId)?.state.url ?? ''
-    try {
-      const u = new URL(url)
-      return /^https?:$/.test(u.protocol) ? u.origin : null
-    } catch {
-      return null
-    }
+  domMonitorState(tabId: string): DomMonitorState {
+    return this.storage.domMonitorState(tabId)
   }
 
-  async domStorage(tabId: string): Promise<DomStorageSnapshot | null> {
-    const origin = this.originOf(tabId)
-    const capture = this.captures.get(tabId)
-    return origin && capture ? capture.domStorage(origin) : null
+  setDomMonitor(tabId: string, enabled: boolean): Promise<DomMonitorState> {
+    return this.storage.setDomMonitor(tabId, enabled)
   }
 
-  async extendedStorage(tabId: string): Promise<import('@shared/types').ExtendedStorageSnapshot | null> {
-    const origin = this.originOf(tabId)
-    const capture = this.captures.get(tabId)
-    return origin && capture ? capture.extendedStorage(origin) : null
+  clearDomMonitor(tabId: string): DomMonitorState {
+    return this.storage.clearDomMonitor(tabId)
   }
 
-  domMonitorState(tabId: string): import('@shared/types').DomMonitorState {
-    const capture = this.captures.get(tabId)
-    return capture ? capture.domMonitorState() : { tabId, enabled: this.domMonitorTabs.has(tabId), events: [] }
+  setStorageItem(tabId: string, kind: 'local' | 'session', key: string, value: string): Promise<void> {
+    return this.storage.setStorageItem(tabId, kind, key, value)
   }
 
-  async setDomMonitor(tabId: string, enabled: boolean): Promise<import('@shared/types').DomMonitorState> {
-    if (enabled) this.domMonitorTabs.add(tabId)
-    else this.domMonitorTabs.delete(tabId)
-    let capture = this.captures.get(tabId)
-    if (!capture && enabled && this.tabs.get(tabId)) {
-      await this.tabs.ensureReady(tabId)
-      capture = this.captures.get(tabId)
-    }
-    if (!capture) {
-      const state = { tabId, enabled: this.domMonitorTabs.has(tabId), events: [] }
-      this.send(CH.domMonitor, state)
-      return state
-    }
-    const state = await capture.setDomMonitor(enabled)
-    this.send(CH.domMonitor, state)
-    return state
-  }
-
-  clearDomMonitor(tabId: string): import('@shared/types').DomMonitorState {
-    const capture = this.captures.get(tabId)
-    return capture ? capture.clearDomMonitor() : { tabId, enabled: false, events: [] }
-  }
-
-  async setStorageItem(tabId: string, kind: 'local' | 'session', key: string, value: string): Promise<void> {
-    const origin = this.originOf(tabId)
-    if (origin) await this.captures.get(tabId)?.setStorageItem(origin, kind, key, value)
-  }
-
-  async removeStorageItem(tabId: string, kind: 'local' | 'session', key: string): Promise<void> {
-    const origin = this.originOf(tabId)
-    if (origin) await this.captures.get(tabId)?.removeStorageItem(origin, kind, key)
+  removeStorageItem(tabId: string, kind: 'local' | 'session', key: string): Promise<void> {
+    return this.storage.removeStorageItem(tabId, kind, key)
   }
 
   /** Handlers layered onto the IPC table. */
   extraHandlers(): Record<string, (...args: any[]) => unknown> { // eslint-disable-line @typescript-eslint/no-explicit-any
-    const str = (v: unknown, what: string): string => {
-      if (typeof v !== 'string') throw new Error(`${what} must be a string`)
-      return v
-    }
-    const obj = (v: unknown, what: string): Record<string, unknown> => {
-      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${what} must be an object`)
-      return v as Record<string, unknown>
-    }
-    const pid = () => this.workspace.project.id
-    const VALID_TAG_COLORS = new Set<RequestColorTag>(['red', 'orange', 'yellow', 'green', 'blue', 'purple'])
-    const sanitizeReplayDraftPatch = (raw: unknown): { name?: string; request?: ReplayRequestSnapshot } => {
-      const p = obj(raw ?? {}, 'patch')
-      const out: { name?: string; request?: ReplayRequestSnapshot } = {}
-      if (p.name !== undefined) out.name = str(p.name, 'name').slice(0, 160)
-      if (p.request !== undefined) out.request = checkDraftSnapshot(p.request)
-      return out
-    }
-    const sanitizeAnnotationPatch = (raw: unknown): { color?: RequestColorTag | null; note?: string } => {
-      const p = obj(raw ?? {}, 'patch')
-      const out: { color?: RequestColorTag | null; note?: string } = {}
-      if ('color' in p) {
-        if (p.color === null || p.color === '') out.color = null
-        else if (typeof p.color === 'string' && VALID_TAG_COLORS.has(p.color as RequestColorTag)) out.color = p.color as RequestColorTag
-        else throw new Error('Invalid tag color')
-      }
-      if (p.note !== undefined) out.note = str(p.note, 'note').slice(0, 1000)
-      return out
-    }
-    const kind = (v: unknown): 'local' | 'session' => (v === 'session' ? 'session' : 'local')
-    return {
-      'traffic.getBody': (id) => this.getBody(str(id, 'id')),
-      'traffic.getPostData': (id) => this.getPostData(str(id, 'id')),
-      'traffic.clear': (tabId) => this.clearTraffic(typeof tabId === 'string' ? tabId : undefined),
-      'traffic.importHar': () => this.importHar(),
-      'traffic.exportHar': (opts) =>
-        this.exportHar(
-          opts && typeof opts === 'object' && Array.isArray((opts as { requestIds?: unknown }).requestIds)
-            ? { requestIds: ((opts as { requestIds: unknown[] }).requestIds).filter((x): x is string => typeof x === 'string') }
-            : undefined
-        ),
-      'traffic.setAnnotation': (id, patch) => this.setRequestAnnotation(str(id, 'id'), sanitizeAnnotationPatch(patch)),
-      'proxy.state': () => this.proxyState(),
-      'proxy.setConfig': (patch) => this.setProxyConfig((patch ?? {}) as Partial<LocalProxyConfig>),
-      'proxy.exportCa': () => this.exportProxyCa(),
-
-      'replay.create': (opts) => this.createReplay(opts ?? {}),
-      'replay.update': (id, patch) => this.db.updateReplay(str(id, 'id'), sanitizeReplayDraftPatch(patch), pid()),
-      'replay.remove': (id) => this.db.removeReplay(str(id, 'id'), pid()),
-      'replay.importOpenApi': () => this.importOpenApi(),
-      'replay.pickFile': () => this.pickReplayFile(),
-      'env.get': () => this.env(),
-      'env.set': (vars) => this.db.setEnv(this.workspace.project.id, vars as EnvVar[]),
-      'rules.get': () => this.rules(),
-      'rules.set': async (rules) => {
-        const saved = this.db.setRules(this.workspace.project.id, rules as Rule[])
-        await this.syncFetch()
-        return saved
-      },
-      'network.get': () => this.networkSettings(),
-      'network.set': (settings) => this.setNetworkSettings(settings as NetworkSettings),
-      'network.bodyCacheStats': () => this.db.responseBodyStats(this.workspace.project.id),
-      'network.clearBodyCache': () => {
-        this.bodies.clear()
-        this.db.clearResponseBodies(this.workspace.project.id)
-        return this.db.responseBodyStats(this.workspace.project.id)
-      },
-      'network.pickCertFile': (k) => this.pickNetworkCertFile(k === 'key' ? 'key' : k === 'pfx' ? 'pfx' : 'cert'),
-      'sites.get': () => this.db.getSiteStatus(this.workspace.project.id),
-      'sites.set': (host, status, inScope) => this.setSiteStatus(str(host, 'host'), status as SiteStatus, inScope === true),
-      'intercept.state': () => this.interceptState(),
-      'intercept.set': (patch) => this.setIntercept(patch ?? {}),
-      'intercept.forward': (id, edited, editedResponse) => this.forwardIntercepted(str(id, 'id'), edited ?? undefined, editedResponse ?? undefined),
-      'intercept.drop': (id, mockResponse) => this.dropIntercepted(str(id, 'id'), mockResponse ?? undefined),
-      'intercept.forwardAll': () => this.forwardAll(),
-      'replay.send': (id, request) => this.sendReplay(str(id, 'id'), request),
-      'replay.sendParallel': (id, request, count) => this.sendReplayParallel(str(id, 'id'), request, Number(count)),
-      'replay.cancel': (id) => this.cancelReplay(str(id, 'id')),
-      'replay.attempts': (id) => this.db.listAttempts(str(id, 'id'), pid()),
-      'replay.sendAs': (id, request, targets) =>
-        this.replayAs(str(id, 'id'), request, Array.isArray(targets) ? targets.map((t) => (typeof t === 'string' ? t : null)) : []),
-      'identity.preview': (url) => this.identityPreview(str(url, 'url')),
-      'identity.getConfig': () => this.identityConfig(),
-      'identity.setConfig': (config) => this.setIdentityConfig(config as IdentityConfig),
-      'identity.listAuth': () => this.listIdentityAuth(),
-      'identity.setAuth': (sid, origin, name, value) => this.setIdentityAuth(str(sid, 'sessionId'), str(origin, 'origin'), str(name, 'name'), str(value, 'value')),
-      'identity.removeAuth': (sid, origin, name) => this.removeIdentityAuth(str(sid, 'sessionId'), str(origin, 'origin'), typeof name === 'string' ? name : undefined),
-      'identity.listCookies': (sid) => this.listIdentityCookies(str(sid, 'sessionId')),
-      'identity.setCookie': (sid, c) => this.setIdentityCookie(str(sid, 'sessionId'), c),
-      'identity.removeCookie': (sid, c) => this.removeIdentityCookie(str(sid, 'sessionId'), c),
-      'authz.state': () => this.authzState(),
-      'authz.setConfig': (patch) => this.setAuthzConfig((patch ?? {}) as Partial<AuthzConfig>),
-      'authz.clear': () => this.clearAuthz(),
-      'authz.retest': (entryId) => this.retestAuthzEntry(str(entryId, 'entryId')),
-      'authz.testRequest': (requestId) => this.testRequestInAuthz(str(requestId, 'requestId')),
-
-      'browser.setDetached': (on) => this.tabs.setDetached(!!on),
-      'browser.allowCertHost': (host) => this.tabs.allowCertHost(str(host, 'host')),
-      'browser.respondAuth': (id, username, password) =>
-        this.respondAuth(str(id, 'id'), username === null ? null : str(username, 'username'), typeof password === 'string' ? password : ''),
-      'sequence.list': () => this.db.listSequences(pid()),
-      'sequence.create': (name) => this.db.createSequence(pid(), str(name, 'name')),
-      'sequence.update': (id, patch) =>
-        this.db.updateSequence(
-          str(id, 'id'),
-          obj(patch ?? {}, 'patch') as {
-            name?: string
-            steps?: import('@shared/types').SequenceStep[]
-            options?: import('@shared/types').SequenceOptions
-          },
-          pid()
-        ),
-      'sequence.remove': (id) => this.db.removeSequence(str(id, 'id'), pid()),
-      'sequence.run': (id) => this.runSequence(str(id, 'id')),
-      'sequence.stop': (runId) => this.stopSequence(str(runId, 'runId')),
-      'sequence.runs': (sequenceId) => this.db.listSequenceRuns(pid(), typeof sequenceId === 'string' ? sequenceId : undefined),
-      'sequence.deleteRun': (id) => this.db.removeSequenceRun(str(id, 'id'), pid()),
-      'sequence.exportVarsToEnv': (vars) => this.exportVarsToEnv((vars ?? {}) as Record<string, string>),
-      'intruder.start': (id, config) => this.startIntruder(str(id, 'id'), config as IntruderConfig),
-      'intruder.stop': (runId) => this.stopIntruder(str(runId, 'runId')),
-      'intruder.runs': () => this.db.listIntruderRuns(pid()),
-      'intruder.run': (id) => this.db.getIntruderRun(str(id, 'id'), pid()),
-      'intruder.deleteRun': (id) => this.db.removeIntruderRun(str(id, 'id'), pid()),
-      'intruder.loadListFile': () => this.loadIntruderListFile(),
-      'decoder.runStep': (op, input, arg) => runDecoderStepAsync(str(op, 'op') as TransformOp, str(input, 'input'), typeof arg === 'string' ? arg : ''),
-      'decoder.signJwtHs256': (headerJson, payloadJson, secret) => signJwtHs256(str(headerJson, 'header'), str(payloadJson, 'payload'), str(secret, 'secret')),
-      'decoder.verifyJwtHs256': (token, secret) => verifyJwtHs256(str(token, 'token'), str(secret, 'secret')),
-      'decoder.signJwt': (headerJson, payloadJson, key, alg) =>
-        signJwt(str(headerJson, 'header'), str(payloadJson, 'payload'), typeof key === 'string' ? key : '', (typeof alg === 'string' ? alg : 'HS256') as JwtSignAlg),
-      'decoder.verifyJwt': (token, key) => verifyJwt(str(token, 'token'), typeof key === 'string' ? key : ''),
-      'wsClient.list': () => this.wsClient.list(),
-      'wsClient.frames': (id) => this.wsClient.frames(str(id, 'id')),
-      'wsClient.connect': (url, opts) => this.connectWsClient(str(url, 'url'), opts ?? undefined),
-      'wsClient.send': (id, data, binary) => this.wsClient.send(str(id, 'id'), str(data, 'data'), !!binary),
-      'wsClient.close': (id) => this.wsClient.close(str(id, 'id')),
-      'traffic.wsFrames': (id) => this.ws.get(str(id, 'id')),
-      'traffic.observations': () => this.observations(),
-      'traffic.jsRecon': () => this.jsRecon(),
-      'traffic.searchBodies': (query, limit) => this.searchBodies(str(query, 'query'), typeof limit === 'number' ? limit : undefined),
-      'graphql.introspect': (url, opts) => this.introspectGraphql(str(url, 'url'), opts ?? undefined),
-      'domMonitor.state': (tabId) => this.domMonitorState(str(tabId, 'tabId')),
-      'domMonitor.setEnabled': (tabId, enabled) => this.setDomMonitor(str(tabId, 'tabId'), !!enabled),
-      'domMonitor.clear': (tabId) => this.clearDomMonitor(str(tabId, 'tabId')),
-      'oast.state': () => this.oastState(),
-      'oast.setConfig': (patch) => this.setOastConfig((patch ?? {}) as Partial<OastConfig>),
-      'oast.generate': (label, sourceUrl) =>
-        this.generateOastPayload(typeof label === 'string' ? label : undefined, typeof sourceUrl === 'string' ? sourceUrl : undefined),
-      'oast.poll': () => this.pollOast(),
-      'oast.clear': () => this.clearOast(),
-
-      'notebook.list': () => this.db.listFindings(pid()),
-      'notebook.create': (title, evidence) =>
-        this.createFinding(str(title, 'title'), Array.isArray(evidence) ? evidence : []),
-      'notebook.update': (id, patch) => this.db.updateFinding(str(id, 'id'), obj(patch ?? {}, 'patch'), pid()),
-      'notebook.addEvidence': (id, evidence) => this.addFindingEvidence(str(id, 'id'), evidence),
-      'notebook.removeEvidence': (id, evidenceId) => this.db.removeEvidence(str(id, 'id'), str(evidenceId, 'evidenceId'), pid()),
-      'notebook.remove': (id) => this.db.removeFinding(str(id, 'id'), pid()),
-      'notebook.exportBundle': (id, opts) =>
-        this.exportFindingBundle(
-          str(id, 'id'),
-          opts && typeof opts === 'object' ? { redact: (opts as { redact?: unknown }).redact !== false } : undefined
-        ),
-      'notebook.exportAll': (opts) =>
-        this.exportProjectReport(
-          opts && typeof opts === 'object'
-            ? {
-                redact: (opts as { redact?: unknown }).redact !== false,
-                format: (opts as { format?: unknown }).format === 'html' ? 'html' : 'bundle',
-                includeClosed: (opts as { includeClosed?: unknown }).includeClosed !== false
-              }
-            : undefined
-        ),
-      'notes.list': () => this.db.listNotes(pid()),
-      'notes.create': (title, links) =>
-        this.db.createNote(pid(), str(title, 'title'), Array.isArray(links) ? links.map((l) => this.checkNoteLink(l)) : []),
-      'notes.update': (id, patch) => this.db.updateNote(str(id, 'id'), obj(patch ?? {}, 'patch') as { title?: string; body?: string }, pid()),
-      'notes.addLink': (id, link) => this.db.addNoteLink(str(id, 'id'), this.checkNoteLink(link), pid()),
-      'notes.removeLink': (id, linkId) => this.db.removeNoteLink(str(id, 'id'), str(linkId, 'linkId'), pid()),
-      'notes.remove': (id) => this.db.removeNote(str(id, 'id'), pid()),
-      'notebook.screenshot': (tabId) => this.screenshot(str(tabId, 'tabId')),
-
-      'storage.cookies': (tabId, all) => this.getCookies(str(tabId, 'tabId'), !!all),
-      'storage.setCookie': (tabId, c) => this.setCookie(str(tabId, 'tabId'), c),
-      'storage.removeCookie': (tabId, c) => this.removeCookie(str(tabId, 'tabId'), c),
-      'storage.domStorage': (tabId) => this.domStorage(str(tabId, 'tabId')),
-      'storage.extended': (tabId) => this.extendedStorage(str(tabId, 'tabId')),
-      'storage.setItem': (tabId, k, key, value) => this.setStorageItem(str(tabId, 'tabId'), kind(k), str(key, 'key'), str(value, 'value')),
-      'storage.removeItem': (tabId, k, key) => this.removeStorageItem(str(tabId, 'tabId'), kind(k), str(key, 'key'))
-    }
+    return buildControllerIpcHandlers(this)
   }
 
   dispose(): void {
@@ -3733,6 +3459,7 @@ export class Controller {
     this.cancelPendingAuth()
     this.stopOastPoller()
     this.interactsh.reset()
+    this.lifecycle?.dispose()
     this.releaseProxyPaused()
     this.wsClient.closeAll()
     void this.localProxy.stop()
@@ -3741,76 +3468,5 @@ export class Controller {
     this.tabs.closeAll()
     for (const partition of [...this.hookedPartitions.keys()]) this.unhookPartition(partition)
     this.db.close()
-  }
-}
-
-/** Strip path separators, traversal segments (`.` / `..`), and control chars from a browser download filename. */
-export function sanitizeDownloadFilename(raw: string): string {
-  const normalized = String(raw ?? '').replace(/\\/g, '/').replace(/[\x00-\x1f\x7f]/g, '')
-  const base = basename(normalized).replace(/^\.+/, '').trim()
-  if (!base || base === '.' || base === '..') return 'download'
-  return base.slice(0, 200)
-}
-
-/** Requests restored from disk belong to a previous run: nothing about them is still in flight. */
-function restored(reqs: NetworkRequest[]): NetworkRequest[] {
-  return reqs.map((r) => (r.finished ? r : { ...r, finished: true, ...(r.resourceType === 'WebSocket' ? {} : { failed: r.failed ?? 'interrupted' }) }))
-}
-
-function bodyError(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e)
-  if (/No resource with given identifier|No data found/i.test(msg))
-    return 'Chromium no longer holds this response body (it was evicted or the page navigated).'
-  return msg
-}
-
-function isTerminalCdpError(error: unknown): boolean {
-  const msg = error instanceof Error ? error.message : String(error)
-  return /invalid interceptionid|session with given id not found|target closed|webcontents.*destroyed|debugger is not attached|cannot find context/i.test(msg)
-}
-
-/** Validates a draft request snapshot persisted by Repeater (allows in-progress URLs & binary/rawWire metadata). */
-function checkDraftSnapshot(v: unknown): ReplayRequestSnapshot {
-  const r = v as ReplayRequestSnapshot
-  if (!r || typeof r.method !== 'string' || typeof r.url !== 'string' || typeof r.body !== 'string' || !Array.isArray(r.headers)) {
-    throw new Error('Invalid request')
-  }
-  return {
-    method: r.method,
-    url: r.url,
-    body: r.body,
-    headers: r.headers.filter((h) => Array.isArray(h) && typeof h[0] === 'string' && typeof h[1] === 'string').map(([n, val]) => [n, val]),
-    ...(typeof r.bodyBase64 === 'string' ? { bodyBase64: r.bodyBase64 } : {}),
-    ...(typeof r.rawPath === 'string' ? { rawPath: r.rawPath } : {}),
-    ...(r.target && typeof r.target === 'object' ? { target: r.target } : {}),
-    ...(r.options && typeof r.options === 'object' ? { options: r.options } : {})
-  }
-}
-
-/** Validates a request snapshot coming from the renderer. */
-function checkSnapshot(v: unknown): ReplayRequestSnapshot {
-  const r = v as ReplayRequestSnapshot
-  if (!r || typeof r.method !== 'string' || typeof r.url !== 'string' || typeof r.body !== 'string' || !Array.isArray(r.headers))
-    throw new Error('Invalid request')
-  if (!/^https?:\/\//i.test(r.url)) throw new Error('Only http(s) URLs can be forwarded')
-  return {
-    method: r.method,
-    url: r.url,
-    body: r.body,
-    headers: r.headers.filter((h) => Array.isArray(h) && typeof h[0] === 'string' && typeof h[1] === 'string').map(([n, v]) => [n, v])
-  }
-}
-
-/** Validates an intercepted or mock response snapshot coming from the renderer. */
-function checkResponseSnapshot(v: unknown): InterceptResponseSnapshot {
-  const r = v as InterceptResponseSnapshot
-  if (!r || typeof r.status !== 'number' || !Number.isFinite(r.status) || r.status < 100 || r.status > 599 || typeof r.body !== 'string' || !Array.isArray(r.headers))
-    throw new Error('Invalid response')
-  return {
-    status: Math.round(r.status),
-    statusText: typeof r.statusText === 'string' ? r.statusText : '',
-    body: r.body,
-    base64Encoded: r.base64Encoded === true,
-    headers: r.headers.filter((h) => Array.isArray(h) && typeof h[0] === 'string' && typeof h[1] === 'string').map(([n, v]) => [n, v])
   }
 }
