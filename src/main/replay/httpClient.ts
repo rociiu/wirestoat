@@ -20,6 +20,14 @@ export interface ClientTlsCredentials {
 }
 
 let cachedClientTls: { key: string; creds: ClientTlsCredentials } | null = null
+const MAX_CLIENT_TLS_FILE_BYTES = 5 * 1024 * 1024
+
+function statRegularCertFile(filePath: string, label: string): number {
+  const info = statSync(filePath)
+  if (!info.isFile()) throw new Error(`${label} must be a regular file`)
+  if (info.size > MAX_CLIENT_TLS_FILE_BYTES) throw new Error(`${label} exceeds the 5 MB limit`)
+  return info.mtimeMs
+}
 
 /** Load configured mTLS client credentials from disk (mtime-cached), or return undefined when not configured. */
 export function loadClientTlsFromSettings(
@@ -30,7 +38,7 @@ export function loadClientTlsFromSettings(
   const keyPath = net.clientKeyPath?.trim()
   const passphrase = net.clientCertPassphrase || undefined
   if (pfxPath) {
-    const mtime = statSync(pfxPath).mtimeMs
+    const mtime = statRegularCertFile(pfxPath, 'mTLS PKCS#12 bundle')
     const cacheKey = `pfx:${pfxPath}:${mtime}:${passphrase ?? ''}`
     if (cachedClientTls?.key === cacheKey) return cachedClientTls.creds
     const creds: ClientTlsCredentials = { pfx: readFileSync(pfxPath), ...(passphrase ? { passphrase } : {}) }
@@ -39,8 +47,8 @@ export function loadClientTlsFromSettings(
   }
   if (certPath || keyPath) {
     if (!certPath || !keyPath) throw new Error('mTLS PEM requires both a client certificate path and a private key path')
-    const cm = statSync(certPath).mtimeMs
-    const km = statSync(keyPath).mtimeMs
+    const cm = statRegularCertFile(certPath, 'mTLS client certificate')
+    const km = statRegularCertFile(keyPath, 'mTLS private key')
     const cacheKey = `pem:${certPath}:${cm}:${keyPath}:${km}:${passphrase ?? ''}`
     if (cachedClientTls?.key === cacheKey) return cachedClientTls.creds
     const creds: ClientTlsCredentials = {
@@ -51,6 +59,8 @@ export function loadClientTlsFromSettings(
     cachedClientTls = { key: cacheKey, creds }
     return creds
   }
+  // Clear cached private key material once mTLS is disabled.
+  cachedClientTls = null
   return undefined
 }
 
@@ -608,15 +618,27 @@ async function sendHttp2Once(
       }
     })
     let finishing = false
+    let ended = false
     const finish = async () => {
       if (finishing || settled) return
       finishing = true
       const built = await buildResponseSnapshot(status, '', 'HTTP/2', respHeaders, Buffer.concat(chunks), cutOff, opts.maxDecodedBytes, opts.maxBodyBytes)
       done(built)
     }
-    stream.on('end', finish)
-    stream.on('close', () => cutOff && finish())
+    stream.on('end', () => {
+      ended = true
+      void finish()
+    })
+    stream.on('close', () => {
+      if (cutOff) void finish()
+      else if (!ended && !settled && !finishing) {
+        done({ error: stream.rstCode ? `HTTP/2 stream reset (code ${stream.rstCode})` : 'HTTP/2 stream closed before response completed' })
+      }
+    })
     stream.on('error', (e) => (cutOff ? finish() : done({ error: e.message })))
+    client.on('close', () => {
+      if (!ended && !settled && !finishing) done({ error: 'HTTP/2 session closed before response completed' })
+    })
     if (body) stream.write(body)
     stream.end()
   })
@@ -758,6 +780,7 @@ async function sendHttp1Once(
           }
         })
         let finishing = false
+        let ended = false
         const finish = async () => {
           if (finishing || settled) return
           finishing = true
@@ -775,8 +798,14 @@ async function sendHttp1Once(
           )
           done(built)
         }
-        res.on('end', finish)
-        res.on('close', () => cutOff && finish())
+        res.on('end', () => {
+          ended = true
+          void finish()
+        })
+        res.on('close', () => {
+          if (cutOff) void finish()
+          else if (!ended && !settled && !finishing) done({ error: 'Connection closed before response completed' })
+        })
         res.on('error', (e) => (cutOff ? finish() : done({ error: e.message })))
       })
     } catch (e) {

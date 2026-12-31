@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { LocalProxyServer, parseProxyTargetUrl, sanitizeLocalProxyConfig } from '../src/main/proxy/localProxy'
+import { LocalProxyServer, parseConnectTarget, parseProxyTargetUrl, sanitizeLocalProxyConfig } from '../src/main/proxy/localProxy'
 import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import { AuthTracker } from '../src/main/capture/authTracker'
@@ -283,6 +283,37 @@ describe('Unified Local Proxy with Intercept, Rules, and Identity', () => {
       await proxy.stop()
       wsServer.closeAllConnections()
       await new Promise<void>((resolve) => wsServer.close(() => resolve()))
+      rmSync(caDir, { recursive: true, force: true })
+    }
+  })
+
+  it('validates CONNECT authority strictly and generates X.509v3 CA and >64-char SAN leaf certs', async () => {
+    expect(parseConnectTarget('api.example.com:8443')).toEqual({ hostname: 'api.example.com', port: 8443 })
+    expect(parseConnectTarget('[::1]:8443')).toEqual({ hostname: '::1', port: 8443 })
+    expect(parseConnectTarget('[::1]')).toEqual({ hostname: '::1', port: 443 })
+    expect(parseConnectTarget('[::1]:99999')).toBeNull()
+    expect(parseConnectTarget('[::1]:abc')).toBeNull()
+    expect(parseConnectTarget('::1')).toBeNull()
+    expect(parseConnectTarget('example.com:99999')).toBeNull()
+    expect(parseConnectTarget('example.com:0')).toBeNull()
+
+    const caDir = mkdtempSync(join(tmpdir(), 'wirestoat-ca-v3-'))
+    const proxy = new LocalProxyServer(caDir, {
+      defaultSessionId: () => 's1',
+      isInScope: () => true,
+      ignoreTlsErrors: () => false,
+      onRequest: () => {},
+      onStateChange: () => {}
+    })
+    try {
+      const ca = await proxy.ensureCa()
+      expect(ca.certPem).toContain('BEGIN CERTIFICATE')
+      const longHost = `${'sub1234567890'.repeat(6)}.example.com`
+      expect(longHost.length).toBeGreaterThan(64)
+      const leaf = await (proxy as any).certForHost(longHost)
+      expect(leaf).not.toBeNull()
+      expect(leaf.cert).toContain('BEGIN CERTIFICATE')
+    } finally {
       rmSync(caDir, { recursive: true, force: true })
     }
   })

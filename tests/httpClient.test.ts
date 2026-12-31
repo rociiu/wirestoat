@@ -2,7 +2,10 @@ import http from 'node:http'
 import net, { type AddressInfo } from 'node:net'
 import { deflateRawSync, gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { openProxyTunnel, parseRawWireResponse, sendRequest, shouldBypassProxy } from '../src/main/replay/httpClient'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { loadClientTlsFromSettings, openProxyTunnel, parseRawWireResponse, sendRequest, shouldBypassProxy } from '../src/main/replay/httpClient'
 
 // A server that never responds, so a request only ends when aborted (or times out).
 let server: http.Server
@@ -188,6 +191,46 @@ describe('httpClient decompression and raw-wire framing', () => {
         new Promise<void>((r) => realOrigin.close(() => r())),
         new Promise<void>((r) => staging.close(() => r()))
       ])
+    }
+  })
+
+  it('rejects non-file/oversized mTLS paths, clears cache when disabled, and fails fast on premature HTTP/1 close', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wirestoat-mtls-'))
+    try {
+      expect(() =>
+        loadClientTlsFromSettings({ clientPfxPath: dir, clientCertPath: '', clientKeyPath: '', clientCertPassphrase: '' })
+      ).toThrow(/regular file/)
+      const cert = join(dir, 'c.pem')
+      const key = join(dir, 'k.key')
+      writeFileSync(cert, 'CERT-DATA')
+      writeFileSync(key, 'KEY-DATA')
+      expect(loadClientTlsFromSettings({ clientPfxPath: '', clientCertPath: cert, clientKeyPath: key, clientCertPassphrase: '' })?.cert).toBeDefined()
+      expect(loadClientTlsFromSettings({ clientPfxPath: '', clientCertPath: '', clientKeyPath: '', clientCertPassphrase: '' })).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+
+    // Server sends headers claiming Content-Length: 1000 then destroys the socket mid-body.
+    const rawSrv = net.createServer((sock) => {
+      sock.once('data', () => {
+        sock.write('HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npartial')
+        sock.destroy()
+      })
+    })
+    await new Promise<void>((r) => rawSrv.listen(0, '127.0.0.1', r))
+    const port = (rawSrv.address() as AddressInfo).port
+    try {
+      const started = Date.now()
+      const res = await sendRequest({
+        method: 'GET',
+        url: `http://127.0.0.1:${port}/cut`,
+        headers: [],
+        body: ''
+      }, { timeoutMs: 5000 })
+      expect(Date.now() - started).toBeLessThan(2000)
+      expect(res.error).toBeDefined()
+    } finally {
+      await new Promise<void>((r) => rawSrv.close(() => r()))
     }
   })
 })

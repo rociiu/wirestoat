@@ -20,6 +20,8 @@ const MAX_DECOMPRESSED_BODY = 8 * 1024 * 1024
 const MAX_WS_FRAME_BYTES = 64 * 1024
 const MAX_HOST_CERTS = 500
 const UPSTREAM_TIMEOUT_MS = 30_000
+const MAX_OPENSSL_CONCURRENCY = 4
+const OPENSSL_TIMEOUT_MS = 15_000
 
 export type ProxyRequestDecision =
   | { action: 'forward'; request: ReplayRequestSnapshot }
@@ -68,21 +70,32 @@ export function parseProxyTargetUrl(
   }
 }
 
-function parseConnectTarget(raw: string): { hostname: string; port: number } | null {
+export function parseConnectTarget(raw: string): { hostname: string; port: number } | null {
   const s = (raw || '').trim()
-  if (!s) return null
+  if (!s || /[\s/\\]/.test(s)) return null
   if (s.startsWith('[')) {
     const end = s.indexOf(']')
     if (end <= 1) return null
     const hostname = s.slice(1, end)
+    if (!hostname || net.isIP(hostname) !== 6) return null
     const rest = s.slice(end + 1)
-    const port = rest.startsWith(':') ? Number(rest.slice(1)) || 443 : 443
+    if (!rest) return { hostname, port: 443 }
+    if (!/^:\d+$/.test(rest)) return null
+    const port = Number(rest.slice(1))
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
     return { hostname, port }
   }
-  const colon = s.lastIndexOf(':')
-  if (colon > 0) {
-    const port = Number(s.slice(colon + 1))
-    if (Number.isInteger(port) && port > 0 && port <= 65535) return { hostname: s.slice(0, colon), port }
+  const firstColon = s.indexOf(':')
+  const lastColon = s.lastIndexOf(':')
+  // Bare IPv6 without brackets is invalid in CONNECT authority-form.
+  if (firstColon !== lastColon) return null
+  if (lastColon > 0) {
+    const hostname = s.slice(0, lastColon)
+    const portRaw = s.slice(lastColon + 1)
+    if (!hostname || !/^\d+$/.test(portRaw)) return null
+    const port = Number(portRaw)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+    return { hostname, port }
   }
   return { hostname: s, port: 443 }
 }
@@ -232,6 +245,8 @@ export class LocalProxyServer {
   private caInFlight: Promise<{ certPem: string; certPath: string }> | null = null
   private hostCerts = new Map<string, { cert: string; key: string }>()
   private hostCertInFlight = new Map<string, Promise<{ cert: string; key: string } | null>>()
+  private opensslActive = 0
+  private opensslWaiters: Array<() => void> = []
   private lastError: string | null = null
   private caDir: string
 
@@ -240,6 +255,20 @@ export class LocalProxyServer {
     private deps: LocalProxyDeps
   ) {
     this.caDir = caDir
+  }
+
+  private async runOpenssl(args: string[]): Promise<void> {
+    if (this.opensslActive >= MAX_OPENSSL_CONCURRENCY) {
+      await new Promise<void>((resolve) => this.opensslWaiters.push(resolve))
+    }
+    this.opensslActive++
+    try {
+      await execFileAsync('openssl', args, { timeout: OPENSSL_TIMEOUT_MS, maxBuffer: 1024 * 1024 })
+    } finally {
+      this.opensslActive--
+      const next = this.opensslWaiters.shift()
+      if (next) next()
+    }
   }
 
   get caCertPath(): string {
@@ -294,22 +323,50 @@ export class LocalProxyServer {
         this.caKeyPem = await readFile(this.caKeyPath, 'utf8')
         return { certPem: this.caCertPem, certPath: this.caCertPath }
       }
-      await execFileAsync('openssl', [
-        'req',
-        '-x509',
-        '-newkey',
-        'rsa:2048',
-        '-nodes',
-        '-days',
-        '825',
-        '-keyout',
-        this.caKeyPath,
-        '-out',
-        this.caCertPath,
-        '-subj',
-        '/CN=Wirestoat Local Dev CA/O=Wirestoat'
-      ])
-      await chmod(this.caKeyPath, 0o600).catch(() => {})
+      const caConfPath = join(this.caDir, `ca-${randomUUID().slice(0, 8)}.cnf`)
+      const caConf = [
+        '[req]',
+        'distinguished_name = dn',
+        'x509_extensions = v3_ca',
+        'prompt = no',
+        '',
+        '[dn]',
+        'CN = Wirestoat Local Dev CA',
+        'O = Wirestoat',
+        '',
+        '[v3_ca]',
+        'basicConstraints = critical,CA:TRUE',
+        'keyUsage = critical,keyCertSign,cRLSign',
+        'subjectKeyIdentifier = hash',
+        'authorityKeyIdentifier = keyid:always,issuer',
+        ''
+      ].join('\n')
+      try {
+        await writeFile(caConfPath, caConf, { encoding: 'utf8', mode: 0o600 })
+        // Pre-create private key file with 0o600 before OpenSSL writes to avoid any world-readable window.
+        await writeFile(this.caKeyPath, '', { encoding: 'utf8', mode: 0o600 })
+        await chmod(this.caKeyPath, 0o600).catch(() => {})
+        await this.runOpenssl([
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-days',
+          '825',
+          '-config',
+          caConfPath,
+          '-extensions',
+          'v3_ca',
+          '-keyout',
+          this.caKeyPath,
+          '-out',
+          this.caCertPath
+        ])
+        await chmod(this.caKeyPath, 0o600).catch(() => {})
+      } finally {
+        await unlink(caConfPath).catch(() => {})
+      }
       this.caCertPem = await readFile(this.caCertPath, 'utf8')
       this.caKeyPem = await readFile(this.caKeyPath, 'utf8')
       return { certPem: this.caCertPem, certPath: this.caCertPath }
@@ -328,7 +385,7 @@ export class LocalProxyServer {
   }
 
   private async certForHost(hostname: string): Promise<{ cert: string; key: string } | null> {
-    const clean = hostname.replace(/[^a-zA-Z0-9.:-]/g, '').slice(0, 120)
+    const clean = hostname.replace(/[^a-zA-Z0-9.:-]/g, '').slice(0, 253)
     if (!clean) return null
     const cached = this.hostCerts.get(clean)
     if (cached) return cached
@@ -336,7 +393,7 @@ export class LocalProxyServer {
     if (pending) return pending
     const task = (async (): Promise<{ cert: string; key: string } | null> => {
       const nonce = randomUUID().slice(0, 8)
-      const safeFile = clean.replace(/[^a-zA-Z0-9.-]/g, '_')
+      const safeFile = clean.replace(/[^a-zA-Z0-9.-]/g, '_').slice(0, 64)
       const keyPath = join(this.caDir, `leaf-${safeFile}-${nonce}.key`)
       const csrPath = join(this.caDir, `leaf-${safeFile}-${nonce}.csr`)
       const crtPath = join(this.caDir, `leaf-${safeFile}-${nonce}.pem`)
@@ -345,10 +402,21 @@ export class LocalProxyServer {
         await this.ensureCa()
         const isIp = net.isIP(clean) !== 0
         const serial = `0x${randomBytes(16).toString('hex')}`
-        await writeFile(extPath, `subjectAltName=${isIp ? 'IP' : 'DNS'}:${clean}\n`, 'utf8')
-        await execFileAsync('openssl', ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyPath, '-out', csrPath, '-subj', `/CN=${clean}`])
+        const ext = [
+          'basicConstraints=critical,CA:FALSE',
+          'keyUsage=critical,digitalSignature,keyEncipherment',
+          'extendedKeyUsage=serverAuth',
+          `subjectAltName=${isIp ? 'IP' : 'DNS'}:${clean}`,
+          ''
+        ].join('\n')
+        await writeFile(extPath, ext, { encoding: 'utf8', mode: 0o600 })
+        await writeFile(keyPath, '', { encoding: 'utf8', mode: 0o600 })
         await chmod(keyPath, 0o600).catch(() => {})
-        await execFileAsync('openssl', [
+        // RFC 5280 limits CN to 64 characters; for longer hostnames omit CN and rely on SAN.
+        const subj = clean.length <= 64 ? `/CN=${clean}` : '/O=Wirestoat'
+        await this.runOpenssl(['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyPath, '-out', csrPath, '-subj', subj])
+        await chmod(keyPath, 0o600).catch(() => {})
+        await this.runOpenssl([
           'x509',
           '-req',
           '-in',
@@ -441,7 +509,10 @@ export class LocalProxyServer {
     const srv = this.server
     this.server = null
     if (!srv) return
-    await new Promise<void>((resolve) => srv.close(() => resolve()))
+    await new Promise<void>((resolve) => {
+      srv.close(() => resolve())
+      srv.closeAllConnections?.()
+    })
     this.deps.onStateChange(this.state())
   }
 
