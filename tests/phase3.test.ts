@@ -148,6 +148,57 @@ describe('Phase 3: WebSocket Persistence & Loopback RFC 6455 Client', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   })
+
+  it('rejects oversized Ping control frames, stops processing after Close, and strips URL credentials', async () => {
+    const server = http.createServer()
+    const sockets = new Set<import('node:stream').Duplex>()
+    server.on('upgrade', (req, socket) => {
+      sockets.add(socket)
+      socket.once('close', () => sockets.delete(socket))
+      if (req.url === '/denied') {
+        socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 4\r\n\r\nnope')
+        return
+      }
+      const key = String(req.headers['sec-websocket-key'] ?? '')
+      const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+      if (req.url === '/big-ping') {
+        // Send a 200-byte Ping (>125 byte RFC 6455 control frame limit)
+        const hdr = Buffer.from([0x89, 126, 0x00, 200])
+        socket.write(Buffer.concat([hdr, Buffer.alloc(200, 0x41)]))
+      } else if (req.url === '/close-then-ping') {
+        // Send Close immediately followed by Ping in the same chunk (must not write after end)
+        socket.write(Buffer.from([0x88, 0x02, 0x03, 0xe8, 0x89, 0x02, 0x68, 0x69]))
+      }
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+
+    const events: Array<{ status?: string; error?: string }> = []
+    const mgr = new WsClientManager((ev) => {
+      if (ev.connection) events.push({ status: ev.connection.status, error: ev.connection.error })
+    })
+    try {
+      // Non-101 response rejects cleanly without leaking socket
+      await expect(mgr.connect(`ws://127.0.0.1:${port}/denied`)).rejects.toThrow(/403/)
+
+      // Oversized ping triggers protocol error
+      const c1 = await mgr.connect(`ws://user:pass@127.0.0.1:${port}/big-ping`)
+      expect(c1.url).toBe(`ws://127.0.0.1:${port}/big-ping`)
+      await new Promise((r) => setTimeout(r, 40))
+      expect(events.some((e) => e.status === 'error' && /control frame/i.test(e.error ?? ''))).toBe(true)
+
+      // Close followed by Ping in same chunk closes cleanly without throwing ERR_STREAM_WRITE_AFTER_END
+      const c2 = await mgr.connect(`ws://127.0.0.1:${port}/close-then-ping`)
+      await new Promise((r) => setTimeout(r, 40))
+      expect(mgr.list().find((x) => x.id === c2.id)?.status).toBe('closed')
+    } finally {
+      mgr.closeAll()
+      for (const s of sockets) s.destroy()
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
 })
 
 describe('Phase 3: Automate Cookie Jar, Run History & 401 Session-Refresh Macro', () => {
