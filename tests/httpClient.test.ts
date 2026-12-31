@@ -2,7 +2,7 @@ import http from 'node:http'
 import net, { type AddressInfo } from 'node:net'
 import { deflateRawSync, gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { parseRawWireResponse, sendRequest } from '../src/main/replay/httpClient'
+import { openProxyTunnel, parseRawWireResponse, sendRequest, shouldBypassProxy } from '../src/main/replay/httpClient'
 
 // A server that never responds, so a request only ends when aborted (or times out).
 let server: http.Server
@@ -128,5 +128,66 @@ describe('httpClient decompression and raw-wire framing', () => {
       1024 * 1024
     )
     expect(parsed.response?.body).toBe('hello')
+  })
+
+  it('prevents decoupled-target redirect credential leaks, fixes <local> IPv6 bypass, keeps HEAD on 303, and rejects SOCKS5 length overflow', async () => {
+    // Public IPv6 must NOT match <local>, while ::1 and single-label hosts do
+    expect(shouldBypassProxy('2606:4700::1', '<local>')).toBe(false)
+    expect(shouldBypassProxy('[2606:4700::1]', '<local>')).toBe(false)
+    expect(shouldBypassProxy('::1', '<local>')).toBe(true)
+    expect(shouldBypassProxy('intranet', '<local>')).toBe(true)
+
+    // SOCKS5 rejects >255 byte hostnames and unsupported proxy protocols
+    await expect(openProxyTunnel(new URL('socks5://127.0.0.1:1080'), `${'a'.repeat(260)}.test`, 80, 1000)).rejects.toThrow(/255-byte/)
+    await expect(openProxyTunnel(new URL('socks4://127.0.0.1:1080'), 'example.com', 80, 1000)).rejects.toThrow(/Unsupported upstream proxy protocol/)
+
+    // Decoupled target redirect strips cookies/auth when leaving target; HEAD stays HEAD on 303
+    let hop2Auth: string | undefined
+    let hop2Cookie: string | undefined
+    let hop2Method: string | undefined
+    const realOrigin = http.createServer((req, res) => {
+      hop2Auth = req.headers.authorization
+      hop2Cookie = req.headers.cookie
+      hop2Method = req.method
+      res.writeHead(200)
+      res.end()
+    })
+    const staging = http.createServer((_req, res) => {
+      res.writeHead(303, { Location: '/next' })
+      res.end()
+    })
+    await Promise.all([
+      new Promise<void>((r) => realOrigin.listen(0, '127.0.0.1', r)),
+      new Promise<void>((r) => staging.listen(0, '127.0.0.1', r))
+    ])
+    const realPort = (realOrigin.address() as AddressInfo).port
+    const stagingPort = (staging.address() as AddressInfo).port
+    try {
+      const res = await sendRequest(
+        {
+          method: 'HEAD',
+          url: `http://127.0.0.1:${realPort}/start`,
+          target: { protocol: 'http:', host: '127.0.0.1', port: stagingPort },
+          headers: [
+            ['Authorization', 'Bearer staging-secret'],
+            ['Cookie', 'sid=staging']
+          ],
+          body: '',
+          options: { followRedirects: true }
+        }
+      )
+      expect(res.error).toBeUndefined()
+      expect(res.response?.status).toBe(200)
+      expect(hop2Method).toBe('HEAD')
+      expect(hop2Auth).toBeUndefined()
+      expect(hop2Cookie).toBeUndefined()
+    } finally {
+      realOrigin.closeAllConnections()
+      staging.closeAllConnections()
+      await Promise.all([
+        new Promise<void>((r) => realOrigin.close(() => r())),
+        new Promise<void>((r) => staging.close(() => r()))
+      ])
+    }
   })
 })

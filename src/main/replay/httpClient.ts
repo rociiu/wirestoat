@@ -149,20 +149,83 @@ async function decompress(buf: Buffer, encodingHeaders: string[], maxOutputLengt
   return out
 }
 
+function unbracketHost(host: string): string {
+  return host.replace(/^\[|\]$/g, '')
+}
+
+function formatHostPort(host: string, port?: number): string {
+  const bare = unbracketHost(host)
+  const formatted = bare.includes(':') ? `[${bare}]` : bare
+  return port !== undefined ? `${formatted}:${port}` : formatted
+}
+
+function safeDecodeUriComponent(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
+function isLocalHost(host: string): boolean {
+  const h = unbracketHost(host).toLowerCase()
+  if (!h) return false
+  if (h === 'localhost' || h.endsWith('.localhost')) return true
+  const ipVer = net.isIP(h)
+  if (ipVer === 4) return h.startsWith('127.')
+  if (ipVer === 6) return h === '::1' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')
+  return !h.includes('.')
+}
+
 export function shouldBypassProxy(host: string, bypassList: string | undefined): boolean {
   if (!bypassList) return false
-  const h = host.toLowerCase()
+  const h = unbracketHost(host).toLowerCase()
   for (const raw of bypassList.split(/[,\s;]+/)) {
-    const entry = raw.trim().toLowerCase()
+    const entry = unbracketHost(raw.trim()).toLowerCase()
     if (!entry) continue
-    if (entry === '*' || entry === '<local>') {
-      if (entry === '*' || !h.includes('.')) return true
+    if (entry === '*') return true
+    if (entry === '<local>') {
+      if (isLocalHost(h)) return true
       continue
     }
     if (entry.startsWith('*.') && (h === entry.slice(2) || h.endsWith(entry.slice(1)))) return true
     if (h === entry) return true
   }
   return false
+}
+
+const SUPPORTED_PROXY_PROTOCOLS = new Set(['http:', 'https:', 'socks5:', 'socks5h:'])
+
+function ipv6ToBytes(ip: string): Buffer | null {
+  const clean = unbracketHost(ip).split('%')[0]
+  const halves = clean.split('::')
+  if (halves.length > 2) return null
+  const parsePart = (part: string): number[] | null => {
+    if (!part) return []
+    const segs = part.split(':')
+    const out: number[] = []
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i]
+      if (seg.includes('.') && i === segs.length - 1) {
+        const octs = seg.split('.').map(Number)
+        if (octs.length !== 4 || octs.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return null
+        out.push((octs[0] << 8) | octs[1], (octs[2] << 8) | octs[3])
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(seg)) return null
+        out.push(parseInt(seg, 16))
+      }
+    }
+    return out
+  }
+  const left = parsePart(halves[0])
+  const right = halves.length === 2 ? parsePart(halves[1]) : []
+  if (!left || !right) return null
+  const missing = 8 - (left.length + right.length)
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) return null
+  const groups = halves.length === 2 ? [...left, ...Array<number>(missing).fill(0), ...right] : left
+  const buf = Buffer.alloc(16)
+  for (let i = 0; i < 8; i++) buf.writeUInt16BE(groups[i], i * 2)
+  return buf
 }
 
 /** Establish a TCP tunnel through an HTTP CONNECT or SOCKS5 upstream proxy. */
@@ -174,20 +237,37 @@ export async function openProxyTunnel(
   signal?: AbortSignal,
   ignoreTlsErrors = false
 ): Promise<net.Socket> {
-  const proxyHost = proxyUrl.hostname
+  if (signal?.aborted) throw new Error('Stopped')
+  if (!SUPPORTED_PROXY_PROTOCOLS.has(proxyUrl.protocol)) {
+    throw new Error(`Unsupported upstream proxy protocol: ${proxyUrl.protocol}`)
+  }
+  const proxyHost = unbracketHost(proxyUrl.hostname)
   const proxyPort = proxyUrl.port ? Number(proxyUrl.port) : proxyUrl.protocol === 'https:' ? 443 : proxyUrl.protocol.startsWith('socks') ? 1080 : 8080
+  const cleanDestHost = unbracketHost(destHost)
 
   if (proxyUrl.protocol === 'socks5:' || proxyUrl.protocol === 'socks5h:') {
+    const user = safeDecodeUriComponent(proxyUrl.username || '')
+    const pass = safeDecodeUriComponent(proxyUrl.password || '')
+    const uBuf = Buffer.from(user, 'utf8')
+    const pBuf = Buffer.from(pass, 'utf8')
+    if (uBuf.length > 255 || pBuf.length > 255) {
+      throw new Error('SOCKS5 proxy credentials exceed the 255-byte protocol limit')
+    }
+    const ipVer = net.isIP(cleanDestHost)
+    const hostBuf = Buffer.from(cleanDestHost, 'utf8')
+    if (ipVer === 0 && hostBuf.length > 255) {
+      throw new Error('Destination hostname exceeds the 255-byte SOCKS5 protocol limit')
+    }
     return new Promise((resolve, reject) => {
       const socket = net.connect({ host: proxyHost, port: proxyPort })
       let stage: 'greeting' | 'auth' | 'connect' = 'greeting'
       let buf = Buffer.alloc(0)
-      const user = decodeURIComponent(proxyUrl.username || '')
-      const pass = decodeURIComponent(proxyUrl.password || '')
-      const hasAuth = user.length > 0 || pass.length > 0
+      const hasAuth = uBuf.length > 0 || pBuf.length > 0
       const cleanup = () => {
         socket.removeListener('data', onData)
         socket.removeListener('error', onErr)
+        socket.removeListener('close', onClose)
+        socket.removeListener('end', onClose)
         socket.removeListener('timeout', onTimeout)
         signal?.removeEventListener('abort', onAbort)
       }
@@ -197,24 +277,48 @@ export async function openProxyTunnel(
         reject(err)
       }
       const onErr = (err: Error) => fail(err)
+      const onClose = () => fail(new Error('Upstream SOCKS5 proxy closed connection during handshake'))
       const onTimeout = () => fail(new Error('Upstream SOCKS5 proxy timed out'))
       const onAbort = () => fail(new Error('Stopped'))
       socket.setTimeout(timeoutMs)
       socket.on('error', onErr)
+      socket.on('close', onClose)
+      socket.on('end', onClose)
       socket.on('timeout', onTimeout)
       signal?.addEventListener('abort', onAbort, { once: true })
 
       const sendConnect = () => {
         stage = 'connect'
-        const hostBuf = Buffer.from(destHost, 'utf8')
-        const req = Buffer.alloc(7 + hostBuf.length)
-        req[0] = 0x05
-        req[1] = 0x01 // CONNECT
-        req[2] = 0x00
-        req[3] = 0x03 // DOMAINNAME
-        req[4] = hostBuf.length
-        hostBuf.copy(req, 5)
-        req.writeUInt16BE(destPort, 5 + hostBuf.length)
+        let req: Buffer
+        if (ipVer === 4) {
+          req = Buffer.alloc(10)
+          req[0] = 0x05
+          req[1] = 0x01
+          req[2] = 0x00
+          req[3] = 0x01 // IPv4
+          const octs = cleanDestHost.split('.').map(Number)
+          for (let i = 0; i < 4; i++) req[4 + i] = octs[i]
+          req.writeUInt16BE(destPort, 8)
+        } else if (ipVer === 6) {
+          const v6 = ipv6ToBytes(cleanDestHost)
+          if (!v6) return fail(new Error(`Invalid IPv6 destination: ${cleanDestHost}`))
+          req = Buffer.alloc(22)
+          req[0] = 0x05
+          req[1] = 0x01
+          req[2] = 0x00
+          req[3] = 0x04 // IPv6
+          v6.copy(req, 4)
+          req.writeUInt16BE(destPort, 20)
+        } else {
+          req = Buffer.alloc(7 + hostBuf.length)
+          req[0] = 0x05
+          req[1] = 0x01 // CONNECT
+          req[2] = 0x00
+          req[3] = 0x03 // DOMAINNAME
+          req[4] = hostBuf.length
+          hostBuf.copy(req, 5)
+          req.writeUInt16BE(destPort, 5 + hostBuf.length)
+        }
         socket.write(req)
       }
 
@@ -229,8 +333,6 @@ export async function openProxyTunnel(
             sendConnect()
           } else if (method === 0x02 && hasAuth) {
             stage = 'auth'
-            const uBuf = Buffer.from(user, 'utf8')
-            const pBuf = Buffer.from(pass, 'utf8')
             const authReq = Buffer.concat([Buffer.from([0x01, uBuf.length]), uBuf, Buffer.from([pBuf.length]), pBuf])
             socket.write(authReq)
           } else {
@@ -238,7 +340,7 @@ export async function openProxyTunnel(
           }
         } else if (stage === 'auth') {
           if (buf.length < 2) return
-          if (buf[1] !== 0x00) return fail(new Error('SOCKS5 proxy authentication failed'))
+          if (buf[0] !== 0x01 || buf[1] !== 0x00) return fail(new Error('SOCKS5 proxy authentication failed'))
           buf = buf.subarray(2)
           sendConnect()
         } else if (stage === 'connect') {
@@ -267,16 +369,17 @@ export async function openProxyTunnel(
   return new Promise((resolve, reject) => {
     const authHeader =
       proxyUrl.username || proxyUrl.password
-        ? `Basic ${Buffer.from(`${decodeURIComponent(proxyUrl.username)}:${decodeURIComponent(proxyUrl.password)}`).toString('base64')}`
+        ? `Basic ${Buffer.from(`${safeDecodeUriComponent(proxyUrl.username)}:${safeDecodeUriComponent(proxyUrl.password)}`).toString('base64')}`
         : undefined
+    const authority = formatHostPort(cleanDestHost, destPort)
     const lib = proxyUrl.protocol === 'https:' ? https : http
     const connectReq = lib.request({
       host: proxyHost,
       port: proxyPort,
       method: 'CONNECT',
-      path: `${destHost}:${destPort}`,
+      path: authority,
       headers: {
-        Host: `${destHost}:${destPort}`,
+        Host: authority,
         ...(authHeader ? { 'Proxy-Authorization': authHeader } : {})
       },
       timeout: timeoutMs,
@@ -395,6 +498,10 @@ async function sendHttp2Once(
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e), durationMs: elapsed() }
     }
+    if (opts.signal?.aborted) {
+      tunneledSocket.destroy()
+      return { error: 'Stopped', durationMs: elapsed() }
+    }
   }
 
   return new Promise<SendResult>((resolve) => {
@@ -421,7 +528,14 @@ async function sendHttp2Once(
         : {})
     }
 
-    const client = http2.connect(`${dest.protocol}//${dest.host}:${dest.port}`, connectOpts)
+    let client: http2.ClientHttp2Session
+    try {
+      client = http2.connect(`${dest.protocol}//${formatHostPort(dest.host, dest.port)}`, connectOpts)
+    } catch (e) {
+      tunneledSocket?.destroy()
+      resolve({ error: e instanceof Error ? e.message : String(e), durationMs: elapsed() })
+      return
+    }
     const done = (r: Omit<SendResult, 'durationMs'>) => {
       if (settled) return
       settled = true
@@ -536,6 +650,10 @@ async function sendHttp1Once(
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e), durationMs: elapsed() }
     }
+    if (opts.signal?.aborted) {
+      tunneledSocket.destroy()
+      return { error: 'Stopped', durationMs: elapsed() }
+    }
   }
 
   return new Promise<SendResult>((resolve) => {
@@ -556,7 +674,7 @@ async function sendHttp1Once(
 
     if (usePlainHttpProxy && opts.proxyUrl && (opts.proxyUrl.username || opts.proxyUrl.password)) {
       headers['proxy-authorization'] = `Basic ${Buffer.from(
-        `${decodeURIComponent(opts.proxyUrl.username)}:${decodeURIComponent(opts.proxyUrl.password)}`
+        `${safeDecodeUriComponent(opts.proxyUrl.username)}:${safeDecodeUriComponent(opts.proxyUrl.password)}`
       ).toString('base64')}`
     }
 
@@ -571,9 +689,9 @@ async function sendHttp1Once(
     const clientTls = tlsClientOpts(opts.clientTls)
     const requestOptions: https.RequestOptions = usePlainHttpProxy
       ? {
-          host: opts.proxyUrl!.hostname,
+          host: unbracketHost(opts.proxyUrl!.hostname),
           port: opts.proxyUrl!.port ? Number(opts.proxyUrl!.port) : opts.proxyUrl!.protocol === 'https:' ? 443 : 8080,
-          path: `${dest.protocol}//${dest.host}${dest.port === 80 ? '' : `:${dest.port}`}${url.pathname}${url.search}`,
+          path: `${dest.protocol}//${formatHostPort(dest.host, dest.port === 80 ? undefined : dest.port)}${url.pathname}${url.search}`,
           method: req.method.toUpperCase(),
           headers,
           agent: false,
@@ -910,6 +1028,10 @@ async function sendRawHttp1Once(
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e), durationMs: elapsed() }
     }
+    if (opts.signal?.aborted) {
+      tunneled.destroy()
+      return { error: 'Stopped', durationMs: elapsed() }
+    }
   }
 
   return new Promise<SendResult>((resolve) => {
@@ -1054,14 +1176,20 @@ export async function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions 
     } catch {
       return { error: `Invalid upstream proxy URL: ${opts.upstreamProxy}`, durationMs: 0 }
     }
+    if (!SUPPORTED_PROXY_PROTOCOLS.has(proxyUrl.protocol)) {
+      return { error: `Unsupported upstream proxy protocol: ${proxyUrl.protocol}`, durationMs: 0 }
+    }
   }
 
   const startedAll = performance.now()
+  const overallDeadline = startedAll + timeoutMs
   let current = req
   const hops: RedirectHop[] = []
 
   for (let attempt = 0; attempt <= (followRedirects ? maxRedirects : 0); attempt++) {
     if (opts.signal?.aborted) return { error: 'Stopped', durationMs: performance.now() - startedAll }
+    const remainingMs = overallDeadline - performance.now()
+    if (remainingMs <= 0) return { error: `Timed out after ${timeoutMs / 1000}s`, durationMs: performance.now() - startedAll }
     let url: URL
     try {
       url = new URL(current.url)
@@ -1074,7 +1202,7 @@ export async function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions 
     const dest = resolveDestination(current, url)
     const activeProxy = proxyUrl && !shouldBypassProxy(dest.host, opts.proxyBypass) ? proxyUrl : undefined
     const singleOpts = {
-      timeoutMs,
+      timeoutMs: Math.max(1, Math.round(remainingMs)),
       maxReadBytes,
       maxDecodedBytes,
       maxBodyBytes,
@@ -1098,35 +1226,37 @@ export async function sendRequest(req: ReplayRequestSnapshot, opts: SendOptions 
     }
 
     const location = getHeader(res.response.headers, 'location')
-    if (!location) {
+    if (!location || attempt === maxRedirects) {
       if (hops.length) res.response.redirects = hops
       return { ...res, durationMs: hops.length ? performance.now() - startedAll : res.durationMs }
-    }
-
-    hops.push({ url: current.url, status: res.response.status, location, durationMs: res.durationMs })
-    if (attempt === maxRedirects) {
-      res.response.redirects = hops
-      return { ...res, durationMs: performance.now() - startedAll }
     }
 
     let nextUrl: URL
     try {
       nextUrl = new URL(location, url)
     } catch {
-      res.response.redirects = hops
-      return { ...res, durationMs: performance.now() - startedAll }
+      if (hops.length) res.response.redirects = hops
+      return { ...res, durationMs: hops.length ? performance.now() - startedAll : res.durationMs }
     }
     if ((nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') || (opts.canFollowUrl && !opts.canFollowUrl(nextUrl.href))) {
-      res.response.redirects = hops
-      return { ...res, durationMs: performance.now() - startedAll }
+      if (hops.length) res.response.redirects = hops
+      return { ...res, durationMs: hops.length ? performance.now() - startedAll : res.durationMs }
     }
 
-    const sameOrigin = nextUrl.origin === url.origin
-    const switchToGet = res.response.status === 303 || ((res.response.status === 301 || res.response.status === 302) && current.method.toUpperCase() === 'POST')
+    hops.push({ url: current.url, status: res.response.status, location, durationMs: res.durationMs })
+
+    // Leaving a decoupled target host/port is always treated as cross-origin so staging credentials never leak.
+    const defaultPort = dest.protocol === 'https:' ? 443 : 80
+    const effDestOrigin = `${dest.protocol}//${formatHostPort(dest.host, dest.port === defaultPort ? undefined : dest.port)}`
+    const sameOrigin = !current.target && nextUrl.origin === url.origin && nextUrl.origin === effDestOrigin
+    const methodUpper = current.method.toUpperCase()
+    const switchToGet =
+      methodUpper !== 'HEAD' &&
+      (res.response.status === 303 || ((res.response.status === 301 || res.response.status === 302) && methodUpper === 'POST'))
     let nextHeaders = current.headers.filter(([k]) => {
       const lower = k.toLowerCase()
       if (lower === 'host' || lower === 'content-length') return false
-      if (switchToGet && lower === 'content-type') return false
+      if (switchToGet && (lower === 'content-type' || lower === 'transfer-encoding' || lower === 'content-encoding')) return false
       if (!sameOrigin && (lower === 'cookie' || isAuthHeader(k, opts.customAuthHeaders))) return false
       return true
     })
