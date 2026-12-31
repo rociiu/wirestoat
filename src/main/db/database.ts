@@ -400,7 +400,7 @@ export class WirestoatDb {
       siteStatus: this.getSiteStatus(projectId),
       intruderRuns: this.listIntruderRuns(projectId).map((s) => this.getIntruderRun(s.id)).filter((r): r is NonNullable<typeof r> => !!r),
       sequences: this.listSequences(projectId),
-      sequenceRuns: this.listSequenceRuns(projectId),
+      sequenceRuns: this.listSequenceRuns(projectId).map((sr) => ({ ...sr, vars: {} })),
       wsFrames: this.listWsFrames(projectId),
       authzEntries: this.listAuthzEntries(projectId),
       oastData: this.getOastData(projectId),
@@ -412,7 +412,10 @@ export class WirestoatDb {
         clientPfxPath: '',
         clientCertPassphrase: ''
       },
-      identityConfig: this.getIdentityConfig(projectId),
+      identityConfig: (() => {
+        const cfg = this.getIdentityConfig(projectId)
+        return { ...cfg, bodyQueryRules: cfg.bodyQueryRules.map((r) => ({ ...r, values: {} })) }
+      })(),
       authzConfig: { ...this.getAuthzConfig(projectId), enabled: false },
       oastConfig: { ...this.getOastConfig(projectId), enabled: false, authHeader: '' }
     }

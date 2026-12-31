@@ -118,4 +118,131 @@ describe('export / import round-trip', () => {
     const db = new WirestoatDb(':memory:')
     expect(() => db.importProject({ hello: 'world' })).toThrow(/not a Wirestoat project export/)
   })
+
+  it('rejects invalid versions, strips ignoreTlsErrors, remaps preRequestSequenceId & stepId, deduplicates duplicate IDs, and scrubs secrets on export', () => {
+    expect(sanitizeExport({ version: Number.NaN })).toBeNull()
+    expect(sanitizeExport({ version: 0 })).toBeNull()
+    expect(sanitizeExport({ version: -1 })).toBeNull()
+    expect(sanitizeExport({ version: 1.5 })).toBeNull()
+
+    const crafted = {
+      version: EXPORT_VERSION,
+      name: 'Crafted',
+      sessions: [
+        null,
+        { id: 's1', projectId: 'old', name: 'Alice', color: '#fff', ephemeral: false, createdAt: 1 },
+        { id: 's1', projectId: 'old', name: 'Duplicate Alice', color: '#000', ephemeral: false, createdAt: 2 }
+      ],
+      replays: [
+        null,
+        {
+          id: 'rp1',
+          projectId: 'old',
+          name: 'Auth req',
+          request: {
+            method: 'POST',
+            url: 'https://api.example.com/a',
+            headers: [],
+            body: '',
+            options: { ignoreTlsErrors: true, preRequestSequenceId: 'seq-1', refreshSequenceId: 'foreign-seq' }
+          },
+          createdAt: 1,
+          updatedAt: 1
+        },
+        {
+          id: 'rp1',
+          projectId: 'old',
+          name: 'Duplicate replay',
+          request: { method: 'GET', url: 'https://api.example.com/dup', headers: [], body: '' },
+          createdAt: 2,
+          updatedAt: 2
+        }
+      ],
+      sequences: [
+        null,
+        {
+          id: 'seq-1',
+          projectId: 'old',
+          name: 'Refresh',
+          steps: [
+            null,
+            {
+              id: 'step-1',
+              name: 'Step 1',
+              request: { method: 'POST', url: 'https://api.example.com/login', headers: [], body: '', options: { ignoreTlsErrors: true } },
+              extractions: []
+            }
+          ],
+          createdAt: 1,
+          updatedAt: 1
+        }
+      ],
+      sequenceRuns: [
+        {
+          id: 'sr-1',
+          sequenceId: 'seq-1',
+          projectId: 'old',
+          sequenceName: 'Refresh',
+          status: 'complete',
+          results: [{ stepId: 'step-1', request: { method: 'POST', url: 'https://api.example.com/login', headers: [], body: '' }, extracted: {}, durationMs: 5 }],
+          vars: {},
+          createdAt: 1
+        }
+      ],
+      intruderRuns: [
+        null,
+        {
+          id: 'ir-1',
+          projectId: 'old',
+          replayId: 'rp1',
+          name: 'Attack',
+          status: 'complete',
+          config: { rawTemplate: '', baseUrl: 'https://api.example.com/', mode: 'sniper', lists: [[]], encode: true, delayMs: 0, preRequestSequenceId: 'seq-1' },
+          results: [],
+          createdAt: 1
+        }
+      ]
+    }
+
+    const db = new WirestoatDb(':memory:')
+    try {
+      const imported = db.importProject(crafted)
+      expect(db.listSessions(imported.id)).toHaveLength(1)
+      const [rep] = db.listReplays(imported.id)
+      const [seq] = db.listSequences(imported.id)
+      expect(rep.request.options?.ignoreTlsErrors).toBeUndefined()
+      expect(rep.request.options?.preRequestSequenceId).toBe(seq.id)
+      expect(rep.request.options?.refreshSequenceId).toBeUndefined()
+      expect(seq.steps[0].request.options?.ignoreTlsErrors).toBeUndefined()
+
+      const [irSummary] = db.listIntruderRuns(imported.id)
+      const ir = db.getIntruderRun(irSummary.id)!
+      expect(ir.config.preRequestSequenceId).toBe(seq.id)
+
+      const [sr] = db.listSequenceRuns(imported.id)
+      expect(sr.sequenceId).toBe(seq.id)
+      expect(sr.results[0].stepId).toBe(seq.steps[0].id)
+
+      // Exporting scrubs bodyQueryRules.values and sequenceRuns.vars secrets
+      db.setIdentityConfig(imported.id, {
+        customAuthHeaders: [],
+        crossOriginMaps: [],
+        bodyQueryRules: [{ id: 'r1', location: 'json', key: 'token', values: { [db.listSessions(imported.id)[0].id]: 'secret-tok' } }]
+      })
+      db.saveSequenceRun({
+        id: 'sr-secret',
+        sequenceId: seq.id,
+        projectId: imported.id,
+        sequenceName: 'Refresh',
+        status: 'complete',
+        results: [],
+        vars: { jwt: 'eyJ.secret.sig' }
+      })
+      const exp = db.exportProject(imported.id)
+      expect(exp.identityConfig?.bodyQueryRules[0].values).toEqual({})
+      expect(exp.sequenceRuns?.every((r) => Object.keys(r.vars).length === 0)).toBe(true)
+    } finally {
+      db.close()
+    }
+  })
 })
