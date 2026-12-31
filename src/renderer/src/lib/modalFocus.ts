@@ -1,13 +1,21 @@
-// Stable React ref callback. Nested sheets only restore siblings they disabled.
+const inertRefs = new WeakMap<HTMLElement, number>()
+
+// Stable React ref callback. Nested sheets ref-count siblings they disable so closing
+// an inner overlay never re-enables background DOM still owned by an outer modal.
 export function modalFocus(dialog: HTMLElement | null) {
   if (!dialog) return
   const opener = document.activeElement
   const background: HTMLElement[] = []
   for (let node = dialog.parentElement; node && node.id !== 'root' && node !== document.body; node = node.parentElement) {
-    for (const sibling of node.parentElement?.children ?? []) {
-      if (sibling instanceof HTMLElement && sibling !== node && !sibling.inert) {
-        sibling.inert = true
-        background.push(sibling)
+    for (const sibling of Array.from(node.parentElement?.children ?? [])) {
+      if (sibling instanceof HTMLElement && sibling !== node) {
+        const count = inertRefs.get(sibling) ?? 0
+        // Leave elements made inert by non-modalFocus callers (e.g. BusyOverlay) untouched.
+        if (!sibling.inert || count > 0) {
+          inertRefs.set(sibling, count + 1)
+          sibling.inert = true
+          background.push(sibling)
+        }
       }
     }
   }
@@ -31,7 +39,15 @@ export function modalFocus(dialog: HTMLElement | null) {
   dialog.addEventListener('keydown', trap)
   return () => {
     dialog.removeEventListener('keydown', trap)
-    background.forEach(el => { el.inert = false })
+    background.forEach((el) => {
+      const next = (inertRefs.get(el) ?? 1) - 1
+      if (next <= 0) {
+        inertRefs.delete(el)
+        el.inert = false
+      } else {
+        inertRefs.set(el, next)
+      }
+    })
     if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
   }
 }

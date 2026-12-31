@@ -128,12 +128,6 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
   const [redact, setRedact] = useState(true)
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const rawMd = useMemo(() => findingToMarkdown(f, { redact: false }), [f])
   const redactedInfo = useMemo(() => redactText(rawMd), [rawMd])
   const preview = redact ? redactedInfo.text : rawMd
@@ -156,7 +150,20 @@ function ExportReportDialog({ f, onClose }: { f: Finding; onClose: () => void })
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog report-preview" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Export Security Report">
+      <div
+        className="dialog report-preview"
+        ref={modalFocus}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export Security Report"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            onClose()
+          }
+        }}
+      >
         <div className="set-head">
           <h2>Export Report &amp; Redaction Preview</h2>
           <button className="icon-btn sm" onClick={onClose} aria-label="Close">
@@ -196,12 +203,6 @@ function ExportAllReportDialog({ findings, onClose }: { findings: Finding[]; onC
   const [redact, setRedact] = useState(true)
   const [includeClosed, setIncludeClosed] = useState(false)
   const [busy, setBusy] = useState<'html' | 'bundle' | null>(null)
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
 
   const scopePatterns = useMemo(
     () => scope.filter((r) => r.enabled).map((r) => `${r.kind === 'exclude' ? '-' : ''}${r.pattern}`),
@@ -243,6 +244,13 @@ function ExportAllReportDialog({ findings, onClose }: { findings: Finding[]; onC
         ref={modalFocus}
         role="dialog"
         aria-modal="true"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            onClose()
+          }
+        }}
         aria-label="Export Full Engagement Report"
       >
         <div className="set-head">
@@ -558,15 +566,23 @@ function FindingDetail({ f }: { f: Finding }) {
 function SavedEvidence({ evidence, onClose }: { evidence: Evidence; onClose: () => void }) {
   useOverlay(true)
   const notify = useUi((s) => s.notify)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
   const text = evidenceSnapshotText(evidence.snapshot!)
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog evidence-preview" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Saved evidence">
+      <div
+        className="dialog evidence-preview"
+        ref={modalFocus}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Saved evidence"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            onClose()
+          }
+        }}
+      >
         <h2>{evidence.summary}</h2>
         <button className="btn" onClick={() => copyText(text, 'Saved evidence copied')}>
           Copy evidence
@@ -594,14 +610,22 @@ function SavedEvidence({ evidence, onClose }: { evidence: Evidence; onClose: () 
 
 function Lightbox({ shot, onClose }: { shot: { dataUrl: string; url: string }; onClose: () => void }) {
   useOverlay(true)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <figure className="lightbox" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Image preview">
+      <figure
+        className="lightbox"
+        ref={modalFocus}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Image preview"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            onClose()
+          }
+        }}
+      >
         {/^data:image\/(jpeg|png);base64,/i.test(shot.dataUrl) && <img src={shot.dataUrl} alt="" />}
         <figcaption className="muted small mono">{shot.url}</figcaption>
       </figure>

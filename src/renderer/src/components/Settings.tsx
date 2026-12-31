@@ -356,7 +356,11 @@ function IdentitySettings() {
                     onBlur={() => void commitRename(s.id)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void commitRename(s.id)
-                      if (e.key === 'Escape') setEditingId(null)
+                      if (e.key === 'Escape') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setEditingId(null)
+                      }
                     }}
                   />
                 ) : (
@@ -1102,15 +1106,23 @@ export function Settings({ section }: { section: SettingsSection }) {
   const openDialog = useUi((s) => s.openDialog)
   const close = () => openDialog(null)
   useOverlay(true)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openDialog(null)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [openDialog])
 
   return (
     <div className="overlay-backdrop dim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="dialog settings" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Settings">
+      <div
+        className="dialog settings"
+        ref={modalFocus}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            close()
+          }
+        }}
+      >
         <nav className="set-nav">
           <div className="set-nav-title">Settings</div>
           {SECTIONS.map((s) => (

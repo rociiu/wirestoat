@@ -85,7 +85,14 @@ export function App() {
           if (name === 'focusSearch' || name === 'userGuide') document.querySelector<HTMLInputElement>('.guide-search input')?.select()
           return
         }
-        if (name === 'userGuide' && !ui.dialog && !ui.overlays) openDialog({ kind: 'userGuide' })
+        // When command palette is open, only ⌘K toggles it closed; block all other global shortcuts.
+        if (ui.paletteOpen) {
+          if (name === 'palette') ui.setPaletteOpen(false)
+          return
+        }
+        // Gate global shortcuts whenever any modal dialog or overlay (e.g. HTTP Auth, Settings) is active.
+        if (ui.dialog || ui.overlays > 0) return
+        if (name === 'userGuide') openDialog({ kind: 'userGuide' })
         // ⌘L reveals a hidden browser before its address bar takes focus.
         if (name === 'focusAddress' && !useUi.getState().browserShown && useUi.getState().workspaceTab !== 'browser') useUi.getState().toggleBrowser()
         if (name === 'toggleIntercept') void useIntercept.getState().toggle()
@@ -94,7 +101,7 @@ export function App() {
         if (name === 'toggleBrowser') useUi.getState().toggleBrowser()
         if (name === 'toggleTraffic') useUi.getState().toggleBrowserOnly()
         if (name === 'maximizePanel') useUi.getState().toggleFocus()
-        if (name === 'palette') useUi.getState().setPaletteOpen(!useUi.getState().paletteOpen)
+        if (name === 'palette') useUi.getState().setPaletteOpen(true)
         if (name === 'focusSearch') actions.triggerFindOrFilter()
         if (name === 'sendToReplay') {
           const id = useNet.getState().selectedId

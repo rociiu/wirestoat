@@ -361,13 +361,6 @@ function PaletteDialog() {
   }, [index])
 
   const close = () => setOpen(false)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [setOpen])
   const run = (c: Command | undefined) => {
     if (!c) return
     close()
@@ -377,7 +370,20 @@ function PaletteDialog() {
   let lastGroup = ''
   return (
     <div className="overlay-backdrop dim top" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="palette" ref={modalFocus} role="dialog" aria-modal="true" aria-label="Command palette">
+      <div
+        className="palette"
+        ref={modalFocus}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            close()
+          }
+        }}
+      >
         <div className="pal-input">
           <Icon name="search" size={14} />
           <input
@@ -388,8 +394,11 @@ function PaletteDialog() {
             placeholder="Search captured URLs, views and commands…"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') close()
-              else if (e.key === 'ArrowDown') (e.preventDefault(), setIndex((i) => (results.length ? Math.min(results.length - 1, Math.max(0, i + 1)) : 0)))
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                close()
+              } else if (e.key === 'ArrowDown') (e.preventDefault(), setIndex((i) => (results.length ? Math.min(results.length - 1, Math.max(0, i + 1)) : 0)))
               else if (e.key === 'ArrowUp') (e.preventDefault(), setIndex((i) => Math.max(0, i - 1)))
               else if (e.key === 'Enter') (e.preventDefault(), run(results[index]))
             }}
