@@ -19,7 +19,7 @@ import { WirestoatDb } from '../src/main/db/database'
 import { loadClientTlsFromSettings } from '../src/main/replay/httpClient'
 import { stripPort, TabManager } from '../src/main/browser/tabManager'
 import { hardenSessionPermissions, isAllowedPageNavigation, isAllowedShellRequestUrl, resolveDevRendererUrl, unprepareSession } from '../src/main/browser/security'
-import { Controller, sanitizeDownloadFilename } from '../src/main/controller'
+import { Controller, readBoundedFile, sanitizeDownloadFilename } from '../src/main/controller'
 import { CH } from '../src/shared/ipc'
 
 describe('Step 8: Browser usability, User-Agent override, and mTLS transport', () => {
@@ -375,5 +375,126 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
     expect(mgr.notifyTimer).not.toBeNull()
     mgr.closeAll()
     expect(mgr.notifyTimer).toBeNull()
+  })
+
+  it('bounds file reads before loading, scopes OAST polls by project, caps Auto-Authz queue, and forwards mTLS/UA/auth to WS client', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wirestoat-m8-'))
+    try {
+      const big = join(dir, 'big.bin')
+      writeFileSync(big, Buffer.alloc(2048, 0x41))
+      await expect(readBoundedFile(big, 1024, 'Test file')).rejects.toThrow(/exceeds/)
+      await expect(readBoundedFile(dir, 1024, 'Test file')).rejects.toThrow(/regular file/)
+      expect((await readBoundedFile(big, 4096, 'Test file')).length).toBe(2048)
+
+      // OAST poll scoping by projectId
+      let finishA!: () => void
+      const pollCalls: string[] = []
+      const c: any = Object.assign(Object.create(Controller.prototype), {
+        workspace: { project: { id: 'proj-A' }, scope: [{ id: 's1', pattern: 'api.test', kind: 'include', enabled: true }], session: () => ({ id: 'sess-1' }) },
+        oastPollInFlight: null,
+        doPollOast() {
+          const pid = this.workspace.project.id
+          pollCalls.push(pid)
+          if (pid === 'proj-A') {
+            return new Promise((resolve) => {
+              finishA = () => resolve({ config: {} as any, payloads: [], callbacks: [], polling: false })
+            })
+          }
+          return Promise.resolve({ config: {} as any, payloads: [{ id: 'p-b' }], callbacks: [], polling: false })
+        }
+      })
+      const pA1 = c.pollOast()
+      const pA2 = c.pollOast()
+      expect(pA1).toBe(pA2)
+      c.workspace.project = { id: 'proj-B' }
+      const pB = c.pollOast()
+      expect(pB).not.toBe(pA1)
+      expect((await pB).payloads).toEqual([{ id: 'p-b' }])
+      finishA()
+      await pA1
+      expect(pollCalls).toEqual(['proj-A', 'proj-B'])
+
+      // Auto-Authz skips postDataTruncated and caps queue at 200
+      const authzCtrl: any = Object.assign(Object.create(Controller.prototype), {
+        workspace: { project: { id: 'proj-1' }, scope: [{ id: 's1', pattern: 'api.test', kind: 'include', enabled: true }] },
+        authzConfig: () => ({ enabled: true, deduplicate: false, skipStatic: false, onlyInScope: true, testTargets: [null] }),
+        authzTriggeredIds: new Set<string>(),
+        authzSeenKeys: new Set<string>(),
+        authzQueue: Array.from({ length: 200 }, () => async () => {}),
+        enqueueAuthz: vi.fn()
+      })
+      authzCtrl.maybeQueueAutoAuthz({
+        id: 'r-trunc',
+        sessionId: 's1',
+        method: 'POST',
+        url: 'https://api.test/items',
+        host: 'api.test',
+        path: '/items',
+        headers: [],
+        resourceType: 'Fetch',
+        finished: true,
+        inScope: true,
+        postDataTruncated: true,
+        response: { status: 200, statusText: 'OK', headers: [], mimeType: 'application/json', protocol: 'HTTP/1.1', fromCache: false }
+      })
+      expect(authzCtrl.enqueueAuthz).not.toHaveBeenCalled()
+      authzCtrl.maybeQueueAutoAuthz({
+        id: 'r-full-queue',
+        sessionId: 's1',
+        method: 'GET',
+        url: 'https://api.test/items',
+        host: 'api.test',
+        path: '/items',
+        headers: [],
+        resourceType: 'Fetch',
+        finished: true,
+        inScope: true,
+        response: { status: 200, statusText: 'OK', headers: [], mimeType: 'application/json', protocol: 'HTTP/1.1', fromCache: false }
+      })
+      expect(authzCtrl.enqueueAuthz).not.toHaveBeenCalled()
+
+      // connectWsClient forwards clientTls, defaultUserAgent, and AuthTracker headers
+      const certPath = join(dir, 'c.pem')
+      const keyPath = join(dir, 'k.key')
+      writeFileSync(certPath, 'CERT-WS', 'utf8')
+      writeFileSync(keyPath, 'KEY-WS', 'utf8')
+      const connectSpy = vi.fn().mockResolvedValue({ id: 'ws-1', url: 'wss://api.test/ws', status: 'open', createdAt: 1 })
+      const wsCtrl: any = Object.assign(Object.create(Controller.prototype), {
+        workspace: {
+          scope: [{ id: 's1', pattern: 'api.test', kind: 'include', enabled: true }],
+          session: (id: string) => (id === 'sess-1' ? { id: 'sess-1', name: 'Admin', persistent: false } : undefined)
+        },
+        auth: {
+          records: () => [{ host: 'https://api.test', headers: [['authorization', 'Bearer ws-secret']], updatedAt: 1 }]
+        },
+        identityConfig: () => ({ customAuthHeaders: [], crossOriginMaps: [], bodyQueryRules: [] }),
+        networkSettings: () => ({
+          upstreamProxy: '',
+          proxyBypass: '',
+          ignoreTlsErrors: false,
+          defaultHttp2: false,
+          defaultFollowRedirects: false,
+          bodyCacheMaxMb: 50,
+          userAgent: 'WS-Agent/2.0',
+          clientCertPath: certPath,
+          clientKeyPath: keyPath,
+          clientPfxPath: '',
+          clientCertPassphrase: ''
+        }),
+        wsClient: { connect: connectSpy }
+      })
+      await wsCtrl.connectWsClient('wss://api.test/ws', { sessionId: 'sess-1', subprotocol: 'graphql-ws' })
+      expect(connectSpy).toHaveBeenCalledWith(
+        'wss://api.test/ws',
+        expect.objectContaining({
+          subprotocol: 'graphql-ws',
+          defaultUserAgent: 'WS-Agent/2.0',
+          extraHeaders: [['authorization', 'Bearer ws-secret']],
+          clientTls: expect.objectContaining({ cert: Buffer.from('CERT-WS'), key: Buffer.from('KEY-WS') })
+        })
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

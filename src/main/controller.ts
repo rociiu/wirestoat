@@ -12,6 +12,7 @@ import type {
   CookieInfo,
   DomStorageSnapshot,
   EvidenceInput,
+  Header,
   LocalProxyConfig,
   LocalProxyState,
   NetworkRequest,
@@ -128,6 +129,29 @@ const NO_CREDENTIALS_COLOR = '#8b94a5'
  * single place the IPC layer talks to. Everything the renderer can do goes
  * through here.
  */
+const MAX_AUTHZ_QUEUE = 200
+const MAX_AUTHZ_SEEN_KEYS = 5_000
+const MAX_AUTHZ_TRIGGERED_IDS = 10_000
+const MAX_REPLAY_FILE_BYTES = 10 * 1024 * 1024
+const MAX_HAR_FILE_BYTES = 50 * 1024 * 1024
+const MAX_OPENAPI_FILE_BYTES = 20 * 1024 * 1024
+const MAX_INTRUDER_LIST_BYTES = 10 * 1024 * 1024
+
+function addBounded(set: Set<string>, value: string, max: number): void {
+  set.add(value)
+  while (set.size > max) set.delete(set.values().next().value!)
+}
+
+export async function readBoundedFile(filePath: string, maxBytes: number, label: string): Promise<Buffer> {
+  const info = await stat(filePath)
+  if (!info.isFile()) throw new Error(`${label} must be a regular file.`)
+  const mb = Math.round(maxBytes / (1024 * 1024))
+  if (info.size > maxBytes) throw new Error(`${label} exceeds the ${mb} MB limit.`)
+  const buf = await readFile(filePath)
+  if (buf.length > maxBytes) throw new Error(`${label} exceeds the ${mb} MB limit.`)
+  return buf
+}
+
 export class Controller {
   readonly workspace: Workspace
   readonly tabs: TabManager
@@ -179,7 +203,7 @@ export class Controller {
   private oastLastPollAt?: number
   private oastLastError: string | null = null
   private oastTimer: NodeJS.Timeout | null = null
-  private oastPollInFlight: Promise<OastState> | null = null
+  private oastPollInFlight: { projectId: string; promise: Promise<OastState> } | null = null
   private interactsh = new InteractshClient()
   /** Tabs with DOM Monitor enabled (preserved across blank tabs and session switches). */
   private domMonitorTabs = new Set<string>()
@@ -1495,6 +1519,7 @@ export class Controller {
       this.oastCallbacks = oastData.callbacks
       this.oastLastPollAt = undefined
       this.oastLastError = null
+      this.oastPollInFlight = null
       this.interactsh?.reset()
       this.syncOastPoller?.()
       this.broadcastOast?.()
@@ -1589,9 +1614,10 @@ export class Controller {
       filters: [{ name: 'HTTP Archive (HAR)', extensions: ['har', 'json'] }]
     })
     if (res.canceled || !res.filePaths[0]) return null
+    const buf = await readBoundedFile(res.filePaths[0], MAX_HAR_FILE_BYTES, 'HAR archive')
     let raw: unknown
     try {
-      raw = JSON.parse(await readFile(res.filePaths[0], 'utf8'))
+      raw = JSON.parse(buf.toString('utf8'))
     } catch {
       throw new Error('Could not read that file as JSON.')
     }
@@ -1846,11 +1872,17 @@ export class Controller {
   }
 
   pollOast(): Promise<OastState> {
-    if (this.oastPollInFlight) return this.oastPollInFlight
-    this.oastPollInFlight = this.doPollOast().finally(() => {
-      this.oastPollInFlight = null
+    const projectId = this.workspace.project.id
+    if (this.oastPollInFlight?.projectId === projectId) return this.oastPollInFlight.promise
+    const entry: { projectId: string; promise: Promise<OastState> } = {
+      projectId,
+      promise: null as unknown as Promise<OastState>
+    }
+    entry.promise = this.doPollOast().finally(() => {
+      if (this.oastPollInFlight === entry) this.oastPollInFlight = null
     })
-    return this.oastPollInFlight
+    this.oastPollInFlight = entry
+    return entry.promise
   }
 
   private async doPollOast(): Promise<OastState> {
@@ -2234,8 +2266,7 @@ export class Controller {
     })
     if (res.canceled || !res.filePaths[0]) return null
     const filePath = res.filePaths[0]
-    const buf = await readFile(filePath)
-    if (buf.length > 10 * 1024 * 1024) throw new Error('File exceeds the 10 MB upload attachment limit.')
+    const buf = await readBoundedFile(filePath, MAX_REPLAY_FILE_BYTES, 'Upload attachment')
     const name = filePath.split(/[/\\]/).pop() ?? 'file.bin'
     const ext = name.split('.').pop()?.toLowerCase() ?? ''
     const mimeByExt: Record<string, string> = {
@@ -2270,9 +2301,10 @@ export class Controller {
       filters: [{ name: 'OpenAPI JSON', extensions: ['json'] }]
     })
     if (res.canceled || !res.filePaths[0]) return null
+    const buf = await readBoundedFile(res.filePaths[0], MAX_OPENAPI_FILE_BYTES, 'OpenAPI document')
     let raw: unknown
     try {
-      raw = JSON.parse(await readFile(res.filePaths[0], 'utf8'))
+      raw = JSON.parse(buf.toString('utf8'))
     } catch {
       throw new Error('Could not read that file as JSON.')
     }
@@ -2551,16 +2583,18 @@ export class Controller {
   private maybeQueueAutoAuthz(req: NetworkRequest): void {
     const cfg = this.authzConfig()
     if (!cfg.enabled) return
+    if (req.postDataTruncated) return
     if (this.authzTriggeredIds.has(req.id)) return
+    if (this.authzQueue.length >= MAX_AUTHZ_QUEUE) return
     if (!shouldAutoTestRequest(req, cfg, { scoped: hasScope(this.workspace.scope) })) return
     // When a request has a POST body not yet loaded inline (e.g. large GraphQL body), defer dedup until body is fetched.
     const needsPostBodyForDedup = req.hasPostData && req.postData === undefined
     if (!needsPostBodyForDedup) {
       const dedup = authzDedupKey(req.method, req.url, req.postData)
       if (cfg.deduplicate && this.authzSeenKeys.has(dedup)) return
-      if (cfg.deduplicate) this.authzSeenKeys.add(dedup)
+      if (cfg.deduplicate) addBounded(this.authzSeenKeys, dedup, MAX_AUTHZ_SEEN_KEYS)
     }
-    this.authzTriggeredIds.add(req.id)
+    addBounded(this.authzTriggeredIds, req.id, MAX_AUTHZ_TRIGGERED_IDS)
     const projectId = this.workspace.project.id
     this.enqueueAuthz(() => this.runAuthzForRequest(projectId, req, cfg, needsPostBodyForDedup))
   }
@@ -2639,12 +2673,12 @@ export class Controller {
   }
 
   private async runAuthzForRequest(projectId: string, req: NetworkRequest, cfg: AuthzConfig, checkDedupAfterBody = false): Promise<void> {
-    if (this.workspace.project.id !== projectId || !req.response) return
+    if (this.workspace.project.id !== projectId || !req.response || req.postDataTruncated) return
     const postData = req.hasPostData ? ((await this.getPostData(req.id)) ?? '') : ''
     if (checkDedupAfterBody && cfg.deduplicate) {
       const dedup = authzDedupKey(req.method, req.url, postData)
       if (this.authzSeenKeys.has(dedup)) return
-      this.authzSeenKeys.add(dedup)
+      addBounded(this.authzSeenKeys, dedup, MAX_AUTHZ_SEEN_KEYS)
     }
     const baselineRequest = replayFromCaptured(req, postData)
     let baselineResponse: import('@shared/types').ReplayResponseSnapshot | undefined
@@ -2866,7 +2900,7 @@ export class Controller {
     })
     if (res.canceled || !res.filePaths[0]) return null
     const filePath = res.filePaths[0]
-    const raw = await readFile(filePath, 'utf8')
+    const raw = (await readBoundedFile(filePath, MAX_INTRUDER_LIST_BYTES, 'Test-data list')).toString('utf8')
     const lines = parsePayloads(raw).slice(0, MAX_PAYLOADS)
     const name = filePath.split(/[/\\]/).pop() ?? 'list.txt'
     return { name, lines }
@@ -3353,20 +3387,30 @@ export class Controller {
     if (!isInScope(this.workspace.scope, httpEquivalent)) throw new Error(`${parsed.host} is outside the project scope.`)
 
     let cookieHeader: string | undefined
+    let extraHeaders: Header[] | undefined
     if (opts?.sessionId) {
       const session = this.workspace.session(opts.sessionId)
       if (session) {
-        const cookies = await electronSession.fromPartition(partitionFor(session)).cookies.get({ url: httpEquivalent })
-        if (cookies.length) cookieHeader = buildCookieHeader(cookies.map((c): [string, string] => [c.name, c.value]))
+        if (typeof electronSession?.fromPartition === 'function') {
+          const cookies = await electronSession.fromPartition(partitionFor(session)).cookies.get({ url: httpEquivalent })
+          if (cookies.length) cookieHeader = buildCookieHeader(cookies.map((c): [string, string] => [c.name, c.value]))
+        }
+        const httpOrigin = new URL(httpEquivalent).origin
+        const seen = pickSeenHeaders(this.auth.records(session.id), httpOrigin, this.identityConfig().crossOriginMaps)
+        const headers = seen?.headers.filter(([k]) => k.toLowerCase() !== 'cookie') ?? []
+        if (headers.length) extraHeaders = headers
       }
     }
-    const net = this.networkSettings()
+    const transport = this.transportOptions()
     return this.wsClient.connect(parsed.href, {
       cookieHeader,
+      extraHeaders,
       subprotocol: opts?.subprotocol,
-      ignoreTlsErrors: net.ignoreTlsErrors,
-      upstreamProxy: net.upstreamProxy || undefined,
-      proxyBypass: net.proxyBypass || undefined
+      ignoreTlsErrors: transport.ignoreTlsErrors,
+      upstreamProxy: transport.upstreamProxy,
+      proxyBypass: transport.proxyBypass,
+      clientTls: transport.clientTls,
+      defaultUserAgent: transport.defaultUserAgent
     })
   }
 
