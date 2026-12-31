@@ -1,4 +1,5 @@
 import type { ScopeRule } from './types'
+import { compileSafeRegex } from './safeRegex'
 
 /**
  * Scope patterns support:
@@ -9,12 +10,26 @@ import type { ScopeRule } from './types'
  *   https://example.com/admin/* scheme + host + path prefix/glob
  *   re:^https://example\.com/v[12]/  full-URL regular expression
  */
+function stripTrailingDots(host: string): string {
+  if (/^\[[^\]]+\](:\d+)?$/.test(host)) return host
+  const portMatch = host.match(/^([^:]+)(:\d+)$/)
+  if (portMatch) return `${portMatch[1].replace(/\.+$/, '')}${portMatch[2]}`
+  return host.replace(/\.+$/, '')
+}
+
+function stripHostPort(host: string): string {
+  const m = host.match(/^(\[[^\]]+\]|[^:]+):\d+$/)
+  return m ? m[1] : host
+}
+
 export function normalizePattern(input: string): string {
-  return input
+  const raw = input
     .trim()
     .toLowerCase()
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
     .replace(/[/?#].*$/, '')
+    .replace(/^[^@]*@/, '')
+  return stripTrailingDots(raw)
 }
 
 /**
@@ -32,31 +47,68 @@ export function normalizeScopePattern(input: string): string {
   const schemeMatch = trimmed.match(/^([a-z][a-z0-9+.-]*):\/\/(.*)$/i)
   const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : null
   const rest = (schemeMatch ? schemeMatch[2] : trimmed).replace(/#.*$/, '')
-  const slash = rest.indexOf('/')
-  const host = (slash === -1 ? rest : rest.slice(0, slash)).toLowerCase()
+  const sep = rest.search(/[/?]/)
+  const rawAuthority = (sep === -1 ? rest : rest.slice(0, sep)).toLowerCase()
+  const host = stripTrailingDots(rawAuthority.replace(/^[^@]*@/, ''))
   if (!host) return ''
-  const path = slash === -1 ? '' : rest.slice(slash)
+  const path = sep === -1 ? '' : rest[sep] === '?' ? `/${rest.slice(sep)}` : rest.slice(sep)
   const cleanPath = path === '/' ? '' : path
   if (!scheme && !cleanPath) return host
   return `${scheme ? `${scheme}://` : ''}${host}${cleanPath}`
 }
 
-function globToRegExp(glob: string, slashSafe = false): RegExp {
-  const escaped = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, slashSafe ? '[^/]*' : '.*')
-  return new RegExp(`^${escaped}$`)
+/**
+ * Linear-time glob matcher supporting `*` wildcards while treating `?` and all
+ * regex metacharacters as literals (immune to ReDoS and SyntaxError).
+ */
+export function globMatchLinear(pattern: string, value: string, slashSafe = false): boolean {
+  let pi = 0
+  let vi = 0
+  let starPi = -1
+  let starVi = -1
+  while (vi < value.length) {
+    if (pi < pattern.length && pattern[pi] === '*') {
+      starPi = pi++
+      starVi = vi
+    } else if (pi < pattern.length && pattern[pi] === value[vi]) {
+      pi++
+      vi++
+    } else if (starPi !== -1) {
+      if (slashSafe && value[starVi] === '/') return false
+      vi = ++starVi
+      pi = starPi + 1
+    } else {
+      return false
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === '*') pi++
+  return pi === pattern.length
+}
+
+const regexCache = new Map<string, RegExp | null>()
+const MAX_REGEX_CACHE = 256
+
+function compileScopeRegex(source: string): RegExp | null {
+  if (regexCache.has(source)) return regexCache.get(source)!
+  const compiled = compileSafeRegex(source)
+  if (regexCache.size >= MAX_REGEX_CACHE) {
+    regexCache.delete(regexCache.keys().next().value!)
+  }
+  regexCache.set(source, compiled)
+  return compiled
 }
 
 export function hostMatches(pattern: string, host: string): boolean {
   const p = normalizePattern(pattern)
-  const h = host.toLowerCase()
-  if (!p) return false
+  const h = stripTrailingDots(host.trim().toLowerCase().replace(/^[^@]*@/, ''))
+  if (!p || !h) return false
   const patternHasPort = /:\d+$/.test(p)
-  const hostname = patternHasPort ? h : h.replace(/:\d+$/, '')
+  const hostname = patternHasPort ? h : stripHostPort(h)
   if (p.startsWith('*.')) {
     const apex = p.slice(2)
     if (hostname === apex) return true
   }
-  return globToRegExp(p, true).test(hostname)
+  return globMatchLinear(p, hostname, true)
 }
 
 function pathMatches(patternPath: string, actualPathWithQuery: string): boolean {
@@ -64,7 +116,10 @@ function pathMatches(patternPath: string, actualPathWithQuery: string): boolean 
   const actualPath = actualPathWithQuery.split('?')[0] || '/'
   if (patternPath.includes('*')) {
     const target = patternPath.includes('?') ? actualPathWithQuery : actualPath
-    return globToRegExp(patternPath, false).test(target)
+    return globMatchLinear(patternPath, target, false)
+  }
+  if (patternPath.includes('?')) {
+    return actualPathWithQuery === patternPath || actualPathWithQuery.startsWith(`${patternPath}&`)
   }
   const normalized = patternPath.endsWith('/') ? patternPath.slice(0, -1) : patternPath
   return actualPath === normalized || actualPath.startsWith(`${normalized}/`) || actualPathWithQuery.startsWith(`${normalized}?`)
@@ -75,11 +130,8 @@ export function urlMatchesScope(pattern: string, url: string): boolean {
   const norm = normalizeScopePattern(pattern)
   if (!norm) return false
   if (norm.startsWith('re:')) {
-    try {
-      return new RegExp(norm.slice(3)).test(url)
-    } catch {
-      return false
-    }
+    const re = compileScopeRegex(norm.slice(3))
+    return re ? re.test(url) : false
   }
   let parsed: URL
   try {
