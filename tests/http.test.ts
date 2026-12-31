@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  formatRawRequest, parseRawRequest, toCurl, withParams, paramsOf, parseCookieHeader,
+  formatRawRequest, parseRawRequest, toCurl, toFfuf, withParams, paramsOf, parseCookieHeader,
   buildCookieHeader, parseSetCookie, setHeader, headersFromObject
 } from '@shared/http'
 import { normalizeAddress, splitUrl } from '@shared/url'
@@ -36,6 +36,11 @@ describe('curl', () => {
     expect(c).toContain("-X POST 'https://example.com/api/profile?a=1'")
     expect(c).toContain(`'Authorization: Bearer it'\\''s'`)
     expect(c).toContain(`--data-raw '{"name":"Alice"}'`)
+  })
+  it('shell-quotes hostile HTTP methods in toCurl and toFfuf', () => {
+    const hostile = { ...req, method: "GET;$(touch /tmp/pwn)'" }
+    expect(toCurl(hostile)).toContain(`-X 'GET;$(touch /tmp/pwn)'\\'''`)
+    expect(toFfuf(hostile)).toContain(`-X 'GET;$(touch /tmp/pwn)'\\'''`)
   })
 })
 

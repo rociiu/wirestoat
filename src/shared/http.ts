@@ -238,9 +238,16 @@ function shq(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`
 }
 
+const SAFE_SHELL_METHOD = /^[A-Za-z0-9_-]+$/
+
+function shqMethod(method: string): string {
+  const clean = method.trim() || 'GET'
+  return SAFE_SHELL_METHOD.test(clean) ? clean : shq(clean)
+}
+
 export function toCurl(req: ReplayRequestSnapshot): string {
   const targetUrl = effectiveTargetUrl(req)
-  const lines = [`curl -i -s -X ${req.method} ${shq(targetUrl)}`]
+  const lines = [`curl -i -s -g -X ${shqMethod(req.method)} ${shq(targetUrl)}`]
   if (req.options?.ignoreTlsErrors) lines[0] += ' -k'
   if (req.options?.followRedirects) lines[0] += ' -L'
   for (const [k, v] of req.headers) {
@@ -294,7 +301,7 @@ export function toFetch(req: ReplayRequestSnapshot): string {
 /** Generate an `ffuf` CLI command ready for fuzzing (user replaces a param value with FUZZ). */
 export function toFfuf(req: ReplayRequestSnapshot): string {
   const url = effectiveTargetUrl(req)
-  const lines = [`ffuf -u ${shq(url)} -X ${req.method} -w wordlist.txt`]
+  const lines = [`ffuf -u ${shq(url)} -X ${shqMethod(req.method)} -w wordlist.txt`]
   for (const [k, v] of req.headers) {
     const lower = k.toLowerCase()
     if (lower === 'content-length' || lower.startsWith(':')) continue
