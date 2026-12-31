@@ -65,7 +65,8 @@ function checkCookies(r: NetworkRequest, res: Header[], emit: Emit): void {
         detail: sameSite === 'none' ? 'It is sent on cross-site requests; check CSRF protections.' : 'Browsers default to Lax, but older ones send it cross-site.'
       }, r)
     const domain = attrs.get('domain')?.replace(/^\./, '').toLowerCase()
-    if (domain && domain === siteOf(r.host) && domain !== r.host.replace(/:\d+$/, ''))
+    const cleanHost = r.host.replace(/:\d+$/, '').replace(/\.+$/, '').toLowerCase()
+    if (domain && domain === siteOf(r.host) && domain !== cleanHost)
       emit({ key: `cookie-domain:${c.name}`, subject, category: 'Cookies', level: 'info', title: `Cookie “${c.name}” scoped to the whole of ${domain}`, detail: `Domain=${domain} shares it with every subdomain of ${domain}.` }, r)
   }
 }
@@ -170,7 +171,8 @@ function checkApi(r: NetworkRequest, emit: Emit): void {
 
 const REDIRECT_PARAM_RE = /^(next|redirect|redirect_uri|redirect_url|return|return_to|returnto|continue|goto|url|dest|destination|callback_url|target)$/i
 const INTERESTING_PARAM_RE = /^(file|filename|path|filepath|template|page|view|doc|document|webhook|endpoint|proxy|fetch|host|domain|user_id|userid|account_id|accountid|org_id|tenant_id|role|is_admin|admin|price|amount|discount)$/i
-const RESPONSE_SECRET_RE = /\b(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|sk_live_[0-9a-zA-Z]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)\b/
+const RESPONSE_SECRET_RE =
+  /(\b(?:AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk_live_[0-9a-zA-Z]{16,}|xox[baprs]-[A-Za-z0-9-]{10,})\b|-----BEGIN (?:RSA |EC |DSA |OPENSSH |ED25519 |PGP )?PRIVATE KEY-----)/
 
 function checkBountyLeads(r: NetworkRequest, res: Header[], emit: Emit, body?: string): void {
   // 1. Open-redirect & interesting parameter tagging

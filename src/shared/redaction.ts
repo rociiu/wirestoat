@@ -82,34 +82,73 @@ export function redactText(text: string, opts: RedactionOptions = DEFAULT_REDACT
   }
 
   if (cfg.authHeaders) {
-    out = out.replace(/^([A-Za-z0-9-]+)(\s*:\s*)(.+)$/gm, (full, name: string, sep: string) => {
+    // Raw HTTP header lines (preserving CRLF \r endings)
+    out = out.replace(/^([A-Za-z0-9-]+)(\s*:\s*)([^\r\n]+)$/gm, (full, name: string, sep: string) => {
       if (!isAuthHeader(name)) return full
       count++
       return `${name}${sep}[REDACTED_AUTH]`
     })
+    // cURL -H / --header with auth header names
+    out = out.replace(/((?:-H|--header)\s+['"])([A-Za-z0-9-]+)(\s*:\s*)([^'"\r\n]+)(['"])/gi, (full, pre: string, name: string, sep: string, _val: string, q: string) => {
+      if (!isAuthHeader(name)) return full
+      count++
+      return `${pre}${name}${sep}[REDACTED_AUTH]${q}`
+    })
+    // cURL -u / --user basic credentials
+    rep(/((?:-u|--user)\s+)(['"])([^'"\r\n]+)\2/gi, (_m, flag, q) => `${flag}${q}[REDACTED_CREDENTIALS]${q}`)
+    rep(/((?:-u|--user)\s+)([^\s'"\r\n]+)/gi, (_m, flag) => `${flag}[REDACTED_CREDENTIALS]`)
+    // JSON auth / secret string fields
+    rep(
+      /("(?:authorization|access_?token|refresh_?token|id_?token|api_?key|api_?secret|client_?secret|secret_?key|private_?key|password|passwd|session_?token|auth_?token|csrf_?token)"\s*:\s*")([^"\\\r\n]{4,})(")/gi,
+      (_m, pre, _val, post) => `${pre}[REDACTED_SECRET]${post}`
+    )
   }
   if (cfg.cookies) {
-    rep(/^(cookie\s*:\s*)(.+)$/gim, (_m, head, val) => {
+    rep(/^(cookie\s*:\s*)([^\r\n]+)$/gim, (_m, head, val) => {
       const masked = val.replace(/([^=;\s]+)=([^;\r\n]+)/g, '$1=[REDACTED]')
       return `${head}${masked}`
     })
-    rep(/^(set-cookie\s*:\s*)(.+)$/gim, (_m, head, val) => {
+    rep(/^(set-cookie\s*:\s*)([^\r\n]+)$/gim, (_m, head, val) => {
       const semi = val.indexOf(';')
       const first = semi === -1 ? val : val.slice(0, semi)
       const rest = semi === -1 ? '' : val.slice(semi)
       const masked = first.replace(/([^=;\s]+)=([^;\r\n]*)/, '$1=[REDACTED]')
       return `${head}${masked}${rest}`
     })
+    // cURL -b / --cookie
+    rep(/((?:-b|--cookie)\s+['"])([^'"\r\n]+)(['"])/gi, (_m, pre, val, q) => {
+      const masked = val.replace(/([^=;\s]+)=([^;\r\n]+)/g, '$1=[REDACTED]')
+      return `${pre}${masked}${q}`
+    })
   }
   if (cfg.tokens) {
     const pem = redactPemBlocks(out)
     out = pem.text
     count += pem.count
-    rep(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?![A-Za-z0-9_-])/g, () => '[REDACTED_JWT]')
-    rep(/\b(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk_live_[0-9a-zA-Z]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z\-_]{35})\b/g, () => '[REDACTED_SECRET]')
+    // URL userinfo credentials (run before email redaction so user:pass@host isn't corrupted)
+    rep(/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, (_m, proto) => `${proto}[REDACTED_USER]:[REDACTED_PASS]@`)
+    // URL query string tokens/keys/signatures
+    rep(
+      /([?&](?:access_?token|id_?token|refresh_?token|api_?key|apikey|token|auth|secret|session_?id|sig|signature|x-amz-security-token|x-amz-credential)=)([^&\s"'<>#]+)/gi,
+      (_m, prefix) => `${prefix}[REDACTED_TOKEN]`
+    )
+    // JWTs (including after URL-encoding delimiters like %20, %22, =)
+    rep(/(?:(?<![A-Za-z0-9_-])|(?<=%[0-9A-Fa-f]{2}))eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?![A-Za-z0-9_-])/g, () => '[REDACTED_JWT]')
+    // Well-known secret key formats (AWS AKIA/ASIA, GitHub, GitLab, OpenAI, Anthropic, Stripe, Slack, Google, npm, PyPI)
+    rep(
+      /(?:(?<![A-Za-z0-9_-])|(?<=%[0-9A-Fa-f]{2}))(?:(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|sk-(?:proj|ant)-[A-Za-z0-9_-]{20,}|sk_live_[0-9a-zA-Z]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z\-_]{35}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g,
+      () => '[REDACTED_SECRET]'
+    )
   }
   if (cfg.emails) {
-    rep(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, () => '[REDACTED_EMAIL]')
+    // Avoid matching URL authority userinfo (e.g. https://user@host.com or already-redacted [REDACTED_PASS]@host)
+    out = out.replace(/(?<![:/\]])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, (match, offset: number, full: string) => {
+      const lineStart = full.lastIndexOf('\n', offset) + 1
+      const before = full.slice(lineStart, offset)
+      if (/https?:\/\/[^\s]*$/.test(before)) return match
+      count++
+      return '[REDACTED_EMAIL]'
+    })
   }
   return { text: out, count }
 }

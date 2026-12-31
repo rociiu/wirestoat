@@ -57,4 +57,17 @@ describe('observe', () => {
     const r = makeRequest({ url: 'http://shop.test/', resourceType: 'Fetch', response: res([['set-cookie', 'session=; Max-Age=0'], ['set-cookie', 'pref=1']], 200, 'application/json') })
     expect(observe([r]).map((o) => o.key)).toEqual([])
   })
+
+  it('detects PEM private keys in responses and cross-site CORS across multi-label public suffixes', () => {
+    const pemReq = makeRequest({
+      id: 'pem1',
+      url: 'https://bank.co.uk/debug',
+      resourceType: 'Fetch',
+      headers: [['Origin', 'https://evil.co.uk']],
+      response: res([['access-control-allow-origin', 'https://evil.co.uk'], ['access-control-allow-credentials', 'true']], 200, 'text/plain')
+    })
+    const obs = observe([pemReq], () => '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----')
+    expect(obs.map((o) => o.key)).toContain('cors-reflect@bank.co.uk')
+    expect(obs.some((o) => o.title.includes('Potential secret or key'))).toBe(true)
+  })
 })

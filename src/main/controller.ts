@@ -2662,6 +2662,7 @@ export class Controller {
         const evalRes = evaluateAuthzCell(
           {
             status: base.baselineStatus,
+            headers: base.baselineResponse?.headers,
             body: base.baselineResponse ? (base.baselineResponse.bodyBase64 ? undefined : base.baselineResponse.body) : undefined,
             size: base.baselineSize,
             mimeType: base.baselineResponse?.mimeType,

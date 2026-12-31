@@ -1,5 +1,6 @@
 import type { ReplayRequestSnapshot, ReplayResponseSnapshot, Extraction, SequenceStep, Sequence } from './types'
 import { buildCookieHeader, parseCookieHeader, setHeader } from './http'
+import { isPublicSuffixDomain } from './identity'
 
 /** How many steps a sequence may hold, so a stray import can't launch a runaway chain. */
 export const MAX_STEPS = 50
@@ -36,14 +37,50 @@ export function extractSetCookie(response: ReplayResponseSnapshot, name: string)
 /** Simple per-run cookie jar keyed by `host` (host-only) or `.domain` (subdomain-scoped) -> `cookieName -> value`. */
 export type SequenceCookieJar = Map<string, Map<string, string>>
 
-/** Record any `Set-Cookie` headers from `response` into `jar` for the request's host. */
+interface JarCookie {
+  name: string
+  value: string
+  domainKey: string
+  path: string
+  secure: boolean
+  order: number
+}
+
+const jarMeta = new WeakMap<SequenceCookieJar, Map<string, JarCookie>>()
+let cookieOrderSeq = 0
+
+function defaultCookiePath(pathname: string): string {
+  if (!pathname || !pathname.startsWith('/')) return '/'
+  const lastSlash = pathname.lastIndexOf('/')
+  if (lastSlash <= 0) return '/'
+  return pathname.slice(0, lastSlash)
+}
+
+function cookiePathMatches(reqPath: string, cookiePath: string): boolean {
+  if (reqPath === cookiePath) return true
+  if (cookiePath.endsWith('/')) return reqPath.startsWith(cookiePath)
+  return reqPath.startsWith(`${cookiePath}/`)
+}
+
+function isIpLiteral(host: string): boolean {
+  return /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')
+}
+
+/** Record any `Set-Cookie` headers from `response` into `jar` for the request's host (RFC 6265 Path/Secure/Domain). */
 export function collectSetCookies(response: ReplayResponseSnapshot, requestUrl: string, jar: SequenceCookieJar): void {
-  let host: string
+  let parsed: URL
   try {
-    host = new URL(requestUrl).hostname.toLowerCase()
+    parsed = new URL(requestUrl)
   } catch {
     return
   }
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '')
+  let meta = jarMeta.get(jar)
+  if (!meta) {
+    meta = new Map()
+    jarMeta.set(jar, meta)
+  }
+
   for (const [k, v] of response.headers) {
     if (k.toLowerCase() !== 'set-cookie') continue
     const parts = v.split(';').map((p) => p.trim())
@@ -53,6 +90,8 @@ export function collectSetCookies(response: ReplayResponseSnapshot, requestUrl: 
     const cname = pair.slice(0, eq).trim()
     const cval = pair.slice(eq + 1).trim()
     let bucketKey = host
+    let path = defaultCookiePath(parsed.pathname)
+    let secure = false
     let expired = false
     let rejectedDomain = false
     for (const attr of parts.slice(1)) {
@@ -60,9 +99,15 @@ export function collectSetCookies(response: ReplayResponseSnapshot, requestUrl: 
       const lower = (aEq === -1 ? attr : attr.slice(0, aEq)).trim().toLowerCase()
       const av = (aEq === -1 ? '' : attr.slice(aEq + 1)).trim()
       if (lower === 'domain' && av) {
-        const d = av.replace(/^\./, '').toLowerCase()
-        if (d && (host === d || host.endsWith(`.${d}`))) bucketKey = `.${d}`
+        const d = av.replace(/^\.+|\.+$/g, '').toLowerCase()
+        const validHost = !isIpLiteral(host) && !isPublicSuffixDomain(d)
+        if (d && validHost && (host === d || host.endsWith(`.${d}`))) bucketKey = `.${d}`
+        else if (d && d === host) bucketKey = host
         else rejectedDomain = true
+      } else if (lower === 'path' && av) {
+        path = av.startsWith('/') ? av : defaultCookiePath(parsed.pathname)
+      } else if (lower === 'secure') {
+        secure = true
       } else if (lower === 'max-age' && av !== '') {
         const secs = Number(av)
         if (Number.isFinite(secs) && secs <= 0) expired = true
@@ -72,30 +117,71 @@ export function collectSetCookies(response: ReplayResponseSnapshot, requestUrl: 
       }
     }
     if (rejectedDomain) continue
+    const metaKey = `${bucketKey}\0${path}\0${cname}`
     let bucket = jar.get(bucketKey)
-    if (!bucket) jar.set(bucketKey, (bucket = new Map()))
-    if (expired || cval === '') bucket.delete(cname)
-    else bucket.set(cname, cval)
+    if (expired) {
+      meta.delete(metaKey)
+      if (bucket) {
+        const stillHas = [...meta.values()].some((c) => c.domainKey === bucketKey && c.name === cname)
+        if (!stillHas) bucket.delete(cname)
+      }
+    } else {
+      meta.set(metaKey, { name: cname, value: cval, domainKey: bucketKey, path, secure, order: ++cookieOrderSeq })
+      if (!bucket) jar.set(bucketKey, (bucket = new Map()))
+      bucket.set(cname, cval)
+    }
   }
 }
 
-/** Merge matching jar cookies into a step's request headers (step-explicit cookies override jar values). */
+/** Merge matching jar cookies into a step's request headers (RFC 6265 specificity; step-explicit cookies override jar values). */
 export function applyCookieJar(req: ReplayRequestSnapshot, jar: SequenceCookieJar): ReplayRequestSnapshot {
-  let host: string
+  let parsed: URL
   try {
-    host = new URL(req.url).hostname.toLowerCase()
+    parsed = new URL(req.url)
   } catch {
     return req
   }
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '')
+  const reqPath = parsed.pathname || '/'
+  const isSecureReq = parsed.protocol === 'https:' || parsed.protocol === 'wss:'
   const merged = new Map<string, string>()
-  for (const [key, cookies] of jar.entries()) {
-    const matches = key.startsWith('.')
-      ? host === key.slice(1) || host.endsWith(key)
-      : host === key
-    if (matches) {
-      for (const [k, v] of cookies) merged.set(k, v)
+
+  const meta = jarMeta.get(jar)
+  if (meta) {
+    const matched: JarCookie[] = []
+    for (const c of meta.values()) {
+      if (c.secure && !isSecureReq) continue
+      const domainMatches = c.domainKey.startsWith('.')
+        ? host === c.domainKey.slice(1) || host.endsWith(c.domainKey)
+        : host === c.domainKey
+      if (!domainMatches) continue
+      if (!cookiePathMatches(reqPath, c.path)) continue
+      matched.push(c)
+    }
+    // Least-specific first so most-specific (host-only, longer domain, longer path, newer) wins on duplicate names.
+    matched.sort((a, b) => {
+      const aHostOnly = a.domainKey.startsWith('.') ? 0 : 1
+      const bHostOnly = b.domainKey.startsWith('.') ? 0 : 1
+      if (aHostOnly !== bHostOnly) return aHostOnly - bHostOnly
+      if (a.domainKey.length !== b.domainKey.length) return a.domainKey.length - b.domainKey.length
+      if (a.path.length !== b.path.length) return a.path.length - b.path.length
+      return a.order - b.order
+    })
+    for (const c of matched) merged.set(c.name, c.value)
+  } else {
+    const keys = [...jar.keys()].sort((a, b) => {
+      const aHostOnly = a.startsWith('.') ? 0 : 1
+      const bHostOnly = b.startsWith('.') ? 0 : 1
+      if (aHostOnly !== bHostOnly) return aHostOnly - bHostOnly
+      return a.length - b.length
+    })
+    for (const key of keys) {
+      const matches = key.startsWith('.') ? host === key.slice(1) || host.endsWith(key) : host === key
+      if (!matches) continue
+      for (const [k, v] of jar.get(key)!) merged.set(k, v)
     }
   }
+
   if (!merged.size) return req
   // Preserve all explicit Cookie headers on the request, overriding jar values with the same name.
   for (const [hk, hv] of req.headers) {

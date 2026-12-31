@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyExtractions, extractValue, sanitizeSteps, unresolvedVars } from '../src/shared/sequence'
+import { applyCookieJar, applyExtractions, collectSetCookies, extractValue, sanitizeSteps, unresolvedVars, type SequenceCookieJar } from '../src/shared/sequence'
 import { WirestoatDb } from '../src/main/db/database'
 import type { ReplayResponseSnapshot, SequenceStep } from '../src/shared/types'
 
@@ -83,5 +83,40 @@ describe('sequence persistence', () => {
     expect(db.getSequence(seq.id)!.steps[0].name).toBe('Step')
     db.removeProject(p.id)
     expect(db.getSequence(seq.id)).toBeUndefined()
+  })
+
+  it('enforces RFC 6265 Secure, Path, public-suffix Domain rejection, specificity order, and preserves non-expired empty cookies', () => {
+    const jar: SequenceCookieJar = new Map()
+    collectSetCookies(
+      response({
+        headers: [
+          ['Set-Cookie', 'sec=only-https; Secure; Path=/'],
+          ['Set-Cookie', 'admin=secret; Path=/admin'],
+          ['Set-Cookie', 'super=bad; Domain=co.uk; Path=/'],
+          ['Set-Cookie', 'tld=bad; Domain=com; Path=/'],
+          ['Set-Cookie', 'tier=broad; Domain=example.com; Path=/'],
+          ['Set-Cookie', 'tier=host; Path=/'],
+          ['Set-Cookie', 'empty_val=; Path=/']
+        ]
+      }),
+      'https://app.example.com/login',
+      jar
+    )
+
+    // Plain HTTP must NOT receive Secure cookie; /public must NOT receive /admin cookie; supercookies rejected
+    const httpReq = applyCookieJar({ method: 'GET', url: 'http://app.example.com/public', headers: [], body: '' }, jar)
+    const httpCookie = httpReq.headers.find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? ''
+    expect(httpCookie).not.toContain('sec=')
+    expect(httpCookie).not.toContain('admin=')
+    expect(httpCookie).not.toContain('super=')
+    expect(httpCookie).not.toContain('tld=')
+    expect(httpCookie).toContain('tier=host')
+    expect(httpCookie).toContain('empty_val=')
+
+    // HTTPS /admin/panel receives Secure + /admin cookies
+    const httpsAdmin = applyCookieJar({ method: 'GET', url: 'https://app.example.com/admin/panel', headers: [], body: '' }, jar)
+    const httpsCookie = httpsAdmin.headers.find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? ''
+    expect(httpsCookie).toContain('sec=only-https')
+    expect(httpsCookie).toContain('admin=secret')
   })
 })

@@ -165,4 +165,36 @@ describe('identityMatrix', () => {
     expect(rows[2].changes).toBe(1)
     expect(rows[3].statusChanged).toBe(true)
   })
+
+  it('clears rawPath on query substitution, syncs Content-Length on body edit, recognizes extra auth headers, and distinguishes multi-label public suffixes in siteOf', () => {
+    expect(siteOf('evil.co.uk')).toBe('evil.co.uk')
+    expect(siteOf('bank.co.uk.')).toBe('bank.co.uk')
+    expect(siteOf('sub.app.github.io:443')).toBe('app.github.io')
+
+    const { request } = applyCredentials(
+      {
+        method: 'POST',
+        url: 'https://api.example.com/v1?api_key=alice-key',
+        rawPath: '/v1?api_key=alice-key',
+        headers: [
+          ['Private-Token', 'gl-alice'],
+          ['Ocp-Apim-Subscription-Key', 'az-alice'],
+          ['Content-Length', '21']
+        ],
+        body: '{"token":"alice-tok"}'
+      },
+      { cookies: [], headers: [] },
+      {
+        sessionId: 'bob',
+        bodyQueryRules: [
+          { id: 'q1', location: 'query', key: 'api_key', values: { bob: 'bob-key' } },
+          { id: 'j1', location: 'json', key: 'token', values: { bob: 'bob-longer-token-value' } }
+        ]
+      }
+    )
+    expect(request.headers.some(([k]) => /private-token|ocp-apim-subscription-key/i.test(k))).toBe(false)
+    expect(request.url).toContain('api_key=bob-key')
+    expect(request.rawPath).toBeUndefined()
+    expect(request.headers.find(([k]) => k.toLowerCase() === 'content-length')?.[1]).toBe(String(Buffer.byteLength(request.body)))
+  })
 })

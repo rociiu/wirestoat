@@ -1,6 +1,6 @@
-import type { NetworkRequest, ReplayRequestSnapshot, ReplayResponseSnapshot, ResourceType } from './types'
-import { compareResponses, snapshotToCompareInput } from './diff'
+import type { Header, NetworkRequest, ReplayRequestSnapshot, ReplayResponseSnapshot, ResourceType } from './types'
 import { graphqlOperation } from './endpoints'
+import { compileSafeRegex } from './safeRegex'
 
 /** Verdict for one test identity against the baseline browsing response. */
 export type AuthzVerdict = 'bypassed' | 'enforced' | 'inconclusive' | 'error'
@@ -170,7 +170,23 @@ export function authzDedupKey(method: string, url: string, postData?: string): s
     base = `${m} ${url}`
   }
 
-  // Distinguish GraphQL operations sharing a single /graphql endpoint.
+  // Distinguish GraphQL operations (including JSON batch arrays) sharing a single /graphql endpoint.
+  if (postData && postData.trimStart().startsWith('[')) {
+    try {
+      const arr = JSON.parse(postData)
+      if (Array.isArray(arr) && arr.length && arr.every((x) => x && typeof x === 'object' && typeof (x as { query?: unknown }).query === 'string')) {
+        const ops = arr
+          .map((item) => {
+            const op = graphqlOperation(JSON.stringify(item))
+            return op ? (op.name !== '(anonymous)' ? `${op.type}:${op.name}` : `${op.type}:anon:${shortHash(String((item as { query: string }).query).replace(/\s+/g, ' ').trim())}`) : 'op'
+          })
+          .slice(0, 10)
+        return `${base} [gql-batch:${ops.join(',')}]`
+      }
+    } catch {
+      /* not JSON array */
+    }
+  }
   const gql =
     graphqlOperation(postData) ??
     (parsed && /graphql/i.test(parsed.pathname) && parsed.searchParams.get('query')
@@ -185,6 +201,39 @@ export function authzDedupKey(method: string, url: string, postData?: string): s
     if (gql.name !== '(anonymous)') return `${base} [gql:${gql.type}:${gql.name}]`
     const normalized = (postData ?? parsed?.searchParams.get('query') ?? '').replace(/\s+/g, ' ').trim()
     return `${base} [gql:${gql.type}:anon:${shortHash(normalized)}]`
+  }
+
+  // Distinguish JSON-RPC / JSON action bodies (e.g. {"jsonrpc":"2.0","method":"admin.deleteUser"}).
+  if (postData && postData.trimStart().startsWith('{')) {
+    try {
+      const obj = JSON.parse(postData) as Record<string, unknown>
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        for (const key of ['method', 'action', 'operation', 'op', 'cmd']) {
+          if (typeof obj[key] === 'string' && obj[key]) {
+            return `${base} [rpc:${key}=${String(obj[key]).slice(0, 80)}]`
+          }
+        }
+      }
+    } catch {
+      /* not JSON */
+    }
+  }
+
+  // Distinguish form-urlencoded RPC/action bodies (e.g. action=deleteUser&id=1).
+  if (postData && !postData.trimStart().startsWith('{') && !postData.trimStart().startsWith('[') && postData.includes('=')) {
+    try {
+      const formParams = new URLSearchParams(postData)
+      const formRpc: string[] = []
+      for (const [k, v] of formParams.entries()) {
+        if (RPC_QUERY_KEYS.has(k.toLowerCase()) && v) formRpc.push(`${k.toLowerCase()}=${v.slice(0, 80)}`)
+      }
+      if (formRpc.length) {
+        formRpc.sort()
+        return `${base} [form:${formRpc.join('&')}]`
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   // Distinguish RPC/action-routed endpoints (?action=deleteUser vs ?action=listUsers).
@@ -225,25 +274,97 @@ export function shouldAutoTestRequest(
   for (const pat of config.excludePathPatterns) {
     if (pat && pathAndQuery.includes(pat.toLowerCase())) return false
   }
-  // Only test responses that succeeded (2xx) or carried content; skip baseline 401/403/404 noise.
-  if (req.response.status >= 400 || req.response.status === 204) return false
+  // Test 2xx (including 204 No Content for DELETE/PUT) and 3xx; skip baseline 4xx/5xx error noise.
+  if (req.response.status >= 400) return false
   return true
 }
 
 function safeRegex(pattern: string): RegExp | null {
   if (!pattern.trim()) return null
-  try {
-    return new RegExp(pattern, 'i')
-  } catch {
-    return null
-  }
+  return compileSafeRegex(pattern, 'i')
 }
+
+function headerLocation(headers?: Header[]): string | undefined {
+  if (!headers) return undefined
+  for (const [k, v] of headers) {
+    if (k.toLowerCase() === 'location') return v.trim()
+  }
+  return undefined
+}
+
+function deepJsonEqual(a: unknown, b: unknown, depth = 0): boolean {
+  if (a === b) return true
+  if (depth > 32 || a == null || b == null || typeof a !== typeof b) return false
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (!deepJsonEqual(a[i], b[i], depth + 1)) return false
+    return true
+  }
+  if (typeof a === 'object' && !Array.isArray(b)) {
+    const ka = Object.keys(a as Record<string, unknown>)
+    const kb = Object.keys(b as Record<string, unknown>)
+    if (ka.length !== kb.length) return false
+    for (const k of ka) {
+      if (!Object.prototype.hasOwnProperty.call(b, k)) return false
+      if (!deepJsonEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], depth + 1)) return false
+    }
+    return true
+  }
+  return false
+}
+
+function sameJsonTopShape(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (a && b && typeof a === 'object' && !Array.isArray(a)) {
+    const ka = Object.keys(a as Record<string, unknown>)
+    const kb = Object.keys(b as Record<string, unknown>)
+    if (ka.length === 0 && kb.length === 0) return true
+    const setB = new Set(kb)
+    let shared = 0
+    for (const k of ka) if (setB.has(k)) shared++
+    const union = ka.length + kb.length - shared
+    return union > 0 && shared / union >= 0.5
+  }
+  return typeof a === typeof b
+}
+
+function compareBodyLight(baseBody: string, testBody: string, mime?: string): 'identical' | 'similar' | 'different' {
+  if (baseBody === testBody) return 'identical'
+  const trimBase = baseBody.trim()
+  const trimTest = testBody.trim()
+  if (trimBase === trimTest) return 'identical'
+  const looksJson =
+    !!(mime && /json/i.test(mime)) ||
+    ((trimBase.startsWith('{') || trimBase.startsWith('[')) && (trimTest.startsWith('{') || trimTest.startsWith('[')))
+  if (looksJson) {
+    try {
+      const pa = JSON.parse(trimBase)
+      const pb = JSON.parse(trimTest)
+      if (deepJsonEqual(pa, pb)) return 'identical'
+      return sameJsonTopShape(pa, pb) ? 'similar' : 'different'
+    } catch {
+      return 'different'
+    }
+  }
+  // Lightweight token Jaccard similarity on capped slices to reject unrelated equal-length text bodies
+  const tok = (s: string) => new Set(s.slice(0, 16_384).split(/[\s<>"'=,:;{}()[\]]+/).filter((t) => t.length >= 2).slice(0, 400))
+  const ta = tok(trimBase)
+  const tb = tok(trimTest)
+  if (!ta.size && !tb.size) return 'identical'
+  if (!ta.size || !tb.size) return 'different'
+  let shared = 0
+  for (const t of ta) if (tb.has(t)) shared++
+  const union = ta.size + tb.size - shared
+  return union > 0 && shared / union >= 0.4 ? 'similar' : 'different'
+}
+
+const LOGIN_REDIRECT_RE = /(?:login|signin|sign-in|auth|sso|oauth|unauthorized|forbidden|denied|session[_-]?expired)/i
 
 /**
  * Evaluate one Auto-Authz test response against the baseline browsing response.
  */
 export function evaluateAuthzCell(
-  baseline: { status: number; body?: string; size: number; mimeType?: string; truncated?: boolean },
+  baseline: { status: number; headers?: Header[]; body?: string; size: number; mimeType?: string; truncated?: boolean },
   test: { response?: ReplayResponseSnapshot; error?: string },
   detector: EnforcementDetector
 ): { verdict: AuthzVerdict; reason: string } {
@@ -259,9 +380,13 @@ export function evaluateAuthzCell(
     return { verdict: 'enforced', reason: `Enforced (${res.status})` }
   }
 
-  // 2. Explicit enforcement body regex (matched test body, not baseline).
-  if (enfRe && !res.bodyBase64 && enfRe.test(res.body) && (!baseline.body || !enfRe.test(baseline.body))) {
-    return { verdict: 'enforced', reason: `Matched enforcement regex` }
+  // 2. Explicit enforcement body regex (only when baseline body is known not to match it).
+  if (enfRe && !res.bodyBase64 && enfRe.test(res.body)) {
+    if (baseline.body !== undefined) {
+      if (!enfRe.test(baseline.body)) return { verdict: 'enforced', reason: `Matched enforcement regex` }
+    } else {
+      return { verdict: 'inconclusive', reason: `Matched enforcement regex (baseline body uncached)` }
+    }
   }
 
   // 3. Explicit bypass body regex.
@@ -275,24 +400,37 @@ export function evaluateAuthzCell(
     return { verdict: 'inconclusive', reason: `Status changed ${baseline.status} → ${res.status}` }
   }
 
-  // 5. Same status code — compare bodies when baseline text is available.
-  if (baseline.body !== undefined && !baseline.truncated && !res.truncated) {
-    const baseInput = {
-      status: baseline.status,
-      headers: [],
-      body: baseline.body,
-      size: baseline.size,
-      durationMs: 0,
-      mimeType: baseline.mimeType ?? res.mimeType ?? 'text/plain',
-      truncated: false
+  // 5. Same 3xx status: compare Location headers before treating identical status/empty body as a bypass.
+  if (res.status >= 300 && res.status < 400) {
+    const baseLoc = headerLocation(baseline.headers)
+    const testLoc = headerLocation(res.headers)
+    if (baseLoc !== undefined && testLoc !== undefined) {
+      if (baseLoc === testLoc) {
+        return { verdict: 'bypassed', reason: `Same redirect (${res.status} → ${testLoc.slice(0, 60)})` }
+      }
+      if (LOGIN_REDIRECT_RE.test(testLoc) && !LOGIN_REDIRECT_RE.test(baseLoc)) {
+        return { verdict: 'enforced', reason: `Redirected to auth (${testLoc.slice(0, 60)})` }
+      }
+      return { verdict: 'inconclusive', reason: `Redirect target differs (${baseLoc.slice(0, 40)} → ${testLoc.slice(0, 40)})` }
     }
-    const cmp = compareResponses(baseInput, snapshotToCompareInput(res, 0))
-    if (cmp.body.kind === 'identical') {
-      return { verdict: 'bypassed', reason: `Identical response (${res.status})` }
+    if (testLoc !== undefined && LOGIN_REDIRECT_RE.test(testLoc)) {
+      return { verdict: 'enforced', reason: `Redirected to auth (${testLoc.slice(0, 60)})` }
     }
   }
 
-  // 6. Compare body size against tolerance.
+  // 6. Same status code — lightweight body comparison when baseline & test text are available.
+  let bodyComparison: 'identical' | 'similar' | 'different' | null = null
+  if (baseline.body !== undefined && !baseline.truncated && !res.truncated) {
+    bodyComparison = compareBodyLight(baseline.body, res.body, baseline.mimeType ?? res.mimeType)
+    if (bodyComparison === 'identical') {
+      return { verdict: 'bypassed', reason: `Identical response (${res.status})` }
+    }
+    if (bodyComparison === 'different') {
+      return { verdict: 'inconclusive', reason: `Same status (${res.status}), body content differs` }
+    }
+  }
+
+  // 7. Compare body size against tolerance.
   const baseSize = Math.max(0, baseline.size)
   const testSize = Math.max(0, res.size)
   if (baseSize > 0) {

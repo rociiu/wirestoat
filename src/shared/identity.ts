@@ -21,6 +21,14 @@ const AUTH_HEADERS = new Set([
   'api-key',
   'apikey',
   'x-api-key',
+  'x-api-secret',
+  'x-secret-key',
+  'x-client-secret',
+  'private-token',
+  'access-token',
+  'auth-token',
+  'session-token',
+  'ocp-apim-subscription-key',
   'x-auth-token',
   'x-access-token',
   'x-csrf-token',
@@ -32,7 +40,7 @@ const AUTH_HEADERS = new Set([
   'x-amz-security-token'
 ])
 /** Custom `x-` headers whose name says they carry a credential. */
-const AUTH_X_HEADER = /^x-(.+-)?(auth|token|csrf|xsrf|session|api-?key|jwt)(-.+)?$/
+const AUTH_X_HEADER = /^x-(.+-)?(auth|token|csrf|xsrf|session|api-?key|secret|jwt)(-.+)?$/
 
 /** Explicit rule to replace or strip a credential carried in query, JSON body, or form body. */
 export interface BodyQueryAuthRule {
@@ -153,14 +161,46 @@ export interface SeenAuth {
 }
 
 function stripPort(host: string): string {
-  return host.replace(/:\d+$/, '').toLowerCase()
+  const lower = host.trim().toLowerCase()
+  const m = lower.match(/^(\[[^\]]+\]|[^:]+):\d+$/)
+  return (m ? m[1] : lower).replace(/\.+$/, '')
 }
 
-/** Rough registrable domain: last two labels (IPs and single-label hosts as-is). */
+/** Common multi-label public suffixes (ccTLD second-level zones & major multi-tenant hosting suffixes). */
+export const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'ltd.uk', 'plc.uk', 'net.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.nz', 'net.nz', 'org.nz', 'govt.nz',
+  'co.jp', 'ne.jp', 'or.jp', 'go.jp', 'ac.jp',
+  'com.br', 'net.br', 'org.br', 'gov.br',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn',
+  'com.hk', 'com.sg', 'com.tw', 'com.mx', 'com.ar', 'com.tr', 'com.ua', 'com.pl', 'com.my',
+  'co.in', 'net.in', 'org.in', 'gov.in',
+  'co.za', 'co.kr', 'co.il', 'co.id', 'co.th',
+  'github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'vercel.app', 'netlify.app',
+  'herokuapp.com', 'appspot.com', 'azurewebsites.net', 'cloudfront.net',
+  'amazonaws.com', 'googleapis.com', 'firebaseapp.com', 'web.app',
+  'fly.dev', 'onrender.com', 'railway.app', 'surge.sh'
+])
+
+export function isPublicSuffixDomain(domain: string): boolean {
+  const d = domain.replace(/^\.+|\.+$/g, '').toLowerCase()
+  if (!d) return true
+  if (!d.includes('.')) return true
+  return MULTI_LABEL_PUBLIC_SUFFIXES.has(d)
+}
+
+/** Registrable domain (eTLD+1) aware of common multi-label public suffixes; IPs and single-label hosts as-is. */
 export function siteOf(host: string): string {
   const h = stripPort(host)
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.startsWith('[') || !h.includes('.')) return h
-  return h.split('.').slice(-2).join('.')
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.startsWith('[') || h.includes(':') || !h.includes('.')) return h
+  const labels = h.split('.').filter(Boolean)
+  if (labels.length <= 2) return labels.join('.')
+  const lastTwo = labels.slice(-2).join('.')
+  if (MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo) && labels.length >= 3) {
+    return labels.slice(-3).join('.')
+  }
+  return lastTwo
 }
 
 /**
@@ -250,18 +290,24 @@ export function applyCredentials(
       applied.cookies = creds.cookies.map(([k]) => k)
     }
   }
-  const url = new URL(req.url)
-  url.username = ''
-  url.password = ''
+  let url: URL | null = null
+  try {
+    url = new URL(req.url)
+    url.username = ''
+    url.password = ''
+  } catch {
+    url = null
+  }
   let body = req.body
   let bodyModified = false
+  let queryModified = false
 
   if (opts?.bodyQueryRules?.length) {
     const sid = creds && opts.sessionId ? opts.sessionId : null
     for (const rule of opts.bodyQueryRules) {
       const replacement = sid ? rule.values[sid] : undefined
       const effective = replacement !== undefined && replacement !== '' ? replacement : undefined
-      if (rule.location === 'query') {
+      if (rule.location === 'query' && url) {
         if (url.searchParams.has(rule.key)) {
           if (effective !== undefined) {
             url.searchParams.set(rule.key, effective)
@@ -270,6 +316,7 @@ export function applyCredentials(
             url.searchParams.delete(rule.key)
             applied.removed.push(`query:${rule.key}`)
           }
+          queryModified = true
         }
       } else if (rule.location === 'form' && body) {
         const params = new URLSearchParams(body)
@@ -300,13 +347,20 @@ export function applyCredentials(
     }
   }
 
+  let finalHeaders = headers
+  if (bodyModified) {
+    const byteLen = String(new TextEncoder().encode(body).byteLength)
+    finalHeaders = headers.map(([k, v]): Header => (k.toLowerCase() === 'content-length' ? [k, byteLen] : [k, v]))
+  }
+
   return {
     request: {
       ...req,
-      url: url.href,
-      headers,
+      url: url ? url.href : req.url,
+      headers: finalHeaders,
       body,
-      ...(bodyModified ? { bodyBase64: undefined } : {})
+      ...(bodyModified ? { bodyBase64: undefined } : {}),
+      ...(queryModified ? { rawPath: undefined } : {})
     },
     applied
   }
