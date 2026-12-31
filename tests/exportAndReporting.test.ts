@@ -3,10 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
+const { showOpenDialogMock, showSaveDialogMock } = vi.hoisted(() => ({
+  showOpenDialogMock: vi.fn(async () => ({ canceled: true, filePaths: [] })),
+  showSaveDialogMock: vi.fn(async () => ({ canceled: true, filePath: undefined }))
+}))
+
 vi.mock('electron', () => ({
   app: { getPath: () => tmpdir() },
   session: {},
-  dialog: {},
+  dialog: { showOpenDialog: showOpenDialogMock, showSaveDialog: showSaveDialogMock },
   BaseWindow: class {},
   BrowserWindow: class {},
   WebContentsView: class {},
@@ -230,6 +235,34 @@ describe('Step 9: HAR 1.2 Export, Combined Engagement Reports, and Restore Limit
       const directBundle = await publishProjectBundle(join(dir, 'direct-bundle'), 'Direct', [sampleFinding()], { redact: true })
       expect(directBundle.files).toEqual(['report.md', 'report.html'])
     } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('strips targetDir and targetPath from renderer IPC export handlers', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wirestoat-ipc-export-'))
+    const db = new WirestoatDb(':memory:')
+    const ui: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: vi.fn(), isFocused: () => true, focus: () => {} } }
+    const ctrl = new Controller(db, ui)
+    try {
+      const f = db.createFinding(ctrl.workspace.project.id, 'Secret', [])
+      const handlers = ctrl.extraHandlers()
+      showOpenDialogMock.mockClear()
+      showSaveDialogMock.mockClear()
+
+      const r1 = await handlers['notebook.exportBundle'](f.id, { redact: false, targetDir: join(dir, 'bypass-bundle') })
+      expect(r1).toBeNull()
+      expect(showOpenDialogMock).toHaveBeenCalledTimes(1)
+
+      const r2 = await handlers['notebook.exportAll']({ format: 'html', redact: false, targetPath: join(dir, 'bypass.html') })
+      expect(r2).toBeNull()
+      expect(showSaveDialogMock).toHaveBeenCalledTimes(1)
+
+      const r3 = await handlers['notebook.exportAll']({ format: 'bundle', targetPath: join(dir, 'bypass-all') })
+      expect(r3).toBeNull()
+      expect(showOpenDialogMock).toHaveBeenCalledTimes(2)
+    } finally {
+      ctrl.dispose()
       rmSync(dir, { recursive: true, force: true })
     }
   })

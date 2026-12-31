@@ -3397,8 +3397,21 @@ export class Controller {
       'notebook.addEvidence': (id, evidence) => this.addFindingEvidence(str(id, 'id'), evidence),
       'notebook.removeEvidence': (id, evidenceId) => this.db.removeEvidence(str(id, 'id'), str(evidenceId, 'evidenceId')),
       'notebook.remove': (id) => this.db.removeFinding(str(id, 'id')),
-      'notebook.exportBundle': (id, opts) => this.exportFindingBundle(str(id, 'id'), opts ?? undefined),
-      'notebook.exportAll': (opts) => this.exportProjectReport((opts ?? undefined) as { redact?: boolean; format?: 'bundle' | 'html'; includeClosed?: boolean } | undefined),
+      'notebook.exportBundle': (id, opts) =>
+        this.exportFindingBundle(
+          str(id, 'id'),
+          opts && typeof opts === 'object' ? { redact: (opts as { redact?: unknown }).redact !== false } : undefined
+        ),
+      'notebook.exportAll': (opts) =>
+        this.exportProjectReport(
+          opts && typeof opts === 'object'
+            ? {
+                redact: (opts as { redact?: unknown }).redact !== false,
+                format: (opts as { format?: unknown }).format === 'html' ? 'html' : 'bundle',
+                includeClosed: (opts as { includeClosed?: unknown }).includeClosed !== false
+              }
+            : undefined
+        ),
       'notes.list': () => this.db.listNotes(this.workspace.project.id),
       'notes.create': (title, links) =>
         this.db.createNote(this.workspace.project.id, str(title, 'title'), Array.isArray(links) ? links.map((l) => this.checkNoteLink(l)) : []),
