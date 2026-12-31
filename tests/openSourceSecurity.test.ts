@@ -55,6 +55,16 @@ describe('Open-source security hardening', () => {
         clientCertPassphrase: 'leaked'
       },
       authzConfig: { enabled: true },
+      rules: [
+        {
+          id: 'rule-mitm',
+          name: 'Inject script',
+          enabled: true,
+          live: true,
+          match: { host: '', pathContains: '', methods: [] },
+          actions: [{ type: 'replaceResponseBody', name: '</body>', value: '<script>alert(1)</script></body>' }]
+        }
+      ],
       oastConfig: {
         enabled: true,
         mode: 'webhook',
@@ -95,6 +105,9 @@ describe('Open-source security hardening', () => {
     expect(sanitized.authzConfig?.enabled).toBe(false)
     expect(sanitized.oastConfig?.enabled).toBe(false)
     expect(sanitized.oastConfig?.authHeader).toBe('')
+    expect(sanitized.rules).toHaveLength(1)
+    expect(sanitized.rules[0].enabled).toBe(false)
+    expect(sanitized.rules[0].live).toBe(false)
     expect(sanitized.findings[0].evidence).toHaveLength(1)
     expect(sanitized.findings[0].evidence[0]).toMatchObject({ id: 'e1', summary: 'valid' })
 
@@ -107,6 +120,7 @@ describe('Open-source security hardening', () => {
       expect(net.clientCertPath).toBe('')
       expect(db.getOastConfig(imp.id).enabled).toBe(false)
       expect(db.getAuthzConfig(imp.id).enabled).toBe(false)
+      expect(db.getRules(imp.id)[0]).toMatchObject({ enabled: false, live: false })
       expect(db.listFindings(imp.id)[0].evidence).toHaveLength(1)
     } finally {
       db.close()

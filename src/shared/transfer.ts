@@ -101,7 +101,7 @@ export function sanitizeExport(v: unknown): ProjectExport | null {
     findings: sanitizeFindings(d.findings),
     notes: arr<Note>(d.notes),
     env: sanitizeEnv(d.env),
-    rules: sanitizeRules(d.rules),
+    rules: sanitizeRules(d.rules).map((r) => ({ ...r, enabled: false, live: false })),
     siteStatus: sanitizeSiteStatus(d.siteStatus),
     intruderRuns: arr<IntruderRun>(d.intruderRuns),
     sequences: arr<Sequence>(d.sequences),
