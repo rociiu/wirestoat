@@ -25,19 +25,20 @@ function ConfigPanel() {
   const { sessions, scope, openSettings } = useUi()
   const scoped = hasScope(scope)
 
-  const [statusesText, setStatusesText] = useState(config.detector.enforcedStatuses.join(', '))
+  const statusesJoined = config.detector.enforcedStatuses.join(', ')
+  const excludesJoined = config.excludePathPatterns.join(', ')
+  const [statusesText, setStatusesText] = useState(statusesJoined)
   const [enforcedRe, setEnforcedRe] = useState(config.detector.enforcedBodyRegex)
   const [bypassRe, setBypassRe] = useState(config.detector.bypassBodyRegex)
   const [tol, setTol] = useState(String(config.detector.lengthTolerancePct))
-  const [excludesText, setExcludesText] = useState(config.excludePathPatterns.join(', '))
+  const [excludesText, setExcludesText] = useState(excludesJoined)
 
-  useEffect(() => {
-    setStatusesText(config.detector.enforcedStatuses.join(', '))
-    setEnforcedRe(config.detector.enforcedBodyRegex)
-    setBypassRe(config.detector.bypassBodyRegex)
-    setTol(String(config.detector.lengthTolerancePct))
-    setExcludesText(config.excludePathPatterns.join(', '))
-  }, [config])
+  // Sync each draft field only when its own persisted value changes so toggling sibling switches never wipes edits.
+  useEffect(() => setStatusesText(statusesJoined), [statusesJoined])
+  useEffect(() => setEnforcedRe(config.detector.enforcedBodyRegex), [config.detector.enforcedBodyRegex])
+  useEffect(() => setBypassRe(config.detector.bypassBodyRegex), [config.detector.bypassBodyRegex])
+  useEffect(() => setTol(String(config.detector.lengthTolerancePct)), [config.detector.lengthTolerancePct])
+  useEffect(() => setExcludesText(excludesJoined), [excludesJoined])
 
   const toggleTarget = (target: string | null) => {
     const has = config.testTargets.includes(target)

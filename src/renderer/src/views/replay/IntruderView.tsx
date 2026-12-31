@@ -269,7 +269,8 @@ export function IntruderView() {
   const setShowGrep = (fn: boolean | ((v: boolean) => boolean)) =>
     setDraft((prev) => ({ ...prev, showGrep: typeof fn === 'function' ? fn(prev.showGrep) : fn }))
   const setEncode = (v: boolean) => setDraft({ encode: v })
-  const setDelayMs = (v: number) => setDraft({ delayMs: v })
+  const setDelayMs = (v: number) =>
+    setDraft({ delayMs: Number.isFinite(v) ? Math.max(0, Math.min(5000, Math.round(v))) : 0 })
   const setConcurrency = (v: number) => setDraft({ concurrency: Math.max(1, Math.min(MAX_CONCURRENCY, Math.round(v) || 1)) })
   const setParallelBurst = (v: boolean) => setDraft({ parallelBurst: v })
 

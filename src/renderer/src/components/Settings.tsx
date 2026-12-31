@@ -712,6 +712,8 @@ function NetworkSettingsPanel() {
   const [mitmTls, setMitmTls] = useState(proxy.mitmTls)
   const [proxySessionId, setProxySessionId] = useState(proxy.sessionId ?? '')
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadTick, setReloadTick] = useState(0)
 
   useEffect(() => {
     setProxyHost(proxy.host)
@@ -722,17 +724,25 @@ function NetworkSettingsPanel() {
 
   useEffect(() => {
     let live = true
-    void Promise.all([window.wirestoat.network.get(), window.wirestoat.network.bodyCacheStats()]).then(([s, st]) => {
-      if (!live) return
-      setSaved(s)
-      setDraft(s)
-      setCacheStats(st)
-      setLoading(false)
-    })
+    setLoading(true)
+    setLoadError(null)
+    void Promise.all([window.wirestoat.network.get(), window.wirestoat.network.bodyCacheStats()])
+      .then(([s, st]) => {
+        if (!live) return
+        setSaved(s)
+        setDraft(s)
+        setCacheStats(st)
+        setLoading(false)
+      })
+      .catch((e) => {
+        if (!live) return
+        setLoadError(ipcMessage(e))
+        setLoading(false)
+      })
     return () => {
       live = false
     }
-  }, [])
+  }, [reloadTick])
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const save = async () => {
@@ -747,12 +757,24 @@ function NetworkSettingsPanel() {
     }
   }
   const clearCache = async () => {
-    const st = await window.wirestoat.network.clearBodyCache()
-    setCacheStats(st)
-    notify('Disk response body cache cleared')
+    try {
+      const st = await window.wirestoat.network.clearBodyCache()
+      setCacheStats(st)
+      notify('Disk response body cache cleared')
+    } catch (e) {
+      notify(ipcMessage(e), 'error')
+    }
   }
 
   if (loading) return <div className="muted pad">Loading network settings…</div>
+  if (loadError) {
+    return (
+      <div className="notice err" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span className="grow">Could not load network settings: {loadError}</span>
+        <button className="btn sm" onClick={() => setReloadTick((n) => n + 1)}>Retry</button>
+      </div>
+    )
+  }
 
   return (
     <>
@@ -852,7 +874,10 @@ function NetworkSettingsPanel() {
             <button
               className="btn xs ghost"
               onClick={() =>
-                void window.wirestoat.network.pickCertFile('cert').then((r) => r && setDraft({ ...draft, clientCertPath: r.path }))
+                void window.wirestoat.network
+                  .pickCertFile('cert')
+                  .then((r) => r && setDraft((prev) => ({ ...prev, clientCertPath: r.path })))
+                  .catch((e) => notify(ipcMessage(e), 'error'))
               }
             >
               Browse…
@@ -865,12 +890,15 @@ function NetworkSettingsPanel() {
               value={draft.clientKeyPath ?? ''}
               placeholder="/path/to/client.key"
               spellCheck={false}
-              onChange={(text) => setDraft({ ...draft, clientKeyPath: text })}
+              onChange={(text) => setDraft((prev) => ({ ...prev, clientKeyPath: text }))}
             />
             <button
               className="btn xs ghost"
               onClick={() =>
-                void window.wirestoat.network.pickCertFile('key').then((r) => r && setDraft({ ...draft, clientKeyPath: r.path }))
+                void window.wirestoat.network
+                  .pickCertFile('key')
+                  .then((r) => r && setDraft((prev) => ({ ...prev, clientKeyPath: r.path })))
+                  .catch((e) => notify(ipcMessage(e), 'error'))
               }
             >
               Browse…
@@ -883,12 +911,15 @@ function NetworkSettingsPanel() {
               value={draft.clientPfxPath ?? ''}
               placeholder="/path/to/client.p12 or .pfx (overrides PEM cert + key)"
               spellCheck={false}
-              onChange={(text) => setDraft({ ...draft, clientPfxPath: text })}
+              onChange={(text) => setDraft((prev) => ({ ...prev, clientPfxPath: text }))}
             />
             <button
               className="btn xs ghost"
               onClick={() =>
-                void window.wirestoat.network.pickCertFile('pfx').then((r) => r && setDraft({ ...draft, clientPfxPath: r.path }))
+                void window.wirestoat.network
+                  .pickCertFile('pfx')
+                  .then((r) => r && setDraft((prev) => ({ ...prev, clientPfxPath: r.path })))
+                  .catch((e) => notify(ipcMessage(e), 'error'))
               }
             >
               Browse…
@@ -1046,19 +1077,30 @@ function OastSettingsPanel() {
   const [saved, setSaved] = useState<OastConfig>(DEFAULT_OAST_CONFIG)
   const [draft, setDraft] = useState<OastConfig>(DEFAULT_OAST_CONFIG)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadTick, setReloadTick] = useState(0)
 
   useEffect(() => {
     let live = true
-    void window.wirestoat.oast.state().then((st) => {
-      if (!live) return
-      setSaved(st.config)
-      setDraft(st.config)
-      setLoading(false)
-    })
+    setLoading(true)
+    setLoadError(null)
+    void window.wirestoat.oast
+      .state()
+      .then((st) => {
+        if (!live) return
+        setSaved(st.config)
+        setDraft(st.config)
+        setLoading(false)
+      })
+      .catch((e) => {
+        if (!live) return
+        setLoadError(ipcMessage(e))
+        setLoading(false)
+      })
     return () => {
       live = false
     }
-  }, [])
+  }, [reloadTick])
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const save = async () => {
@@ -1073,6 +1115,14 @@ function OastSettingsPanel() {
   }
 
   if (loading) return <div className="muted pad">Loading OAST settings…</div>
+  if (loadError) {
+    return (
+      <div className="notice err" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span className="grow">Could not load OAST settings: {loadError}</span>
+        <button className="btn sm" onClick={() => setReloadTick((n) => n + 1)}>Retry</button>
+      </div>
+    )
+  }
 
   return (
     <>
@@ -1127,7 +1177,13 @@ function OastSettingsPanel() {
             min={5}
             max={300}
             value={draft.pollIntervalSec}
-            onChange={(e) => setDraft({ ...draft, pollIntervalSec: Number(e.target.value) || 15 })}
+            onChange={(e) => {
+              const raw = Number(e.target.value)
+              setDraft((prev) => ({
+                ...prev,
+                pollIntervalSec: Number.isFinite(raw) ? Math.max(5, Math.min(300, Math.round(raw))) : 15
+              }))
+            }}
           />
         </label>
         <label className="check-sm">

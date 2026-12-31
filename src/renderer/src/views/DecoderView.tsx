@@ -230,31 +230,42 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
     }
   }, [token]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const opSeqRef = useRef(0)
+  useEffect(() => {
+    opSeqRef.current++
+  }, [token])
+
   const handleSign = async () => {
+    const seq = ++opSeqRef.current
     setSignError(null)
     try {
       const signed = await window.wirestoat.decoder.signJwt(headerText, payloadText, keyMaterial, alg)
+      if (seq !== opSeqRef.current) return
       selfSignedRef.current = signed
       onUpdateToken(signed)
       setVerifyResult({ valid: alg !== 'none', reason: alg === 'none' ? 'Rebuilt as unsigned alg:"none" token' : `Signed with ${alg}` })
       notify(alg === 'none' ? 'Built unsigned JWT (alg: none)' : `JWT signed with ${alg}`)
     } catch (e) {
-      setSignError(ipcMessage(e))
+      if (seq === opSeqRef.current) setSignError(ipcMessage(e))
     }
   }
 
   const handleVerify = async () => {
+    const seq = ++opSeqRef.current
+    const targetToken = token
     setSignError(null)
     try {
-      const res = await window.wirestoat.decoder.verifyJwt(token, keyMaterial)
+      const res = await window.wirestoat.decoder.verifyJwt(targetToken, keyMaterial)
+      if (seq !== opSeqRef.current) return
       setVerifyResult(res)
     } catch (e) {
-      setVerifyResult({ valid: false, reason: ipcMessage(e) })
+      if (seq === opSeqRef.current) setVerifyResult({ valid: false, reason: ipcMessage(e) })
     }
   }
 
   const handleRebuildKeepSig = () => {
     if (!decoded.ok) return
+    opSeqRef.current++
     setSignError(null)
     try {
       const { signingInput } = encodeJwtParts(headerText, payloadText)
@@ -289,7 +300,14 @@ function JwtWorkbench({ token, onUpdateToken }: { token: string; onUpdateToken: 
 
   if (!decoded.ok) return <div className="notice err">Not a valid JWT: {decoded.error}</div>
   const d = decoded.value
-  const sigBytes = d.signature ? base64UrlDecode(d.signature) : new Uint8Array()
+  let sigBytes: Uint8Array = new Uint8Array()
+  if (d.signature) {
+    try {
+      sigBytes = base64UrlDecode(d.signature)
+    } catch {
+      sigBytes = new Uint8Array()
+    }
+  }
   const isAsym = !alg.startsWith('HS') && alg !== 'none'
 
   return (

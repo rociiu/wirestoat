@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReplayRequestSnapshot } from '@shared/types'
 import {
   activeInterceptFilterCount,
@@ -210,6 +210,20 @@ export function InterceptView() {
   const scoped = hasScope(scope)
   const selected = queue.find((q) => q.id === selectedId) ?? queue[0] ?? null
   const [showFilters, setShowFilters] = useState(false)
+  const [urlDraft, setUrlDraft] = useState(filter.urlPattern)
+  const [statusDraft, setStatusDraft] = useState(filter.statusFilter)
+  useEffect(() => setUrlDraft(filter.urlPattern), [filter.urlPattern])
+  useEffect(() => setStatusDraft(filter.statusFilter), [filter.statusFilter])
+  useEffect(() => {
+    if (urlDraft === filter.urlPattern) return
+    const t = setTimeout(() => void interceptActions.setFilter({ urlPattern: urlDraft }), 250)
+    return () => clearTimeout(t)
+  }, [urlDraft, filter.urlPattern])
+  useEffect(() => {
+    if (statusDraft === filter.statusFilter) return
+    const t = setTimeout(() => void interceptActions.setFilter({ statusFilter: statusDraft }), 250)
+    return () => clearTimeout(t)
+  }, [statusDraft, filter.statusFilter])
   const filterCount = activeInterceptFilterCount(filter)
 
   const toggleMethod = (m: string) => {
@@ -327,10 +341,10 @@ export function InterceptView() {
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <input
                   className="input sm mono grow"
-                  value={filter.urlPattern}
+                  value={urlDraft}
                   placeholder="/api/checkout  or  ^https://.*\\.js$"
                   spellCheck={false}
-                  onChange={(e) => void interceptActions.setFilter({ urlPattern: e.target.value })}
+                  onChange={(e) => setUrlDraft(e.target.value)}
                 />
                 <label className="check-sm">
                   <input
@@ -346,10 +360,10 @@ export function InterceptView() {
               <label className="muted small">Response status</label>
               <input
                 className="input sm mono"
-                value={filter.statusFilter}
+                value={statusDraft}
                 placeholder="4xx, 403, >=500"
                 spellCheck={false}
-                onChange={(e) => void interceptActions.setFilter({ statusFilter: e.target.value })}
+                onChange={(e) => setStatusDraft(e.target.value)}
               />
             </div>
           </div>
