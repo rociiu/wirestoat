@@ -1,18 +1,22 @@
-import type {
-  BrowserSession,
-  Evidence,
-  Finding,
-  IntruderRun,
-  NetworkRequest,
-  NetworkSettings,
-  Note,
-  NoteLink,
-  ReplayAttempt,
-  ReplayRequest,
-  ScopeRule,
-  Sequence,
-  SequenceRunRecord,
-  WsFrame
+import {
+  FINDING_SEVERITIES,
+  FINDING_STATUSES,
+  type BrowserSession,
+  type Evidence,
+  type Finding,
+  type FindingSeverity,
+  type FindingStatus,
+  type IntruderRun,
+  type NetworkRequest,
+  type NetworkSettings,
+  type Note,
+  type NoteLink,
+  type ReplayAttempt,
+  type ReplayRequest,
+  type ScopeRule,
+  type Sequence,
+  type SequenceRunRecord,
+  type WsFrame
 } from './types'
 import { sanitizeEnv, type EnvVar } from './env'
 import { sanitizeRules, type Rule } from './rules'
@@ -58,25 +62,64 @@ function arr<T>(v: unknown): T[] {
 
 const MAX_IMPORT_SCREENSHOT_CHARS = 4 * 1024 * 1024
 const SAFE_SCREENSHOT_URL = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=\s]+$/
+const VALID_EVIDENCE_KINDS = new Set<Evidence['kind']>([
+  'request',
+  'attempt',
+  'identityRun',
+  'authz',
+  'endpoint',
+  'wsFrame',
+  'screenshot',
+  'observation',
+  'session'
+])
+const VALID_FINDING_SEVERITIES = new Set<string>(FINDING_SEVERITIES)
+const VALID_FINDING_STATUSES = new Set<string>(FINDING_STATUSES)
 
 function sanitizeFindings(raw: unknown): Finding[] {
-  return arr<Finding>(raw).map((f) => {
-    if (!f || typeof f !== 'object' || !Array.isArray(f.evidence)) return f
-    return {
-      ...f,
-      evidence: f.evidence.filter((e) => {
-        if (!e || typeof e !== 'object') return false
-        if (e.kind === 'screenshot') {
-          return (
-            typeof e.dataUrl === 'string' &&
-            e.dataUrl.length <= MAX_IMPORT_SCREENSHOT_CHARS &&
-            SAFE_SCREENSHOT_URL.test(e.dataUrl)
-          )
-        }
-        return true
-      })
-    }
-  })
+  const out: Finding[] = []
+  for (const item of arr<unknown>(raw)) {
+    if (!item || typeof item !== 'object') continue
+    const f = item as Partial<Finding> & Record<string, unknown>
+    const severity = typeof f.severity === 'string' && VALID_FINDING_SEVERITIES.has(f.severity) ? (f.severity as FindingSeverity) : undefined
+    const status = typeof f.status === 'string' && VALID_FINDING_STATUSES.has(f.status) ? (f.status as FindingStatus) : 'Investigating'
+    const cvssScore = typeof f.cvssScore === 'number' && Number.isFinite(f.cvssScore) && f.cvssScore >= 0 && f.cvssScore <= 10 ? f.cvssScore : undefined
+    const evidence = Array.isArray(f.evidence)
+      ? f.evidence.filter((e): e is Evidence => {
+          if (!e || typeof e !== 'object') return false
+          const ev = e as Partial<Evidence> & Record<string, unknown>
+          if (typeof ev.kind !== 'string' || !VALID_EVIDENCE_KINDS.has(ev.kind as Evidence['kind'])) return false
+          if (ev.kind === 'screenshot') {
+            return (
+              typeof ev.dataUrl === 'string' &&
+              ev.dataUrl.length <= MAX_IMPORT_SCREENSHOT_CHARS &&
+              SAFE_SCREENSHOT_URL.test(ev.dataUrl)
+            )
+          }
+          return true
+        })
+      : []
+    out.push({
+      id: typeof f.id === 'string' && f.id ? f.id : `finding-${out.length}`,
+      projectId: typeof f.projectId === 'string' ? f.projectId : '',
+      title: typeof f.title === 'string' && f.title.trim() ? f.title : 'Untitled finding',
+      status,
+      ...(severity ? { severity } : {}),
+      ...(cvssScore !== undefined ? { cvssScore } : {}),
+      ...(typeof f.cvssVector === 'string' ? { cvssVector: f.cvssVector } : {}),
+      ...(typeof f.cwe === 'string' ? { cwe: f.cwe } : {}),
+      ...(typeof f.asset === 'string' ? { asset: f.asset } : {}),
+      ...(typeof f.steps === 'string' ? { steps: f.steps } : {}),
+      ...(typeof f.impact === 'string' ? { impact: f.impact } : {}),
+      ...(typeof f.remediation === 'string' ? { remediation: f.remediation } : {}),
+      notes: typeof f.notes === 'string' ? f.notes : '',
+      tags: Array.isArray(f.tags) ? f.tags.filter((t): t is string => typeof t === 'string') : [],
+      evidence,
+      createdAt: typeof f.createdAt === 'number' && Number.isFinite(f.createdAt) ? f.createdAt : Date.now(),
+      updatedAt: typeof f.updatedAt === 'number' && Number.isFinite(f.updatedAt) ? f.updatedAt : Date.now()
+    })
+  }
+  return out
 }
 
 /**

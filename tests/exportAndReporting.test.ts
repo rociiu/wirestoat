@@ -266,4 +266,19 @@ describe('Step 9: HAR 1.2 Export, Combined Engagement Reports, and Restore Limit
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('prevents stored XSS via crafted severity/metadata and includes strict offline CSP in exported HTML reports', () => {
+    const crafted = sampleFinding({
+      severity: '"><img src=x onerror=alert(1)><span class="' as any,
+      cvssScore: 'bad' as any,
+      tags: ['<script>alert(2)</script>']
+    })
+    const html = projectReportToHtml([crafted], { projectName: 'Proj <svg onload=alert(3)>' })
+    expect(html).toContain('http-equiv="Content-Security-Policy"')
+    expect(html).toContain("default-src 'none'")
+    expect(html).not.toContain('<img src=x onerror=alert(1)>')
+    expect(html).not.toContain('<script>alert(2)</script>')
+    expect(html).not.toContain('<svg onload=alert(3)>')
+    expect(html).toContain('sev-unrated')
+  })
 })

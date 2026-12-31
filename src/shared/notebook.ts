@@ -1,4 +1,4 @@
-import type { Evidence, Finding, FindingSeverity, NoteLink } from './types'
+import { FINDING_SEVERITIES, type Evidence, type Finding, type FindingSeverity, type NoteLink } from './types'
 import { evidenceSnapshotText, fencedEvidence } from './evidence'
 import { redactText, type RedactionOptions } from './redaction'
 
@@ -41,14 +41,16 @@ const SEVERITY_RANK: Record<FindingSeverity, number> = {
   Informational: 4
 }
 
+const VALID_SEVERITIES = new Set<string>(FINDING_SEVERITIES)
+
 /** Sort findings from highest severity/CVSS down to informational/unrated. */
 export function sortFindingsBySeverity(findings: Finding[]): Finding[] {
   return [...findings].sort((a, b) => {
-    const ra = a.severity ? SEVERITY_RANK[a.severity] : 5
-    const rb = b.severity ? SEVERITY_RANK[b.severity] : 5
+    const ra = a.severity && VALID_SEVERITIES.has(a.severity) ? SEVERITY_RANK[a.severity] : 5
+    const rb = b.severity && VALID_SEVERITIES.has(b.severity) ? SEVERITY_RANK[b.severity] : 5
     if (ra !== rb) return ra - rb
-    const ca = a.cvssScore ?? -1
-    const cb = b.cvssScore ?? -1
+    const ca = typeof a.cvssScore === 'number' && Number.isFinite(a.cvssScore) ? a.cvssScore : -1
+    const cb = typeof b.cvssScore === 'number' && Number.isFinite(b.cvssScore) ? b.cvssScore : -1
     if (ca !== cb) return cb - ca
     return a.createdAt - b.createdAt
   })
@@ -166,22 +168,28 @@ export function projectReportToHtml(findings: Finding[], opts: ProjectReportOpti
   const doRedact = opts.redact !== false
   const cleanText = (s: string) => (doRedact ? redactText(s, opts.redactionOptions).text : s)
   const counts: Record<string, number> = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, Unrated: 0 }
-  for (const f of ordered) counts[f.severity ?? 'Unrated']++
+  for (const f of ordered) {
+    const sev = f.severity && VALID_SEVERITIES.has(f.severity) ? f.severity : 'Unrated'
+    counts[sev]++
+  }
 
   const sevBadge = (sev?: FindingSeverity) => {
-    const label = sev ?? 'Unrated'
+    const valid = typeof sev === 'string' && VALID_SEVERITIES.has(sev) ? (sev as FindingSeverity) : undefined
+    const label = valid ?? 'Unrated'
     const cls = label.toLowerCase()
-    return `<span class="sev sev-${cls}">${escapeHtml(label)}</span>`
+    return `<span class="sev sev-${escapeHtml(cls)}">${escapeHtml(label)}</span>`
   }
+
+  const fmtCvss = (score: unknown) => (typeof score === 'number' && Number.isFinite(score) ? score.toFixed(1) : '—')
 
   const summaryRows = ordered
     .map(
       (f, i) => `<tr>
         <td class="num">${i + 1}</td>
         <td>${sevBadge(f.severity)}</td>
-        <td class="num">${f.cvssScore !== undefined ? f.cvssScore.toFixed(1) : '—'}</td>
-        <td>${escapeHtml(f.status)}</td>
-        <td class="mono">${escapeHtml(f.cwe || '—')}</td>
+        <td class="num">${fmtCvss(f.cvssScore)}</td>
+        <td>${escapeHtml(typeof f.status === 'string' ? f.status : 'Investigating')}</td>
+        <td class="mono">${escapeHtml(cleanText(f.cwe || '—'))}</td>
         <td><a href="#finding-${i + 1}">${escapeHtml(cleanText(f.title))}</a></td>
         <td class="mono">${escapeHtml(cleanText(f.asset || '—'))}</td>
       </tr>`
@@ -190,11 +198,12 @@ export function projectReportToHtml(findings: Finding[], opts: ProjectReportOpti
 
   const detailBlocks = ordered
     .map((f, i) => {
-      const evidenceHtml = f.evidence.length
-        ? `<section class="sub"><h3>Evidence</h3>${f.evidence
+      const evList = Array.isArray(f.evidence) ? f.evidence : []
+      const evidenceHtml = evList.length
+        ? `<section class="sub"><h3>Evidence</h3>${evList
             .map((e) => {
-              const summary = escapeHtml(cleanText(e.summary.replace(/\n+/g, ' ')))
-              const kind = escapeHtml(KIND_LABEL[e.kind])
+              const summary = escapeHtml(cleanText((typeof e.summary === 'string' ? e.summary : '').replace(/\n+/g, ' ')))
+              const kind = escapeHtml(KIND_LABEL[e.kind] ?? 'Evidence')
               if (e.kind === 'screenshot') {
                 const safeSrc = safeDataImageUrl(e.dataUrl)
                 const caption = escapeHtml(cleanText(e.url))
@@ -212,18 +221,19 @@ export function projectReportToHtml(findings: Finding[], opts: ProjectReportOpti
       const block = (label: string, text?: string) =>
         text?.trim() ? `<section class="sub"><h3>${label}</h3><div class="prose">${escapeHtml(cleanText(text.trim()))}</div></section>` : ''
 
+      const tags = Array.isArray(f.tags) ? f.tags.filter((t): t is string => typeof t === 'string') : []
       return `<article class="finding" id="finding-${i + 1}">
         <header class="finding-head">
           <h2>${i + 1}. ${escapeHtml(cleanText(f.title))}</h2>
           <div class="meta">
             ${sevBadge(f.severity)}
-            ${f.cvssScore !== undefined ? `<span class="pill mono">CVSS ${f.cvssScore.toFixed(1)}</span>` : ''}
-            <span class="pill">${escapeHtml(f.status)}</span>
-            ${f.cwe ? `<span class="pill mono">${escapeHtml(f.cwe)}</span>` : ''}
+            ${typeof f.cvssScore === 'number' && Number.isFinite(f.cvssScore) ? `<span class="pill mono">CVSS ${f.cvssScore.toFixed(1)}</span>` : ''}
+            <span class="pill">${escapeHtml(typeof f.status === 'string' ? f.status : 'Investigating')}</span>
+            ${f.cwe ? `<span class="pill mono">${escapeHtml(cleanText(f.cwe))}</span>` : ''}
             ${f.asset ? `<span class="pill mono">${escapeHtml(cleanText(f.asset))}</span>` : ''}
           </div>
-          ${f.cvssVector ? `<div class="small mono muted">Vector: ${escapeHtml(f.cvssVector)}</div>` : ''}
-          ${f.tags.length ? `<div class="small muted">Tags: ${escapeHtml(f.tags.join(', '))}</div>` : ''}
+          ${f.cvssVector ? `<div class="small mono muted">Vector: ${escapeHtml(cleanText(f.cvssVector))}</div>` : ''}
+          ${tags.length ? `<div class="small muted">Tags: ${escapeHtml(cleanText(tags.join(', ')))}</div>` : ''}
         </header>
         ${block('Summary', f.notes)}
         ${block('Steps to Reproduce', f.steps)}
@@ -235,15 +245,16 @@ export function projectReportToHtml(findings: Finding[], opts: ProjectReportOpti
     .join('\n')
 
   const scopeHtml = opts.scopePatterns?.length
-    ? `<div class="small muted"><strong>Scope:</strong> ${opts.scopePatterns.map((p) => `<code>${escapeHtml(p)}</code>`).join(' ')}</div>`
+    ? `<div class="small muted"><strong>Scope:</strong> ${opts.scopePatterns.map((p) => `<code>${escapeHtml(cleanText(p))}</code>`).join(' ')}</div>`
     : ''
 
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Security Assessment Report — ${escapeHtml(opts.projectName)}</title>
+<title>Security Assessment Report — ${escapeHtml(cleanText(opts.projectName))}</title>
 <style>
   :root{--bg:#f8fafc;--card:#ffffff;--ink:#0f172a;--muted:#475569;--border:#e2e8f0;--code-bg:#0f172a;--code-ink:#e2e8f0}
   *{box-sizing:border-box}
@@ -280,7 +291,7 @@ export function projectReportToHtml(findings: Finding[], opts: ProjectReportOpti
 <body>
 <main>
   <header class="report-head">
-    <h1>Security Assessment Report — ${escapeHtml(opts.projectName)}</h1>
+    <h1>Security Assessment Report — ${escapeHtml(cleanText(opts.projectName))}</h1>
     <div class="small muted">Generated ${escapeHtml(generated)} · ${ordered.length} finding${ordered.length === 1 ? '' : 's'}${doRedact ? ' · Credentials & PII redacted' : ''}</div>
     ${scopeHtml}
   </header>
