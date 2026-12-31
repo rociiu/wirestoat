@@ -5,6 +5,7 @@ import javascript from 'highlight.js/lib/languages/javascript'
 import css from 'highlight.js/lib/languages/css'
 import graphql from 'highlight.js/lib/languages/graphql'
 import type { Language } from '@shared/pretty'
+import { isSafeRegex } from '@shared/safeRegex'
 
 hljs.registerLanguage('json', json)
 hljs.registerLanguage('xml', xml)
@@ -25,8 +26,9 @@ export interface FindMatchOptions {
 }
 
 const MAX_FIND_MATCHES = 5000
+const MAX_FIND_MS = 150
 
-/** Find non-overlapping [start, end) match ranges in `text` (safe against invalid regex or zero-length loops). */
+/** Find non-overlapping [start, end) match ranges in `text` (safe against invalid/ReDoS regex or zero-length loops). */
 export function findTextMatches(
   text: string,
   query: string,
@@ -35,12 +37,16 @@ export function findTextMatches(
   if (!query) return { ranges: [] }
   const ranges: Array<[number, number]> = []
   if (opts?.regex) {
+    if (!isSafeRegex(query)) {
+      return { ranges: [], error: 'Regex is too complex or unsafe' }
+    }
     let re: RegExp
     try {
       re = new RegExp(query, opts.caseSensitive ? 'g' : 'gi')
     } catch (e) {
       return { ranges: [], error: e instanceof Error ? e.message : 'Invalid regex' }
     }
+    const deadline = Date.now() + MAX_FIND_MS
     let m: RegExpExecArray | null
     while ((m = re.exec(text)) !== null && ranges.length < MAX_FIND_MATCHES) {
       if (m[0].length === 0) {
@@ -48,6 +54,7 @@ export function findTextMatches(
         continue
       }
       ranges.push([m.index, m.index + m[0].length])
+      if ((ranges.length & 31) === 0 && Date.now() > deadline) break
     }
     return { ranges }
   }

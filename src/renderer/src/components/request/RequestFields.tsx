@@ -238,6 +238,7 @@ export function RequestFields({
   const [gqlVarsErr, setGqlVarsErr] = useState<string | null>(null)
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')
+  const [debouncedFindQuery, setDebouncedFindQuery] = useState('')
   const [findRegex, setFindRegex] = useState(false)
   const [findCase, setFindCase] = useState(false)
   const [findIndex, setFindIndex] = useState(0)
@@ -250,9 +251,23 @@ export function RequestFields({
   const editor = useBodyFormat(tab === 'raw' ? raw : tab === 'body' ? value.body : '', `${resetKey}:${tab}`, tab === 'raw')
   // Textarea selection offsets count CRLF as a single newline.
   const searchableText = findOpen ? editor.text.replace(/\r\n?/g, '\n') : ''
+
+  useEffect(() => {
+    if (!findOpen || !findQuery) {
+      setDebouncedFindQuery('')
+      return
+    }
+    if (searchableText.length <= 50_000) {
+      setDebouncedFindQuery(findQuery)
+      return
+    }
+    const timer = window.setTimeout(() => setDebouncedFindQuery(findQuery), 120)
+    return () => window.clearTimeout(timer)
+  }, [findOpen, findQuery, searchableText.length])
+
   const findRes = useMemo(
-    () => (findOpen && findQuery && (tab === 'raw' || tab === 'body') ? findTextMatches(searchableText, findQuery, { regex: findRegex, caseSensitive: findCase }) : { ranges: [] }),
-    [findOpen, findQuery, findRegex, findCase, searchableText, tab]
+    () => (findOpen && debouncedFindQuery && (tab === 'raw' || tab === 'body') ? findTextMatches(searchableText, debouncedFindQuery, { regex: findRegex, caseSensitive: findCase }) : { ranges: [] }),
+    [findOpen, debouncedFindQuery, findRegex, findCase, searchableText, tab]
   )
   const findTotal = findRes.ranges.length
 

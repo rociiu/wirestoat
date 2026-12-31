@@ -91,13 +91,50 @@ export function parseSourceMap(jsonText: string, meta: { requestId: string; url:
   }
 }
 
-/** Extract inline `<script>` contents from an HTML document. */
+const MAX_HTML_SCAN = 1_500_000
+
+/** Extract inline `<script>` contents from an HTML document linearly (immune to ReDoS). */
 function extractInlineScripts(html: string): string {
+  const capped = html.length > MAX_HTML_SCAN ? html.slice(0, MAX_HTML_SCAN) : html
+  const lower = capped.toLowerCase()
   const chunks: string[] = []
-  const re = /<script\b[^>]*>([\s\S]*?)<\/script>/gi
-  let m: RegExpExecArray | null
-  while ((m = re.exec(html)) !== null) {
-    if (m[1]?.trim()) chunks.push(m[1])
+  let pos = 0
+  while (pos < lower.length) {
+    const start = lower.indexOf('<script', pos)
+    if (start === -1) break
+    const afterName = start + 7
+    const boundary = lower[afterName]
+    if (boundary && boundary !== '>' && boundary !== '/' && !/\s/.test(boundary)) {
+      pos = afterName
+      continue
+    }
+    const openEnd = lower.indexOf('>', afterName)
+    if (openEnd === -1) break
+    if (capped[openEnd - 1] === '/') {
+      pos = openEnd + 1
+      continue
+    }
+    let closeStart = -1
+    let closeEnd = -1
+    let search = openEnd + 1
+    while (search < lower.length) {
+      const cIdx = lower.indexOf('</script', search)
+      if (cIdx === -1) break
+      const cBoundary = lower[cIdx + 8]
+      if (!cBoundary || cBoundary === '>' || /\s/.test(cBoundary)) {
+        const gt = lower.indexOf('>', cIdx + 8)
+        if (gt !== -1) {
+          closeStart = cIdx
+          closeEnd = gt + 1
+          break
+        }
+      }
+      search = cIdx + 8
+    }
+    if (closeStart === -1) break
+    const inner = capped.slice(openEnd + 1, closeStart)
+    if (inner.trim()) chunks.push(inner)
+    pos = closeEnd
   }
   return chunks.join('\n;\n')
 }

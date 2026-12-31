@@ -23,6 +23,20 @@ describe('prettyXml', () => {
     const out = prettyXml('<div><p>Hi</p><br><img src="a"></div>')
     expect(out.split('\n')).toEqual(['<div>', '  <p>', '    Hi', '  </p>', '  <br>', '  <img src="a">', '</div>'])
   })
+
+  it('handles unclosed comments linearly and preserves whitespace inside <script>/<pre> without misclassifying <preface>', () => {
+    const start = Date.now()
+    const pathological = '<!--'.repeat(15_000)
+    const out = prettyXml(pathological)
+    expect(Date.now() - start).toBeLessThan(100)
+    expect(out).toBe(pathological)
+
+    const html = '<div><pre>  a >   < b  </pre><script>const x = "<a>  <b>";</script><preface><span>ok</span></preface></div>'
+    const formatted = prettyXml(html)
+    expect(formatted).toContain('<pre>  a >   < b  </pre>')
+    expect(formatted).toContain('<script>const x = "<a>  <b>";</script>')
+    expect(formatted).toContain('<preface>\n    <span>\n      ok\n    </span>\n  </preface>')
+  })
 })
 
 describe('detection', () => {
@@ -32,11 +46,16 @@ describe('detection', () => {
     expect(detectLanguage(undefined, '{"a":1}')).toBe('json')
     expect(detectLanguage('text/plain', 'hello')).toBe('plain')
     expect(prettify('{"a":1}', 'json')).toBe('{\n  "a": 1\n}')
+    // Default maxLength + depth cap prevents OOM on deeply nested JSON
+    const deep = '['.repeat(5000) + ']'
+    expect(() => prettyJson(deep)).toThrow(RangeError)
+    expect(prettify(deep, 'json')).toBe(deep)
   })
-  it('extracts graphql', () => {
+  it('extracts graphql and ignores non-GraphQL strings containing the word query', () => {
     const g = extractGraphql('{"query":"query Me { me { id } }","variables":{"a":1},"operationName":"Me"}')
     expect(g?.operationName).toBe('Me')
     expect(g?.variables).toContain('"a": 1')
     expect(extractGraphql('{"name":"x"}')).toBeNull()
+    expect(extractGraphql('{"query":"SELECT * FROM query_log"}')).toBeNull()
   })
 })

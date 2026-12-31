@@ -15,6 +15,57 @@ export const DEFAULT_REDACTION: Required<RedactionOptions> = {
   emails: true
 }
 
+/** Linear-time PEM private key block redactor (avoids O(N^2) scanning on repeated unclosed BEGIN headers). */
+function redactPemBlocks(input: string): { text: string; count: number } {
+  const BEGIN = '-----BEGIN '
+  const END = '-----END '
+  const SUFFIX = 'PRIVATE KEY-----'
+  if (!input.includes(BEGIN) || !input.includes(END)) return { text: input, count: 0 }
+  const missingClose = new Set<string>()
+  let out = ''
+  let pos = 0
+  let count = 0
+  while (pos < input.length) {
+    const start = input.indexOf(BEGIN, pos)
+    if (start === -1) {
+      out += input.slice(pos)
+      break
+    }
+    const lineEnd = input.indexOf('\n', start)
+    const headerSlice = input.slice(start, lineEnd === -1 ? input.length : lineEnd).replace(/\r$/, '')
+    const suffixIdx = headerSlice.indexOf(SUFFIX, BEGIN.length)
+    if (suffixIdx === -1) {
+      out += input.slice(pos, start + BEGIN.length)
+      pos = start + BEGIN.length
+      continue
+    }
+    const label = headerSlice.slice(BEGIN.length, suffixIdx)
+    if (!/^[A-Z0-9 -]*$/.test(label)) {
+      out += input.slice(pos, start + BEGIN.length)
+      pos = start + BEGIN.length
+      continue
+    }
+    const headerEnd = start + suffixIdx + SUFFIX.length
+    const closeMarker = `${END}${label}${SUFFIX}`
+    if (missingClose.has(closeMarker)) {
+      out += input.slice(pos, headerEnd)
+      pos = headerEnd
+      continue
+    }
+    const closeIdx = input.indexOf(closeMarker, headerEnd)
+    if (closeIdx === -1) {
+      missingClose.add(closeMarker)
+      out += input.slice(pos, headerEnd)
+      pos = headerEnd
+      continue
+    }
+    out += input.slice(pos, start) + '[REDACTED_PRIVATE_KEY]'
+    count++
+    pos = closeIdx + closeMarker.length
+  }
+  return { text: out, count }
+}
+
 /**
  * Redact sensitive credentials, cookies, tokens, private keys, and PII from report text
  * before sharing with a security team or bug bounty triage platform.
@@ -51,7 +102,9 @@ export function redactText(text: string, opts: RedactionOptions = DEFAULT_REDACT
     })
   }
   if (cfg.tokens) {
-    rep(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, () => '[REDACTED_PRIVATE_KEY]')
+    const pem = redactPemBlocks(out)
+    out = pem.text
+    count += pem.count
     rep(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?![A-Za-z0-9_-])/g, () => '[REDACTED_JWT]')
     rep(/\b(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk_live_[0-9a-zA-Z]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z\-_]{35})\b/g, () => '[REDACTED_SECRET]')
   }

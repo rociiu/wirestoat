@@ -27,6 +27,7 @@ import type {
 } from '@shared/types'
 import { CH, type ShortcutName } from '@shared/ipc'
 import { hasScope, isInScope } from '@shared/scope'
+import { compileSafeRegex } from '@shared/safeRegex'
 import type { SiteStatus, SiteStatusMap } from '@shared/sites'
 import { applyCredentials, DEFAULT_IDENTITY_CONFIG, pickSeenHeaders, type Credentials, type IdentityConfig } from '@shared/identity'
 import {
@@ -1863,16 +1864,15 @@ export class Controller {
     let regex: RegExp | null = null
     const rm = trimmed.match(/^\/(.+)\/([gimsuy]*)$/)
     if (rm) {
-      try {
-        const flags = rm[2].replace(/[gy]/g, '')
-        regex = new RegExp(rm[1], flags.includes('i') ? flags : `${flags}i`)
-      } catch {
-        return []
-      }
+      const flags = rm[2].replace(/[gy]/g, '')
+      regex = compileSafeRegex(rm[1], flags.includes('i') ? flags : `${flags}i`)
+      if (!regex) return []
     }
     const lower = trimmed.toLowerCase()
     const out: BodyMatch[] = []
     const seen = new Set<string>()
+    const deadline = Date.now() + 1500
+    const timedOut = () => Date.now() > deadline
     const testText = (text: string): string | null => {
       if (regex) {
         const m = regex.exec(text)
@@ -1894,25 +1894,46 @@ export class Controller {
     }
 
     // 1. Request bodies (postData)
-    for (const req of [...this.traffic.all()].reverse()) {
+    const allReqs = [...this.traffic.all()].reverse()
+    for (let i = 0; i < allReqs.length; i++) {
+      if ((i & 63) === 0 && timedOut()) return out
+      const req = allReqs[i]
       if (!req.postData) continue
       const snip = testText(req.postData)
       if (snip && pushHit(req.id, 'request', `[Request] ${snip}`)) return out
     }
     // 2. In-memory cached response bodies
+    let memIdx = 0
     for (const [id, b] of this.bodies.entries()) {
+      if ((memIdx++ & 31) === 0 && timedOut()) return out
       if (b.base64Encoded || !this.traffic.get(id)) continue
       const snip = testText(b.body)
       if (snip && pushHit(id, 'response', snip)) return out
     }
-    // 3. Disk-backed SQLite response bodies
-    for (const row of this.db?.listTextResponseBodies?.(this.workspace.project.id) ?? []) {
-      if (seen.has(`${row.requestId}:response`) || !this.traffic.get(row.requestId)) continue
-      const snip = testText(row.body)
-      if (snip && pushHit(row.requestId, 'response', snip)) return out
+    // 3. Disk-backed SQLite response bodies (paged so large projects never load all bodies into RAM at once)
+    if (this.db?.listTextResponseBodies) {
+      const PAGE = 100
+      const visitedDisk = new Set<string>()
+      for (let offset = 0; !timedOut(); offset += PAGE) {
+        const batch = this.db.listTextResponseBodies(this.workspace.project.id, PAGE, offset)
+        if (!batch.length) break
+        let freshInPage = 0
+        for (const row of batch) {
+          if (visitedDisk.has(row.requestId)) continue
+          visitedDisk.add(row.requestId)
+          freshInPage++
+          if (seen.has(`${row.requestId}:response`) || !this.traffic.get(row.requestId)) continue
+          const snip = testText(row.body)
+          if (snip && pushHit(row.requestId, 'response', snip)) return out
+          if (timedOut()) return out
+        }
+        if (batch.length < PAGE || freshInPage === 0) break
+      }
     }
     // 4. Request & response headers
-    for (const req of [...this.traffic.all()].reverse()) {
+    for (let i = 0; i < allReqs.length; i++) {
+      if ((i & 63) === 0 && timedOut()) return out
+      const req = allReqs[i]
       const hdrText = [...req.headers, ...(req.response?.headers ?? [])].map(([k, v]) => `${k}: ${v}`).join('\n')
       const snip = testText(hdrText)
       if (snip && pushHit(req.id, 'header', `[Header] ${snip}`)) return out

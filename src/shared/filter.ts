@@ -1,5 +1,6 @@
 import { isApiRequest } from './endpoints'
 import type { NetworkRequest, ResourceType } from './types'
+import { globMatchLinear } from './scope'
 
 export type QuickFilter = 'all' | 'xhr' | 'api' | 'doc' | 'js' | 'css' | 'img' | 'ws' | '2xx' | '3xx' | '4xx' | '5xx' | 'tagged' | 'proxy'
 
@@ -134,8 +135,7 @@ export function matchStatus(status: number | undefined, expr: string): boolean {
 
 function globMatch(pattern: string, text: string): boolean {
   if (!pattern.includes('*')) return text.includes(pattern)
-  const re = new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`)
-  return re.test(text)
+  return globMatchLinear(pattern, text, false)
 }
 
 /** Identity names by session id, so `identity:alice` can match. */

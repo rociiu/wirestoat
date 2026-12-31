@@ -90,15 +90,29 @@ export function BodyView({
 
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')
+  const [debouncedFindQuery, setDebouncedFindQuery] = useState('')
   const [findRegex, setFindRegex] = useState(false)
   const [findCase, setFindCase] = useState(false)
   const [activeMatch, setActiveMatch] = useState(0)
   const findInputRef = useRef<HTMLInputElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
 
+  useEffect(() => {
+    if (!findOpen || !findQuery) {
+      setDebouncedFindQuery('')
+      return
+    }
+    if (shown.length <= 50_000) {
+      setDebouncedFindQuery(findQuery)
+      return
+    }
+    const timer = window.setTimeout(() => setDebouncedFindQuery(findQuery), 120)
+    return () => window.clearTimeout(timer)
+  }, [findOpen, findQuery, shown.length])
+
   const matchRes = useMemo(
-    () => (findOpen && findQuery && mode !== 'render' ? findTextMatches(shown, findQuery, { regex: findRegex, caseSensitive: findCase }) : { ranges: [] }),
-    [findOpen, findQuery, findRegex, findCase, shown, mode]
+    () => (findOpen && debouncedFindQuery && mode !== 'render' ? findTextMatches(shown, debouncedFindQuery, { regex: findRegex, caseSensitive: findCase }) : { ranges: [] }),
+    [findOpen, debouncedFindQuery, findRegex, findCase, shown, mode]
   )
   const totalMatches = matchRes.ranges.length
   const safeIdx = totalMatches ? ((activeMatch % totalMatches) + totalMatches) % totalMatches : 0

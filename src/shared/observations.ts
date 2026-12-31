@@ -110,7 +110,7 @@ function checkCors(r: NetworkRequest, res: Header[], emit: Emit): void {
 }
 
 const VERSION = /\d+(\.\d+)+/
-const STACK_TRACE = /Traceback \(most recent call last\)|at [\w$.<>]+ \([^)]*:\d+:\d+\)|Exception in thread|\.java:\d+\)|stack trace/i
+const STACK_TRACE = /Traceback \(most recent call last\)|at [\w$.<>]{1,120} \([^)\n]{0,300}:\d+:\d+\)|Exception in thread|\.java:\d+\)|stack trace/i
 const API_DOCS = /\/(swagger(-ui)?(\.html|\/)|api-docs|openapi(\.json|\.ya?ml)?|swagger\.json|graphiql|playground)(\/|$|\?)/i
 
 function checkDisclosure(r: NetworkRequest, res: Header[], emit: Emit, body?: string): void {

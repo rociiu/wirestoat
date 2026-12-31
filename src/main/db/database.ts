@@ -868,11 +868,16 @@ export class WirestoatDb {
     return { body, base64Encoded, size, truncated: !!row.truncated }
   }
 
-  listTextResponseBodies(projectId: string, limit = MAX_REQUESTS_PER_PROJECT): Array<{ requestId: string; body: string }> {
+  listTextResponseBodies(
+    projectId: string,
+    limit = MAX_REQUESTS_PER_PROJECT,
+    offset = 0
+  ): Array<{ requestId: string; body: string }> {
     return this.all(
-      'SELECT request_id, body FROM response_bodies WHERE project_id = ? AND base64 = 0 ORDER BY created_at DESC LIMIT ?',
+      'SELECT request_id, body FROM response_bodies WHERE project_id = ? AND base64 = 0 ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?',
       projectId,
-      limit
+      limit,
+      offset
     ).map((r) => ({ requestId: r.request_id as string, body: r.body as string }))
   }
 

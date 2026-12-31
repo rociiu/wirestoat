@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { filterRequests } from '@shared/filter'
+import { observe } from '@shared/observations'
+import { runJsRecon } from '@shared/jsRecon'
+import { redactText } from '@shared/redaction'
+import { parseOpenApi } from '@shared/openapi'
 import { findTextMatches, highlightSearchMatches } from '../src/renderer/src/lib/highlight'
 import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
@@ -91,8 +95,96 @@ describe('Deep body search (Controller.searchBodies)', () => {
       const hdrOnly = ctrl.searchBodies('/canary-h[a-z]+/i')
       expect(hdrOnly).toHaveLength(1)
       expect(hdrOnly[0].where).toBe('header')
+
+      // Catastrophic regex is safely rejected instead of hanging the main thread
+      const t0 = Date.now()
+      expect(ctrl.searchBodies('/(a+)+$/')).toEqual([])
+      expect(Date.now() - t0).toBeLessThan(100)
+
+      // Disk response body search paginates across >100 rows cleanly
+      const projectId = ctrl.workspace.project.id
+      for (let i = 0; i < 120; i++) {
+        const id = `disk-req-${i}`
+        ctrl.traffic.upsert(makeRequest({ id, url: `https://api.example.com/p/${i}`, finished: true }))
+        db.saveResponseBody(projectId, id, { body: i === 115 ? 'needle-on-page-2' : `plain-body-${i}`, base64Encoded: false, size: 20, truncated: false }, 50)
+      }
+      const diskHits = ctrl.searchBodies('needle-on-page-2')
+      expect(diskHits).toHaveLength(1)
+      expect(diskHits[0].requestId).toBe('disk-req-115')
     } finally {
       db.close()
     }
+  })
+
+  it('guards filter globs, observations, jsRecon, redaction PEMs, OpenAPI schemas, and findTextMatches against ReDoS and crashes', () => {
+    // 1. filter.ts glob handles ? literally and runs in linear time
+    const r = makeRequest({ id: 'g1', url: 'https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac.test/' })
+    const tFilter = Date.now()
+    expect(() => filterRequests([r], { query: 'host:a???*', quick: 'all', onlyInScope: false })).not.toThrow()
+    expect(filterRequests([r], { query: `host:${'*a'.repeat(30)}*b`, quick: 'all', onlyInScope: false })).toEqual([])
+    expect(Date.now() - tFilter).toBeLessThan(50)
+
+    // 2. observations STACK_TRACE runs linearly on repeated 'at a ('
+    const tObs = Date.now()
+    const errReq = makeRequest({
+      id: 'obs1',
+      url: 'https://api.example.com/err',
+      response: { status: 500, statusText: 'Err', protocol: 'HTTP/1.1', headers: [], mimeType: 'text/plain', fromCache: false }
+    })
+    observe([errReq], () => 'at a ('.repeat(10_000))
+    expect(Date.now() - tObs).toBeLessThan(100)
+
+    // 3. jsRecon extractInlineScripts runs linearly on repeated unclosed <script>
+    const tJs = Date.now()
+    const htmlReq = makeRequest({
+      id: 'html1',
+      url: 'https://api.example.com/index.html',
+      resourceType: 'Document',
+      response: { status: 200, statusText: 'OK', protocol: 'HTTP/1.1', headers: [], mimeType: 'text/html', fromCache: false }
+    })
+    runJsRecon([htmlReq], () => '<script>'.repeat(10_000))
+    expect(Date.now() - tJs).toBeLessThan(150)
+
+    // 4. redaction PEM scanner runs linearly on unclosed BEGIN headers
+    const tRed = Date.now()
+    const unclosedPem = '-----BEGIN RSA PRIVATE KEY-----\n'.repeat(4000)
+    expect(redactText(unclosedPem).count).toBe(0)
+    expect(Date.now() - tRed).toBeLessThan(100)
+
+    // 5. OpenAPI resists exponential allOf, prototype $ref traversal, toString property crash, null mediaObj, and substitutes server variables
+    const tOa = Date.now()
+    const bomb: any = {
+      openapi: '3.0.0',
+      servers: [{ url: 'https://{env}.api.example.com/{ver}', variables: { env: { default: 'prod' }, ver: { default: 'v2' } } }],
+      components: {
+        schemas: {
+          L0: { type: 'object', properties: { toString: { type: 'string', example: 'not-a-fn' } } },
+          L1: { allOf: Array.from({ length: 50 }, () => ({ $ref: '#/components/schemas/L0' })) },
+          L2: { allOf: Array.from({ length: 50 }, () => ({ $ref: '#/components/schemas/L1' })) },
+          L3: { allOf: Array.from({ length: 50 }, () => ({ $ref: '#/components/schemas/L2' })) },
+          L4: { allOf: Array.from({ length: 50 }, () => ({ $ref: '#/components/schemas/L3' })) }
+        }
+      },
+      paths: {
+        '/items/{id}/sub/{id}': {
+          parameters: [{ name: 'id', in: 'path', schema: { type: 'string' } }, { name: 'q', in: 'query', schema: { $ref: '#/components/schemas/L0' } }],
+          post: {
+            parameters: [{ name: 'q', in: 'query', schema: { type: 'string', example: 'override' } }, { name: 'p', in: 'query', schema: { $ref: '#/__proto__/constructor' } }],
+            requestBody: { content: { 'text/plain': null, 'application/json': { schema: { $ref: '#/components/schemas/L4' } } } }
+          }
+        }
+      }
+    }
+    const parsed = parseOpenApi(bomb)
+    expect(Date.now() - tOa).toBeLessThan(150)
+    expect(parsed).toHaveLength(1)
+    expect(parsed[0].request.url).toContain('https://prod.api.example.com/v2/items/{{id}}/sub/{{id}}')
+    expect(parsed[0].request.url).toContain('q=override')
+
+    // 6. findTextMatches rejects catastrophic regexes cleanly
+    const tFind = Date.now()
+    const badFind = findTextMatches('a'.repeat(40) + '!', '(a+)+$', { regex: true })
+    expect(badFind.error).toBeDefined()
+    expect(Date.now() - tFind).toBeLessThan(50)
   })
 })
