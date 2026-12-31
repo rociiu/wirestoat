@@ -1,7 +1,7 @@
 import { constants, createCipheriv, generateKeyPairSync, publicEncrypt, randomBytes } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { signJwt, verifyJwt } from '../src/main/decoder/crypto'
-import { decryptInteractshBatch, InteractshClient } from '../src/main/oast/interactsh'
+import { decryptInteractshBatch, InteractshClient, normalizeInteractshServer } from '../src/main/oast/interactsh'
 import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import type { HttpEngine } from '../src/main/replay/engine'
@@ -173,5 +173,73 @@ describe('Native Interactsh v2 OAST client & Controller integration', () => {
     } finally {
       db.close()
     }
+  })
+
+  it('deduplicates concurrent registrations, recovers from server eviction, strips DNS port, and rejects bad AES key lengths', async () => {
+    expect(normalizeInteractshServer('https://oast.internal:8443')).toEqual({
+      serverUrl: 'https://oast.internal:8443',
+      serverHost: 'oast.internal'
+    })
+    expect(normalizeInteractshServer('file:///etc/passwd')).toBeNull()
+
+    const kp = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const badAesKey = publicEncrypt(
+      { key: kp.publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+      Buffer.alloc(10, 1)
+    ).toString('base64')
+    expect(() =>
+      decryptInteractshBatch(kp.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), badAesKey, ['AAAA'])
+    ).toThrow(/AES key length/)
+
+    let registerCount = 0
+    let evicted = false
+    const engine: HttpEngine = {
+      name: 'mock',
+      async send(req, opts) {
+        expect(opts?.followRedirects).toBe(false)
+        if (req.url.endsWith('/register')) {
+          registerCount++
+          await new Promise((r) => setTimeout(r, 15))
+          return {
+            durationMs: 1,
+            response: { status: 200, statusText: 'OK', httpVersion: 'HTTP/1.1', headers: [], body: '{}', truncated: false, size: 2, mimeType: 'application/json' }
+          }
+        }
+        if (!evicted) {
+          evicted = true
+          return {
+            durationMs: 1,
+            response: { status: 400, statusText: 'Bad Request', httpVersion: 'HTTP/1.1', headers: [], body: 'evicted', truncated: false, size: 7, mimeType: 'text/plain' }
+          }
+        }
+        return {
+          durationMs: 1,
+          response: { status: 200, statusText: 'OK', httpVersion: 'HTTP/1.1', headers: [], body: '{"data":[]}', truncated: false, size: 11, mimeType: 'application/json' }
+        }
+      }
+    }
+
+    const client = new InteractshClient()
+    const [s1, s2] = await Promise.all([
+      client.ensureRegistered('https://oast.internal:8443', 'tok1', engine, { followRedirects: true }),
+      client.ensureRegistered('https://oast.internal:8443', 'tok1', engine, { followRedirects: true })
+    ])
+    expect(registerCount).toBe(1)
+    expect(s1.correlationId).toBe(s2.correlationId)
+    expect(client.buildHostname('tag1')).toMatch(/\.oast\.internal$/)
+
+    // Evicted session clears and re-registers on next poll
+    await expect(client.poll('https://oast.internal:8443', 'tok1', engine, {})).rejects.toThrow(/400/)
+    expect(client.current()).toBeNull()
+    await client.poll('https://oast.internal:8443', 'tok1', engine, {})
+    expect(registerCount).toBe(2)
+
+    // Changing auth token triggers re-registration; reset() prevents stale resurrection
+    await client.ensureRegistered('https://oast.internal:8443', 'tok2', engine, {})
+    expect(registerCount).toBe(3)
+    const inflight = client.ensureRegistered('https://oast.internal:8443', 'tok3', engine, {})
+    client.reset()
+    await expect(inflight).rejects.toThrow(/reset/)
+    expect(client.current()).toBeNull()
   })
 })
