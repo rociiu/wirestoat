@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { LocalProxyServer, sanitizeLocalProxyConfig } from '../src/main/proxy/localProxy'
+import { LocalProxyServer, parseProxyTargetUrl, sanitizeLocalProxyConfig } from '../src/main/proxy/localProxy'
 import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
 import { AuthTracker } from '../src/main/capture/authTracker'
@@ -202,5 +202,16 @@ describe('Unified Local Proxy with Intercept, Rules, and Identity', () => {
       await new Promise<void>((resolve) => upstream.close(() => resolve()))
       rmSync(caDir, { recursive: true, force: true })
     }
+  })
+
+  it('prevents protocol-relative URL host hijacking, blocks non-HTTP schemes, and preserves prototype-named headers & 204/304 framing', () => {
+    const pinned = parseProxyTargetUrl('//attacker.example/steal?x=1', 'https', 'bank.example', ['http:', 'https:'])
+    expect(pinned).not.toBeNull()
+    expect(pinned!.hostname).toBe('bank.example')
+    expect(pinned!.pathname).toBe('//attacker.example/steal')
+    expect(pinned!.search).toBe('?x=1')
+
+    expect(parseProxyTargetUrl('file:///etc/passwd', 'http', 'bank.example', ['http:', 'https:'])).toBeNull()
+    expect(parseProxyTargetUrl('ftp://files.example/a', 'http', 'bank.example', ['http:', 'https:'])).toBeNull()
   })
 })

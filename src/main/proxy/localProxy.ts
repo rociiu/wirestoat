@@ -16,9 +16,11 @@ import { parseServerFrame } from '../replay/wsClient'
 
 const execFileAsync = promisify(execFile)
 const MAX_CAPTURE_BODY = 2 * 1024 * 1024
+const MAX_FORWARD_BODY = 20 * 1024 * 1024
 const MAX_DECOMPRESSED_BODY = 8 * 1024 * 1024
 const MAX_WS_FRAME_BYTES = 64 * 1024
 const MAX_HOST_CERTS = 500
+const UPSTREAM_TIMEOUT_MS = 30_000
 
 export type ProxyRequestDecision =
   | { action: 'forward'; request: ReplayRequestSnapshot }
@@ -29,15 +31,42 @@ export type ProxyResponseDecision =
   | { action: 'forward'; response: InterceptResponseSnapshot; modified: boolean }
   | { action: 'drop' }
 
-function decompressCapture(buf: Buffer, encoding: string | undefined): Promise<Buffer> {
+function decompressCapture(buf: Buffer, encoding: string | undefined): Promise<{ buf: Buffer; decompressed: boolean }> {
   const enc = (encoding ?? '').toLowerCase().trim()
-  if (!buf.length || !['gzip', 'x-gzip', 'deflate', 'br'].includes(enc)) return Promise.resolve(buf)
+  if (!buf.length || !['gzip', 'x-gzip', 'deflate', 'br'].includes(enc)) return Promise.resolve({ buf, decompressed: !enc || enc === 'identity' })
   return new Promise((resolve) => {
-    const cb = (err: Error | null, out: Buffer) => resolve(err ? buf : out)
+    const cb = (err: Error | null, out: Buffer) => resolve(err ? { buf, decompressed: false } : { buf: out, decompressed: true })
     if (enc === 'br') zlib.brotliDecompress(buf, { maxOutputLength: MAX_DECOMPRESSED_BODY }, cb)
     else if (enc === 'deflate') zlib.inflate(buf, { maxOutputLength: MAX_DECOMPRESSED_BODY }, cb)
     else zlib.gunzip(buf, { maxOutputLength: MAX_DECOMPRESSED_BODY }, cb)
   })
+}
+
+/**
+ * Safely resolve a proxy request target without allowing origin-form double-slash paths (`//evil.com/x`)
+ * to hijack the host via protocol-relative URL parsing, and strictly validating allowed schemes.
+ */
+export function parseProxyTargetUrl(
+  rawUrl: string,
+  scheme: 'http' | 'https' | 'ws' | 'wss',
+  hostHdr: string,
+  allowedProtocols: readonly string[]
+): URL | null {
+  try {
+    let target: URL
+    if (rawUrl.startsWith('/')) {
+      target = new URL(`${scheme}://${hostHdr}`)
+      const qIdx = rawUrl.indexOf('?')
+      target.pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
+      target.search = qIdx >= 0 ? rawUrl.slice(qIdx) : ''
+    } else {
+      target = new URL(rawUrl)
+    }
+    if (!allowedProtocols.includes(target.protocol)) return null
+    return target
+  } catch {
+    return null
+  }
 }
 
 function parseConnectTarget(raw: string): { hostname: string; port: number } | null {
@@ -118,7 +147,10 @@ function stripNodeHopByHop(headers: http.IncomingHttpHeaders): Record<string, st
   return out
 }
 
-function pairsToNodeHeaders(headers: Header[]): Record<string, string | string[]> {
+function pairsToNodeHeaders(
+  headers: Header[],
+  extraStrip?: ReadonlySet<string>
+): Record<string, string | string[]> {
   const connectionTokens = new Set<string>()
   for (const [k, v] of headers) {
     if (k.toLowerCase() === 'connection') {
@@ -132,13 +164,19 @@ function pairsToNodeHeaders(headers: Header[]): Record<string, string | string[]
   const keyByLower = new Map<string, string>()
   for (const [k, v] of headers) {
     const lower = k.toLowerCase()
-    if (!k || PROXY_HOP_BY_HOP.has(lower) || connectionTokens.has(lower)) continue
+    if (!k || PROXY_HOP_BY_HOP.has(lower) || connectionTokens.has(lower) || extraStrip?.has(lower)) continue
     const canonical = keyByLower.get(lower) ?? k
     keyByLower.set(lower, canonical)
     const prev = out[canonical]
     out[canonical] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v]
   }
   return out
+}
+
+function responseAllowsBody(method: string, status: number): boolean {
+  if (method.toUpperCase() === 'HEAD') return false
+  if ((status >= 100 && status < 200) || status === 204 || status === 304) return false
+  return true
 }
 
 function inferResourceType(mimeType: string, acceptHeader = ''): NetworkRequest['resourceType'] {
@@ -416,19 +454,13 @@ export class LocalProxyServer {
   ): Promise<void> {
     const started = Date.now()
     const rawUrl = clientReq.url || '/'
-    let target: URL
     const hostForUrl = (h: string, p?: number) => {
       const bare = h.includes(':') && !h.startsWith('[') ? `[${h}]` : h
       return p ? `${bare}:${p}` : bare
     }
-    try {
-      if (/^https?:\/\//i.test(rawUrl)) {
-        target = new URL(rawUrl)
-      } else {
-        const hostHdr = fixedHost ? hostForUrl(fixedHost, fixedPort) : clientReq.headers.host || 'localhost'
-        target = new URL(rawUrl, `${isTls ? 'https' : 'http'}://${hostHdr}`)
-      }
-    } catch {
+    const hostHdr = fixedHost ? hostForUrl(fixedHost, fixedPort) : clientReq.headers.host || 'localhost'
+    let target = parseProxyTargetUrl(rawUrl, isTls ? 'https' : 'http', hostHdr, ['http:', 'https:'])
+    if (!target) {
       clientRes.writeHead(400)
       clientRes.end('Bad proxy request URL')
       return
@@ -439,23 +471,29 @@ export class LocalProxyServer {
     })
     clientRes.on('error', () => {})
 
-    // Buffer incoming request body (bounded) so Intercept & Match/Replace rules can inspect/edit it cleanly.
+    // Buffer incoming request body up to MAX_FORWARD_BODY so uploads >2 MiB are never silently truncated.
     const reqChunks: Buffer[] = []
-    let reqCaptured = 0
     let reqTotal = 0
+    let reqTooLarge = false
     await new Promise<void>((resolve) => {
       clientReq.on('data', (c: Buffer) => {
         reqTotal += c.length
-        if (reqCaptured < MAX_CAPTURE_BODY) {
-          const take = c.subarray(0, MAX_CAPTURE_BODY - reqCaptured)
-          reqChunks.push(take)
-          reqCaptured += take.length
+        if (reqTotal > MAX_FORWARD_BODY) {
+          reqTooLarge = true
+          resolve()
+          return
         }
+        reqChunks.push(c)
       })
       clientReq.on('end', () => resolve())
       clientReq.on('close', () => resolve())
     })
-    if (clientRes.destroyed) return
+    if (reqTooLarge) {
+      if (!clientRes.headersSent) clientRes.writeHead(413)
+      if (!clientRes.writableEnded) clientRes.end('Request body exceeds 20 MiB proxy limit')
+      return
+    }
+    if (clientRes.destroyed || !clientReq.complete) return
 
     const reqBufInitial = Buffer.concat(reqChunks)
     const initialHeaders = rawHeadersToPairs(clientReq.rawHeaders).filter(([k]) => {
@@ -463,14 +501,21 @@ export class LocalProxyServer {
       return lower !== 'proxy-connection' && lower !== 'proxy-authorization' && lower !== 'proxy-authenticate'
     })
     const acceptHdr = String(clientReq.headers.accept ?? '')
-    const reqTypeGuess = inferResourceType(String(clientReq.headers['content-type'] ?? ''), acceptHdr)
+    const reqCt = String(clientReq.headers['content-type'] ?? '')
+    const reqTypeGuess = inferResourceType(reqCt, acceptHdr)
     const sessionId = this.sessionId()
+    const reqPreviewBuf = reqBufInitial.length > MAX_CAPTURE_BODY ? reqBufInitial.subarray(0, MAX_CAPTURE_BODY) : reqBufInitial
+    const reqIsBinary =
+      reqBufInitial.length > 0 &&
+      (/^(image|audio|video|font)\/|octet-stream|zip|pdf|wasm|protobuf|multipart\/form-data/i.test(reqCt) ||
+        reqPreviewBuf.includes(0))
 
     let effReq: ReplayRequestSnapshot = {
       method: clientReq.method || 'GET',
       url: target.href,
       headers: initialHeaders,
-      body: reqBufInitial.length ? reqBufInitial.toString('utf8') : ''
+      body: reqPreviewBuf.length ? reqPreviewBuf.toString('utf8') : '',
+      ...(reqIsBinary && reqBufInitial.length <= MAX_CAPTURE_BODY ? { bodyBase64: reqBufInitial.toString('base64') } : {})
     }
     let effReqBuf = reqBufInitial
 
@@ -490,16 +535,12 @@ export class LocalProxyServer {
       if (decision.action === 'mock') {
         const mock = decision.response
         const mockBuf = mock.base64Encoded ? Buffer.from(mock.body, 'base64') : Buffer.from(mock.body, 'utf8')
-        const mockHeaders: Record<string, string | string[]> = {}
-        for (const [k, v] of mock.headers) {
-          const lower = k.toLowerCase()
-          if (lower === 'content-length' || lower === 'content-encoding' || lower === 'transfer-encoding') continue
-          const prev = mockHeaders[k]
-          mockHeaders[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v]
+        const mockHeaders = pairsToNodeHeaders(mock.headers, new Set(['content-length', 'content-encoding']))
+        if (responseAllowsBody(effReq.method, mock.status)) {
+          mockHeaders['Content-Length'] = String(mockBuf.length)
         }
-        mockHeaders['Content-Length'] = String(mockBuf.length)
         if (!clientRes.headersSent) clientRes.writeHead(mock.status, mock.statusText, mockHeaders)
-        if (!clientRes.writableEnded) clientRes.end(mockBuf)
+        if (!clientRes.writableEnded) clientRes.end(responseAllowsBody(effReq.method, mock.status) ? mockBuf : undefined)
         const id = randomUUID()
         const ct = mock.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
         const mimeType = ct.split(';')[0]?.trim() || 'application/octet-stream'
@@ -540,22 +581,22 @@ export class LocalProxyServer {
         return
       }
       const nextReq = decision.request
-      if (nextReq.body !== effReq.body || nextReq.bodyBase64) {
-        effReqBuf = nextReq.bodyBase64 ? Buffer.from(nextReq.bodyBase64, 'base64') : Buffer.from(nextReq.body, 'utf8')
+      if (nextReq.bodyBase64 && nextReq.bodyBase64 !== effReq.bodyBase64) {
+        effReqBuf = Buffer.from(nextReq.bodyBase64, 'base64')
+      } else if (nextReq.body !== effReq.body) {
+        effReqBuf = Buffer.from(nextReq.body, 'utf8')
       }
       effReq = nextReq
       try {
-        target = new URL(effReq.url)
+        const edited = new URL(effReq.url)
+        if (edited.protocol === 'http:' || edited.protocol === 'https:') target = edited
       } catch {
         /* keep original target */
       }
     }
 
     // Build outgoing headers, adjusting Content-Length when body changed.
-    const outHeaders = pairsToNodeHeaders(effReq.headers)
-    for (const k of Object.keys(outHeaders)) {
-      if (k.toLowerCase() === 'content-length') delete outHeaders[k]
-    }
+    const outHeaders = pairsToNodeHeaders(effReq.headers, new Set(['content-length']))
     if (effReqBuf.length > 0 || !['GET', 'HEAD', 'OPTIONS'].includes(effReq.method.toUpperCase())) {
       outHeaders['Content-Length'] = String(effReqBuf.length)
     }
@@ -572,9 +613,13 @@ export class LocalProxyServer {
         if (!clientRes.writableEnded) clientRes.end(`Upstream proxy error: ${err instanceof Error ? err.message : String(err)}`)
         return
       }
+      if (clientRes.destroyed) {
+        tunneledSocket.destroy()
+        return
+      }
     }
 
-    const bufferForResponseHook = !!this.deps.interceptResponse && (this.deps.wantsResponseHook?.(effReq, reqTypeGuess) ?? false)
+    let bufferForResponseHook = !!this.deps.interceptResponse && (this.deps.wantsResponseHook?.(effReq, reqTypeGuess) ?? false)
     const clientTls = target.protocol === 'https:' ? this.deps.clientTls?.() : undefined
     const clientTlsOpts = clientTls
       ? {
@@ -585,154 +630,217 @@ export class LocalProxyServer {
         }
       : {}
     const mod = target.protocol === 'https:' ? https : http
-    const up = mod.request(
-      {
-        protocol: target.protocol,
-        hostname: destHost,
-        port: destPort,
-        path: `${target.pathname}${target.search}`,
-        method: effReq.method,
-        headers: outHeaders,
-        ...(target.protocol === 'https:'
-          ? {
-              ...(this.deps.ignoreTlsErrors() ? { rejectUnauthorized: false } : {}),
-              ...clientTlsOpts
-            }
-          : {}),
-        ...(tunneledSocket
-          ? {
-              createConnection: () =>
-                target.protocol === 'https:'
-                  ? tls.connect({
-                      socket: tunneledSocket!,
-                      servername: net.isIP(destHost) ? undefined : destHost,
-                      rejectUnauthorized: !this.deps.ignoreTlsErrors(),
-                      ...clientTlsOpts
-                    })
-                  : tunneledSocket!
-            }
-          : {})
-      },
-      (upRes) => {
-        const resChunks: Buffer[] = []
-        let resSize = 0
-        if (!bufferForResponseHook && !clientRes.headersSent) {
-          clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, stripNodeHopByHop(upRes.headers))
-        }
-        upRes.on('data', (chunk: Buffer) => {
-          if (!bufferForResponseHook && !clientRes.writableEnded) clientRes.write(chunk)
-          resSize += chunk.length
-          if (resSize <= MAX_CAPTURE_BODY) resChunks.push(chunk)
-        })
-        upRes.on('end', () => {
-          const rawBuf = Buffer.concat(resChunks)
-          const truncatedWire = resSize > MAX_CAPTURE_BODY
-          const enc = String(upRes.headers['content-encoding'] ?? '')
-          void (truncatedWire ? Promise.resolve(rawBuf) : decompressCapture(rawBuf, enc)).then(async (buf) => {
-            const ct = String(upRes.headers['content-type'] ?? '')
-            const mimeType = ct.split(';')[0]?.trim() || 'application/octet-stream'
-            const textual = /json|xml|html|text\/|javascript|css|graphql|x-www-form-urlencoded|svg/i.test(mimeType)
-            const clipped = buf.length > MAX_CAPTURE_BODY ? buf.subarray(0, MAX_CAPTURE_BODY) : buf
-            let finalStatus = upRes.statusCode ?? 200
-            let finalStatusText = upRes.statusMessage ?? ''
-            let finalHeaders = rawHeadersToPairs(upRes.rawHeaders)
-            let finalBodyText = textual ? clipped.toString('utf8') : clipped.toString('base64')
-            let finalBase64 = !textual
-            let finalBodySize = buf.length
-            let finalWireSize = resSize
-
-            if (bufferForResponseHook && this.deps.interceptResponse) {
-              const snap: InterceptResponseSnapshot = {
-                status: finalStatus,
-                statusText: finalStatusText,
-                headers: finalHeaders,
-                body: finalBodyText,
-                base64Encoded: finalBase64
+    let up: http.ClientRequest
+    try {
+      up = mod.request(
+        {
+          protocol: target.protocol,
+          hostname: destHost,
+          port: destPort,
+          path: `${target.pathname}${target.search}`,
+          method: effReq.method,
+          headers: outHeaders,
+          timeout: UPSTREAM_TIMEOUT_MS,
+          ...(target.protocol === 'https:'
+            ? {
+                ...(this.deps.ignoreTlsErrors() ? { rejectUnauthorized: false } : {}),
+                ...clientTlsOpts
               }
-              let resDec: ProxyResponseDecision
-              try {
-                resDec = await this.deps.interceptResponse(effReq, snap, { resourceType: inferResourceType(mimeType, acceptHdr), sessionId })
-              } catch {
-                resDec = { action: 'forward', response: snap, modified: false }
+            : {}),
+          ...(tunneledSocket
+            ? {
+                createConnection: () =>
+                  target.protocol === 'https:'
+                    ? tls.connect({
+                        socket: tunneledSocket!,
+                        servername: net.isIP(destHost) ? undefined : destHost,
+                        rejectUnauthorized: !this.deps.ignoreTlsErrors(),
+                        ...clientTlsOpts
+                      })
+                    : tunneledSocket!
               }
-              if (resDec.action === 'drop') {
-                if (!clientRes.headersSent) clientRes.writeHead(502)
-                if (!clientRes.writableEnded) clientRes.end('Response dropped by Wirestoat Intercept')
-                return
-              }
-              if (resDec.modified) {
-                const modRes = resDec.response
-                finalStatus = modRes.status
-                finalStatusText = modRes.statusText
-                finalHeaders = modRes.headers
-                finalBodyText = modRes.body
-                finalBase64 = !!modRes.base64Encoded
-                const outBuf = finalBase64 ? Buffer.from(finalBodyText, 'base64') : Buffer.from(finalBodyText, 'utf8')
-                finalBodySize = outBuf.length
-                finalWireSize = outBuf.length
-                const sendHeaders: Record<string, string | string[]> = {}
-                for (const [k, v] of finalHeaders) {
-                  const lower = k.toLowerCase()
-                  if (lower === 'content-length' || lower === 'content-encoding' || lower === 'transfer-encoding') continue
-                  const prev = sendHeaders[k]
-                  sendHeaders[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v]
-                }
-                sendHeaders['Content-Length'] = String(outBuf.length)
-                if (!clientRes.headersSent) clientRes.writeHead(finalStatus, finalStatusText, sendHeaders)
-                if (!clientRes.writableEnded) clientRes.end(outBuf)
-              } else {
-                if (!clientRes.headersSent) clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, stripNodeHopByHop(upRes.headers))
-                if (!clientRes.writableEnded) clientRes.end(rawBuf)
-              }
-            } else {
-              if (!clientRes.writableEnded) clientRes.end()
+            : {})
+        },
+        (upRes) => {
+          const captureChunks: Buffer[] = []
+          const wireChunks: Buffer[] = []
+          let captureSize = 0
+          let resSize = 0
+          let finalized = false
+          const abortClient = () => {
+            if (finalized) return
+            finalized = true
+            if (!clientRes.headersSent) {
+              clientRes.writeHead(502)
+              clientRes.end('Upstream response aborted')
+            } else if (!clientRes.writableEnded) {
+              clientRes.destroy()
             }
-
-            const bodyResult: BodyResult = {
-              body: finalBodyText,
-              base64Encoded: finalBase64,
-              size: finalBodySize,
-              truncated: truncatedWire || buf.length > MAX_CAPTURE_BODY
-            }
-            const id = randomUUID()
-            const record: NetworkRequest = {
-              id,
-              cdpId: `proxy:${id}`,
-              tabId: 'proxy',
-              sessionId,
-              method: effReq.method,
-              url: target.href,
-              scheme: target.protocol.replace(':', ''),
-              host: target.host,
-              path: target.pathname || '/',
-              query: target.search.replace(/^\?/, ''),
-              headers: effReq.headers,
-              postData: effReqBuf.length ? effReqBuf.toString('utf8') : undefined,
-              postDataTruncated: reqTotal > MAX_CAPTURE_BODY || undefined,
-              hasPostData: effReqBuf.length > 0,
-              resourceType: inferResourceType(mimeType, acceptHdr),
-              initiator: { type: 'other' },
-              timestamp: started,
-              duration: Date.now() - started,
-              finished: true,
-              inScope: this.deps.isInScope(target.href),
-              source: 'proxy',
-              response: {
-                status: finalStatus,
-                statusText: finalStatusText,
-                protocol: `HTTP/${upRes.httpVersion}`,
-                headers: finalHeaders,
-                mimeType,
-                fromCache: false,
-                size: finalWireSize,
-                bodySize: finalBodySize
-              }
-            }
-            this.deps.onRequest(record, bodyResult)
+          }
+          upRes.on('error', abortClient)
+          upRes.on('aborted', abortClient)
+          upRes.on('close', () => {
+            if (!finalized && !upRes.complete) abortClient()
           })
-        })
-      }
-    )
+          if (!bufferForResponseHook && !clientRes.headersSent) {
+            clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, stripNodeHopByHop(upRes.headers))
+          }
+          upRes.on('data', (chunk: Buffer) => {
+            resSize += chunk.length
+            if (captureSize < MAX_CAPTURE_BODY) {
+              const take = chunk.subarray(0, MAX_CAPTURE_BODY - captureSize)
+              captureChunks.push(take)
+              captureSize += take.length
+            }
+            if (bufferForResponseHook) {
+              if (resSize <= MAX_FORWARD_BODY) {
+                wireChunks.push(chunk)
+              } else {
+                // Exceeded response-hook buffer cap: switch seamlessly to streaming so the client never gets truncated.
+                bufferForResponseHook = false
+                if (!clientRes.headersSent) {
+                  clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, stripNodeHopByHop(upRes.headers))
+                }
+                for (const prev of wireChunks) {
+                  if (!clientRes.writableEnded) clientRes.write(prev)
+                }
+                wireChunks.length = 0
+                if (!clientRes.writableEnded && !clientRes.write(chunk)) {
+                  upRes.pause()
+                  clientRes.once('drain', () => upRes.resume())
+                }
+              }
+            } else if (!clientRes.writableEnded && !clientRes.write(chunk)) {
+              upRes.pause()
+              clientRes.once('drain', () => upRes.resume())
+            }
+          })
+          upRes.on('end', () => {
+            if (finalized) return
+            finalized = true
+            const rawCaptureBuf = Buffer.concat(captureChunks)
+            const rawWireBuf = bufferForResponseHook ? Buffer.concat(wireChunks) : rawCaptureBuf
+            const truncatedWire = resSize > MAX_CAPTURE_BODY
+            const enc = String(upRes.headers['content-encoding'] ?? '')
+            void (truncatedWire ? Promise.resolve({ buf: rawCaptureBuf, decompressed: !enc || enc === 'identity' }) : decompressCapture(rawCaptureBuf, enc)).then(async ({ buf, decompressed }) => {
+              const ct = String(upRes.headers['content-type'] ?? '')
+              const mimeType = ct.split(';')[0]?.trim() || 'application/octet-stream'
+              const textual = /json|xml|html|text\/|javascript|css|graphql|x-www-form-urlencoded|svg/i.test(mimeType)
+              const clipped = buf.length > MAX_CAPTURE_BODY ? buf.subarray(0, MAX_CAPTURE_BODY) : buf
+              let finalStatus = upRes.statusCode ?? 200
+              let finalStatusText = upRes.statusMessage ?? ''
+              let finalHeaders = rawHeadersToPairs(upRes.rawHeaders)
+              let finalBodyText = textual && decompressed ? clipped.toString('utf8') : clipped.toString('base64')
+              let finalBase64 = !(textual && decompressed)
+              let finalBodySize = buf.length
+              let finalWireSize = resSize
+
+              if (bufferForResponseHook && this.deps.interceptResponse) {
+                const snap: InterceptResponseSnapshot = {
+                  status: finalStatus,
+                  statusText: finalStatusText,
+                  headers: finalHeaders,
+                  body: finalBodyText,
+                  base64Encoded: finalBase64
+                }
+                let resDec: ProxyResponseDecision
+                try {
+                  resDec = await this.deps.interceptResponse(effReq, snap, { resourceType: inferResourceType(mimeType, acceptHdr), sessionId })
+                } catch {
+                  resDec = { action: 'forward', response: snap, modified: false }
+                }
+                if (clientRes.destroyed) return
+                if (resDec.action === 'drop') {
+                  if (!clientRes.headersSent) clientRes.writeHead(502)
+                  if (!clientRes.writableEnded) clientRes.end('Response dropped by Wirestoat Intercept')
+                  return
+                }
+                if (resDec.modified) {
+                  const modRes = resDec.response
+                  finalStatus = modRes.status
+                  finalStatusText = modRes.statusText
+                  finalHeaders = modRes.headers
+                  const bodyChanged = modRes.body !== snap.body || !!modRes.base64Encoded !== !!snap.base64Encoded
+                  const allowBody = responseAllowsBody(effReq.method, finalStatus)
+                  if (bodyChanged && allowBody) {
+                    finalBodyText = modRes.body
+                    finalBase64 = !!modRes.base64Encoded
+                    const outBuf = finalBase64 ? Buffer.from(finalBodyText, 'base64') : Buffer.from(finalBodyText, 'utf8')
+                    finalBodySize = outBuf.length
+                    finalWireSize = outBuf.length
+                    const sendHeaders = pairsToNodeHeaders(finalHeaders, new Set(['content-length', 'content-encoding']))
+                    sendHeaders['Content-Length'] = String(outBuf.length)
+                    if (!clientRes.headersSent) clientRes.writeHead(finalStatus, finalStatusText, sendHeaders)
+                    if (!clientRes.writableEnded) clientRes.end(outBuf)
+                  } else {
+                    // Header-only modification or bodyless response (HEAD/204/304): preserve original wire body & Content-Encoding.
+                    const sendHeaders = pairsToNodeHeaders(finalHeaders)
+                    if (!clientRes.headersSent) clientRes.writeHead(finalStatus, finalStatusText, sendHeaders)
+                    if (!clientRes.writableEnded) clientRes.end(allowBody ? rawWireBuf : undefined)
+                  }
+                } else {
+                  if (!clientRes.headersSent) clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, stripNodeHopByHop(upRes.headers))
+                  if (!clientRes.writableEnded) clientRes.end(responseAllowsBody(effReq.method, upRes.statusCode ?? 200) ? rawWireBuf : undefined)
+                }
+              } else {
+                if (!clientRes.writableEnded) clientRes.end()
+              }
+
+              const bodyResult: BodyResult = {
+                body: finalBodyText,
+                base64Encoded: finalBase64,
+                size: finalBodySize,
+                truncated: truncatedWire || buf.length > MAX_CAPTURE_BODY
+              }
+              const id = randomUUID()
+              const record: NetworkRequest = {
+                id,
+                cdpId: `proxy:${id}`,
+                tabId: 'proxy',
+                sessionId,
+                method: effReq.method,
+                url: target.href,
+                scheme: target.protocol.replace(':', ''),
+                host: target.host,
+                path: target.pathname || '/',
+                query: target.search.replace(/^\?/, ''),
+                headers: effReq.headers,
+                postData: reqPreviewBuf.length ? (effReq.body || reqPreviewBuf.toString('utf8')) : undefined,
+                postDataTruncated: reqTotal > MAX_CAPTURE_BODY || undefined,
+                hasPostData: effReqBuf.length > 0,
+                resourceType: inferResourceType(mimeType, acceptHdr),
+                initiator: { type: 'other' },
+                timestamp: started,
+                duration: Date.now() - started,
+                finished: true,
+                inScope: this.deps.isInScope(target.href),
+                source: 'proxy',
+                response: {
+                  status: finalStatus,
+                  statusText: finalStatusText,
+                  protocol: `HTTP/${upRes.httpVersion}`,
+                  headers: finalHeaders,
+                  mimeType,
+                  fromCache: false,
+                  size: finalWireSize,
+                  bodySize: finalBodySize
+                }
+              }
+              this.deps.onRequest(record, bodyResult)
+            })
+          })
+        }
+      )
+    } catch (err) {
+      tunneledSocket?.destroy()
+      if (!clientRes.headersSent) clientRes.writeHead(502)
+      if (!clientRes.writableEnded) clientRes.end(`Proxy upstream error: ${err instanceof Error ? err.message : String(err)}`)
+      return
+    }
+    clientRes.on('close', () => {
+      if (!clientRes.writableEnded) up.destroy()
+    })
+    up.on('timeout', () => up.destroy(new Error('Upstream timed out')))
     up.on('error', (err) => {
       if (!clientRes.headersSent) clientRes.writeHead(502)
       if (!clientRes.writableEnded) clientRes.end(`Proxy upstream error: ${err.message}`)
