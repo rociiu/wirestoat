@@ -100,7 +100,7 @@ import { buildEndpoints } from '@shared/endpoints'
 import { buildCookieHeader } from '@shared/http'
 import type { Sequence, SequenceStepResult, SequenceRunProgress, WsClientConnection } from '@shared/types'
 import type { TransformOp } from '@shared/decode'
-import { applySessionUserAgent, partitionFor } from './browser/security'
+import { applySessionUserAgent, partitionFor, unprepareSession } from './browser/security'
 import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
 import { TabCapture } from './capture/tabCapture'
@@ -1284,8 +1284,11 @@ export class Controller {
     this.workspace.removeSession(id)
     this.auth.forget(id)
     this.ensureTab()
-    const ses = electronSession.fromPartition(partitionFor(session))
+    const partition = partitionFor(session)
+    const ses = electronSession.fromPartition(partition)
     await Promise.allSettled([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()])
+    this.hookedPartitions.delete(partition)
+    unprepareSession(partition)
     return this.workspace.sessions
   }
 
@@ -1358,7 +1361,10 @@ export class Controller {
       if (typeof electronSession?.fromPartition !== 'function') return
       await Promise.allSettled(
         sessions.flatMap((s) => {
-          const ses = electronSession.fromPartition(partitionFor(s))
+          const partition = partitionFor(s)
+          this.hookedPartitions.delete(partition)
+          unprepareSession(partition)
+          const ses = electronSession.fromPartition(partition)
           return [ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()]
         })
       )

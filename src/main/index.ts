@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import { Controller } from './controller'
-import { isAllowedShellRequestUrl, isHttpUrl, resolveDevRendererUrl } from './browser/security'
+import { hardenDefaultSession, isAllowedShellRequestUrl, isHttpUrl, resolveDevRendererUrl } from './browser/security'
 import { WirestoatDb } from './db/database'
 import { registerIpc } from './ipc'
 import { installMenu } from './menu'
@@ -102,6 +102,7 @@ function createWindow(): void {
   })
 
   const devRendererUrl = resolveDevRendererUrl(app.isPackaged, process.env.ELECTRON_RENDERER_URL)
+  hardenDefaultSession()
 
   // The privileged UI never navigates, never opens windows, and never makes outbound network requests.
   ui.webContents.on('will-navigate', (e, url) => {

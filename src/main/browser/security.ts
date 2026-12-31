@@ -9,8 +9,55 @@ export function partitionFor(s: Pick<BrowserSession, 'id' | 'ephemeral'>): strin
   return s.ephemeral ? `wirestoat-eph-${s.id}` : `persist:wirestoat-${s.id}`
 }
 
-/** Permissions inspected pages may use without a prompt. Everything else is denied. */
+/** Permissions inspected pages may use without a prompt (only in the focused main frame). Everything else is denied. */
 const ALLOWED_PERMISSIONS = new Set(['fullscreen', 'clipboard-sanitized-write'])
+const ALLOWED_SHELL_PERMISSIONS = new Set(['clipboard-sanitized-write'])
+
+const DEVICE_CHOOSER_EVENTS = ['select-usb-device', 'select-hid-device', 'select-serial-port', 'select-bluetooth-device'] as const
+
+function isFocusedMainFrame(wc: Electron.WebContents | null | undefined, details?: { isMainFrame?: boolean }): boolean {
+  if (details && details.isMainFrame === false) return false
+  if (!wc) return true
+  if (typeof wc.isDestroyed === 'function' && wc.isDestroyed()) return false
+  if (typeof wc.isFocused === 'function' && !wc.isFocused()) return false
+  return true
+}
+
+/** Attach strict permission, device-permission, and hardware chooser denial handlers to an Electron session. */
+export function hardenSessionPermissions(ses: Session, allowed: ReadonlySet<string> = ALLOWED_PERMISSIONS): void {
+  if (!ses) return
+  if (typeof ses.setPermissionRequestHandler === 'function') {
+    ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+      callback(allowed.has(permission) && isFocusedMainFrame(wc, details as { isMainFrame?: boolean }))
+    })
+  }
+  if (typeof ses.setPermissionCheckHandler === 'function') {
+    ses.setPermissionCheckHandler((wc, permission, _requestingOrigin, details) => {
+      return allowed.has(permission) && isFocusedMainFrame(wc, details as { isMainFrame?: boolean })
+    })
+  }
+  if (typeof ses.setDevicePermissionHandler === 'function') {
+    ses.setDevicePermissionHandler(() => false)
+  }
+  if (typeof ses.on === 'function') {
+    for (const ev of DEVICE_CHOOSER_EVENTS) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ;(ses as any).on(ev, (event: Electron.Event, _details?: unknown, callback?: (id: string) => void) => {
+        event.preventDefault()
+        if (typeof callback === 'function') callback('')
+      })
+    }
+  }
+}
+
+let defaultSessionHardened = false
+
+/** Harden Electron's defaultSession (used by the shell UI) against unsolicited permissions and hardware device prompts. */
+export function hardenDefaultSession(): void {
+  if (defaultSessionHardened || !session?.defaultSession) return
+  defaultSessionHardened = true
+  hardenSessionPermissions(session.defaultSession, ALLOWED_SHELL_PERMISSIONS)
+}
 
 /**
  * Harden a partition that hosts untrusted pages. Called once per partition
@@ -20,12 +67,7 @@ export function prepareSession(partition: string): Session {
   const ses = session.fromPartition(partition)
   if (prepared.has(partition)) return ses
   prepared.add(partition)
-  if (typeof ses?.setPermissionRequestHandler === 'function') {
-    ses.setPermissionRequestHandler((_wc, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
-  }
-  if (typeof ses?.setPermissionCheckHandler === 'function') {
-    ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission))
-  }
+  hardenSessionPermissions(ses, ALLOWED_PERMISSIONS)
   // Look like the Chrome the user expects; many sites branch on the Electron token.
   if (typeof ses?.getUserAgent === 'function' && typeof ses?.setUserAgent === 'function') {
     const cleanUa = ses.getUserAgent().replace(/\sElectron\/\S+/, '').replace(/\swirestoat\/\S+/i, '')
@@ -33,6 +75,12 @@ export function prepareSession(partition: string): Session {
     ses.setUserAgent(cleanUa)
   }
   return ses
+}
+
+/** Forget cached partition state when a session or project is deleted. */
+export function unprepareSession(partition: string): void {
+  prepared.delete(partition)
+  defaultUserAgents.delete(partition)
 }
 
 /** Apply an optional custom User-Agent override to a partition, or restore the sanitized default Chrome UA. */

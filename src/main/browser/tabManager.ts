@@ -140,7 +140,7 @@ export class TabManager {
   private visible = true
   private notifyTimer: NodeJS.Timeout | null = null
   /** When set, the active page lives in this separate window instead of the main one. */
-  private detachWin: BrowserWindow | null = null
+  private detachWin: BaseWindow | null = null
   /** Open OAuth/SSO popup windows preserving window.opener, closed on tab close/session switch/dispose. */
   private popups = new Map<string, ManagedPopup>()
   /** Hosts the user explicitly allowed past a TLS certificate error in this session. */
@@ -365,12 +365,11 @@ export class TabManager {
   }
 
   private openDetached(): void {
-    const win = new BrowserWindow({
+    const win = new BaseWindow({
       width: 1024,
       height: 720,
       title: 'Wirestoat Browser',
-      backgroundColor: '#15171c',
-      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
+      backgroundColor: '#15171c'
     })
     this.detachWin = win
     win.on('resize', () => this.layout())

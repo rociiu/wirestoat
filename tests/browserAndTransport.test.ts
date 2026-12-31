@@ -18,7 +18,7 @@ import { sanitizeNetworkSettings } from '../src/shared/importExport'
 import { WirestoatDb } from '../src/main/db/database'
 import { loadClientTlsFromSettings } from '../src/main/replay/httpClient'
 import { TabManager } from '../src/main/browser/tabManager'
-import { isAllowedPageNavigation, isAllowedShellRequestUrl, resolveDevRendererUrl } from '../src/main/browser/security'
+import { hardenSessionPermissions, isAllowedPageNavigation, isAllowedShellRequestUrl, resolveDevRendererUrl, unprepareSession } from '../src/main/browser/security'
 import { Controller } from '../src/main/controller'
 import { CH } from '../src/shared/ipc'
 
@@ -233,5 +233,42 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
     expect(isAllowedShellRequestUrl('https://attacker.example/beacon', 'http://localhost:5173/')).toBe(false)
     expect(isAllowedShellRequestUrl('http://localhost:5173/src/main.tsx', 'http://localhost:5173/')).toBe(true)
     expect(isAllowedShellRequestUrl('ws://localhost:5173/', 'http://localhost:5173/')).toBe(true)
+  })
+
+  it('denies device permissions and hardware choosers, and gates clipboard/fullscreen on focused main frames', () => {
+    let reqHandler: any
+    let checkHandler: any
+    let deviceHandler: any
+    const listeners = new Map<string, (...args: any[]) => void>()
+    const fakeSession: any = {
+      setPermissionRequestHandler: (fn: any) => { reqHandler = fn },
+      setPermissionCheckHandler: (fn: any) => { checkHandler = fn },
+      setDevicePermissionHandler: (fn: any) => { deviceHandler = fn },
+      on: (ev: string, fn: any) => { listeners.set(ev, fn) }
+    }
+    hardenSessionPermissions(fakeSession)
+
+    expect(deviceHandler()).toBe(false)
+    for (const ev of ['select-usb-device', 'select-hid-device', 'select-serial-port', 'select-bluetooth-device']) {
+      const preventDefault = vi.fn()
+      const cb = vi.fn()
+      listeners.get(ev)!({ preventDefault }, {}, cb)
+      expect(preventDefault).toHaveBeenCalled()
+      expect(cb).toHaveBeenCalledWith('')
+    }
+
+    const focusedWc = { isDestroyed: () => false, isFocused: () => true }
+    const unfocusedWc = { isDestroyed: () => false, isFocused: () => false }
+    const res: boolean[] = []
+    reqHandler(focusedWc, 'clipboard-sanitized-write', (ok: boolean) => res.push(ok), { isMainFrame: true })
+    reqHandler(unfocusedWc, 'clipboard-sanitized-write', (ok: boolean) => res.push(ok), { isMainFrame: true })
+    reqHandler(focusedWc, 'clipboard-sanitized-write', (ok: boolean) => res.push(ok), { isMainFrame: false })
+    reqHandler(focusedWc, 'geolocation', (ok: boolean) => res.push(ok), { isMainFrame: true })
+    expect(res).toEqual([true, false, false, false])
+
+    expect(checkHandler(focusedWc, 'fullscreen', 'https://a.test', { isMainFrame: true })).toBe(true)
+    expect(checkHandler(unfocusedWc, 'fullscreen', 'https://a.test', { isMainFrame: true })).toBe(false)
+    expect(checkHandler(focusedWc, 'fullscreen', 'https://a.test', { isMainFrame: false })).toBe(false)
+    expect(() => unprepareSession('persist:wirestoat-test')).not.toThrow()
   })
 })
