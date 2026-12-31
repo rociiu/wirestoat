@@ -14,6 +14,8 @@ export interface ManagedTab {
   failedUrl?: string
   /** The start screen is part of the shell. Boot the native page on first navigation. */
   ready?: Promise<void>
+  /** Monotonic navigation counter so rapid navigations during boot don't race. */
+  navSeq?: number
 }
 
 export interface TabHooks {
@@ -330,6 +332,10 @@ export class TabManager {
     }
     this.popups.clear()
     for (const id of [...this.order]) this.close(id)
+    if (this.notifyTimer) {
+      clearTimeout(this.notifyTimer)
+      this.notifyTimer = null
+    }
   }
 
   private matchesAllowedEntry(allowed: Set<string>, clean: string, bare: string, explicitPort: boolean): boolean {
@@ -510,6 +516,7 @@ export class TabManager {
     tab.view = this.makeView(session, id)
     tab.sessionId = sessionId
     tab.failedUrl = undefined
+    tab.navSeq = (tab.navSeq ?? 0) + 1
     tab.state = { ...tab.state, sessionId, loading: false, canGoBack: false, canGoForward: false, error: null, certError: null, captureError: null, favicon: null }
     this.wire(tab)
     tab.ready = undefined
@@ -552,12 +559,13 @@ export class TabManager {
     tab.failedUrl = undefined
     tab.state.error = null
     tab.state.certError = null
+    const seq = (tab.navSeq = (tab.navSeq ?? 0) + 1)
     if (!tab.ready && url === 'about:blank') return
     const view = tab.view
     tab.ready ??= this.instrument(tab)
     void tab.ready.then(() => {
-      // The tab may have closed or acquired a different view during startup.
-      if (this.tabs.get(id) !== tab || tab.view !== view || view.webContents.isDestroyed()) return
+      // The tab may have closed, navigated elsewhere, or acquired a different view during startup.
+      if (this.tabs.get(id) !== tab || tab.view !== view || tab.navSeq !== seq || view.webContents.isDestroyed()) return
       return view.webContents.loadURL(url).catch(() => {
         /* did-fail-load reports the error */
       })
@@ -567,19 +575,28 @@ export class TabManager {
   }
 
   back(id: string): void {
-    this.tabs.get(id)?.view.webContents.navigationHistory.goBack()
+    const wc = this.tabs.get(id)?.view.webContents
+    if (wc && !wc.isDestroyed()) wc.navigationHistory.goBack()
   }
   forward(id: string): void {
-    this.tabs.get(id)?.view.webContents.navigationHistory.goForward()
+    const wc = this.tabs.get(id)?.view.webContents
+    if (wc && !wc.isDestroyed()) wc.navigationHistory.goForward()
   }
   reload(id: string): void {
     const tab = this.tabs.get(id)
     if (!tab) return
     if (tab.failedUrl) this.navigate(id, tab.failedUrl)
-    else if (tab.ready) tab.view.webContents.reload()
+    else if (tab.ready && !tab.view.webContents.isDestroyed()) tab.view.webContents.reload()
+  }
+  hardReload(id: string): void {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    if (tab.failedUrl) this.navigate(id, tab.failedUrl)
+    else if (tab.ready && !tab.view.webContents.isDestroyed()) tab.view.webContents.reloadIgnoringCache()
   }
   stop(id: string): void {
-    this.tabs.get(id)?.view.webContents.stop()
+    const wc = this.tabs.get(id)?.view.webContents
+    if (wc && !wc.isDestroyed()) wc.stop()
   }
 
   // ---- layout -------------------------------------------------------------
@@ -858,6 +875,8 @@ export class TabManager {
       this.notify()
     })
     wc.on('context-menu', (_e, params) => {
+      if (wc.isDestroyed()) return
+      const currentUrl = wc.getURL()
       const items: MenuItemConstructorOptions[] = []
       const selection = params.selectionText?.trim()
       if (selection) {
@@ -869,7 +888,13 @@ export class TabManager {
       }
       if (params.linkURL) {
         if (/^https?:/i.test(params.linkURL)) {
-          items.push({ label: 'Open Link in New Tab', click: () => this.create({ url: params.linkURL, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 }) })
+          items.push({
+            label: 'Open Link in New Tab',
+            click: () => {
+              if (!this.tabs.has(tab.id)) return
+              this.create({ url: params.linkURL, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 })
+            }
+          })
         }
         items.push(
           { label: 'Copy Link Address', click: () => clipboard.writeText(params.linkURL) },
@@ -884,10 +909,16 @@ export class TabManager {
         { type: 'separator' },
         {
           label: 'View Page Source',
-          enabled: /^https?:/i.test(wc.getURL()),
-          click: () => this.create({ url: `view-source:${wc.getURL()}`, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 })
+          enabled: /^https?:/i.test(currentUrl),
+          click: () => {
+            if (wc.isDestroyed() || !this.tabs.has(tab.id)) return
+            const url = wc.getURL()
+            if (/^https?:/i.test(url)) {
+              this.create({ url: `view-source:${url}`, sessionId: tab.sessionId, insertAt: this.order.indexOf(tab.id) + 1 })
+            }
+          }
         },
-        { label: 'Inspect Element', click: () => wc.inspectElement(params.x, params.y) }
+        { label: 'Inspect Element', click: () => { if (!wc.isDestroyed()) wc.inspectElement(params.x, params.y) } }
       )
       Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(wc) ?? undefined })
     })

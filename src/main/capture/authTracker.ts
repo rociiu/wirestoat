@@ -1,6 +1,21 @@
 import type { Header, NetworkRequest } from '@shared/types'
 import { authHeadersOf, type SeenAuth } from '@shared/identity'
 
+/** Normalize an origin or host key so wss:/ws:/default :443/:80 ports map consistently. */
+export function normalizeAuthOrigin(input: string): string {
+  const trimmed = input.trim().replace(/\/+$/, '')
+  if (!trimmed) return ''
+  if (/^(https?|wss?):\/\//i.test(trimmed)) {
+    try {
+      const mapped = trimmed.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://')
+      return new URL(mapped).origin.toLowerCase()
+    } catch {
+      return trimmed.toLowerCase()
+    }
+  }
+  return trimmed.toLowerCase()
+}
+
 /**
  * Remembers the auth headers (Authorization, API keys, CSRF tokens…) each
  * identity's own pages sent, per host. Replay As needs them because tokens kept
@@ -31,11 +46,25 @@ export class AuthTracker {
       const originMap = new Map<string, SeenAuth>()
       const tsByOrigin = new Map<string, Map<string, number>>()
       for (const r of recs) {
+        const key = normalizeAuthOrigin(r.host)
+        if (!key) continue
         const lowerHeaders = r.headers.map(([k, v]): Header => [k.toLowerCase(), v])
-        originMap.set(r.host, { ...r, headers: lowerHeaders })
-        const hdrTs = new Map<string, number>()
-        for (const [k] of lowerHeaders) hdrTs.set(k, r.updatedAt)
-        tsByOrigin.set(r.host, hdrTs)
+        const existing = originMap.get(key)
+        const hdrTs = tsByOrigin.get(key) ?? new Map<string, number>()
+        if (!existing) {
+          originMap.set(key, { ...r, host: key, headers: lowerHeaders })
+          for (const [k] of lowerHeaders) hdrTs.set(k, r.updatedAt)
+          tsByOrigin.set(key, hdrTs)
+        } else {
+          for (const [k, v] of lowerHeaders) {
+            if (r.updatedAt < (hdrTs.get(k) ?? -Infinity)) continue
+            hdrTs.set(k, r.updatedAt)
+            const cur = existing.headers.find(([n]) => n === k)
+            if (cur) cur[1] = v
+            else existing.headers.push([k, v])
+          }
+          existing.updatedAt = Math.max(existing.updatedAt, r.updatedAt)
+        }
       }
       this.seen.set(sid, originMap)
       this.headerUpdatedAt.set(sid, tsByOrigin)
@@ -45,14 +74,8 @@ export class AuthTracker {
   observe(req: Pick<NetworkRequest, 'sessionId' | 'host' | 'headers' | 'timestamp'> & { url?: string }): void {
     const auth = authHeadersOf(req.headers, this.customHeaders())
     if (!auth.length || !req.host) return
-    let origin = req.host
-    if (req.url) {
-      try {
-        origin = new URL(req.url).origin
-      } catch {
-        origin = req.host
-      }
-    }
+    const origin = (req.url ? normalizeAuthOrigin(req.url) : '') || normalizeAuthOrigin(req.host)
+    if (!origin) return
     let bySession = this.seen.get(req.sessionId)
     if (!bySession) this.seen.set(req.sessionId, (bySession = new Map()))
     let rec = bySession.get(origin)
@@ -82,7 +105,7 @@ export class AuthTracker {
 
   /** Manually set or override an auth header for an identity + origin (for headless/API engagements). */
   setManual(sessionId: string, origin: string, name: string, value: string, at = Date.now()): SeenAuth[] {
-    const cleanOrigin = origin.trim().replace(/\/+$/, '').toLowerCase()
+    const cleanOrigin = normalizeAuthOrigin(origin)
     const cleanName = name.trim().toLowerCase()
     if (!cleanOrigin || !cleanName) return this.records(sessionId)
     let bySession = this.seen.get(sessionId)
@@ -101,7 +124,7 @@ export class AuthTracker {
 
   /** Remove one auth header (or all headers for an origin) from an identity. */
   removeManual(sessionId: string, origin: string, name?: string): SeenAuth[] {
-    const cleanOrigin = origin.trim().replace(/\/+$/, '').toLowerCase()
+    const cleanOrigin = normalizeAuthOrigin(origin)
     const bySession = this.seen.get(sessionId)
     if (!bySession) return []
     const byOriginTs = this.headerUpdatedAt.get(sessionId)

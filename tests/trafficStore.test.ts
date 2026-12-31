@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TrafficStore } from '../src/main/capture/trafficStore'
+import { AuthTracker, normalizeAuthOrigin } from '../src/main/capture/authTracker'
+import { WsFrameStore } from '../src/main/capture/wsStore'
 import { ByteLru } from '../src/main/util/lru'
 import { makeRequest } from './helpers'
 
@@ -37,11 +39,75 @@ describe('TrafficStore', () => {
     expect(store.get(b.id)!.inScope).toBe(true)
     expect(sent).toEqual([2, 1])
   })
-  it('caps memory', () => {
-    const store = new TrafficStore({ send: () => {}, persist: () => {}, maxInMemory: 3 })
+  it('caps memory, flushes dirty evicted items, and isolates persist failures', () => {
+    const sent: string[][] = []
+    const saved: string[][] = []
+    const store = new TrafficStore({
+      send: (b) => sent.push(b.map((r) => r.id)),
+      persist: (b) => saved.push(b.map((r) => r.id)),
+      maxInMemory: 3
+    })
     const reqs = Array.from({ length: 5 }, () => makeRequest())
     reqs.forEach((r) => store.upsert(r))
     expect(store.all().map((r) => r.id)).toEqual(reqs.slice(2).map((r) => r.id))
+    // Dirty items evicted before timer flush must still be flushed to UI and DB
+    expect(sent.flat()).toEqual([reqs[0].id, reqs[1].id])
+    expect(saved.flat()).toEqual([reqs[0].id, reqs[1].id])
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const faulty = new TrafficStore({
+      send: () => {},
+      persist: () => { throw new Error('disk full') }
+    })
+    faulty.upsert(makeRequest())
+    expect(() => vi.advanceTimersByTime(1000)).not.toThrow()
+    warn.mockRestore()
+  })
+})
+
+describe('AuthTracker & WsFrameStore bounds', () => {
+  it('normalizes wss:/ws: and default :443/:80 ports consistently in AuthTracker', () => {
+    expect(normalizeAuthOrigin('wss://API.Example.com:443/socket')).toBe('https://api.example.com')
+    expect(normalizeAuthOrigin('ws://api.example.com:80/ws')).toBe('http://api.example.com')
+    const t = new AuthTracker(() => {})
+    t.observe({
+      sessionId: 's1',
+      host: 'api.example.com',
+      url: 'wss://api.example.com:443/stream',
+      headers: [['Authorization', 'Bearer ws-tok']],
+      timestamp: 100
+    })
+    expect(t.records('s1')).toEqual([{ host: 'https://api.example.com', headers: [['authorization', 'Bearer ws-tok']], updatedAt: 100 }])
+    t.removeManual('s1', 'https://api.example.com:443/', 'Authorization')
+    expect(t.records('s1')).toEqual([])
+  })
+
+  it('caps WsFrameStore connections and total bytes and returns shallow copies', () => {
+    const store = new WsFrameStore({ send: () => {}, maxPerConnection: 2, maxConnections: 2, maxTotalBytes: 2048 })
+    const mk = (requestId: string, seq: number, data: string) => ({
+      requestId,
+      seq,
+      direction: 'received' as const,
+      opcode: 1,
+      data,
+      size: data.length,
+      truncated: false,
+      timestamp: seq
+    })
+    store.add(mk('c1', 1, 'a'))
+    store.add(mk('c1', 2, 'b'))
+    store.add(mk('c1', 3, 'c'))
+    const c1 = store.get('c1')
+    expect(c1.map((f) => f.seq)).toEqual([2, 3])
+    c1.push(mk('c1', 99, 'mutated'))
+    expect(store.get('c1').map((f) => f.seq)).toEqual([2, 3])
+
+    store.add(mk('c2', 1, 'd'))
+    store.add(mk('c3', 1, 'e'))
+    // Oldest connection c1 evicted past maxConnections = 2
+    expect(store.get('c1')).toEqual([])
+    expect(store.get('c2')).toHaveLength(1)
+    expect(store.get('c3')).toHaveLength(1)
   })
 })
 

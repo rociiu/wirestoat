@@ -143,8 +143,8 @@ function createWindow(): void {
   installMenu({
     newTab: () => c.newTab(),
     closeTab: () => c.closeActiveTab(),
-    reload: () => c.tabs.active() && c.tabs.reload(c.tabs.activeTabId!),
-    hardReload: () => c.tabs.active()?.view.webContents.reloadIgnoringCache(),
+    reload: () => c.tabs.activeTabId && c.tabs.reload(c.tabs.activeTabId),
+    hardReload: () => c.tabs.activeTabId && c.tabs.hardReload(c.tabs.activeTabId),
     back: () => c.tabs.active() && c.tabs.back(c.tabs.activeTabId!),
     forward: () => c.tabs.active() && c.tabs.forward(c.tabs.activeTabId!),
     newProject: () => c.shortcut('newProject'),

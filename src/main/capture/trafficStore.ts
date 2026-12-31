@@ -76,10 +76,28 @@ export class TrafficStore {
     this.schedule()
     if (this.map.size > this.opts.maxInMemory) {
       const drop = this.map.size - this.opts.maxInMemory
+      const evictedUi: NetworkRequest[] = []
+      const evictedDb: NetworkRequest[] = []
       let i = 0
-      for (const id of this.map.keys()) {
+      for (const [id, r] of this.map) {
         if (i++ >= drop) break
+        if (this.uiDirty.delete(id)) evictedUi.push(r)
+        if (this.dbDirty.delete(id)) evictedDb.push(r)
         this.map.delete(id)
+      }
+      if (evictedUi.length) {
+        try {
+          this.opts.send(evictedUi)
+        } catch {
+          /* UI flush failures must not break capture */
+        }
+      }
+      if (evictedDb.length) {
+        try {
+          this.opts.persist(evictedDb)
+        } catch {
+          /* DB persist failures must not crash eviction */
+        }
       }
     }
   }
@@ -152,13 +170,25 @@ export class TrafficStore {
   private flushUi(): void {
     this.uiTimer = null
     const batch = this.take(this.uiDirty)
-    if (batch.length) this.opts.send(batch)
+    if (batch.length) {
+      try {
+        this.opts.send(batch)
+      } catch {
+        /* ignore UI send errors during shutdown */
+      }
+    }
   }
 
   private flushDb(): void {
     this.dbTimer = null
     const batch = this.take(this.dbDirty)
-    if (batch.length) this.opts.persist(batch)
+    if (batch.length) {
+      try {
+        this.opts.persist(batch)
+      } catch (e) {
+        console.warn('[traffic] persist failed:', e instanceof Error ? e.message : e)
+      }
+    }
   }
 
   /** Flush both queues immediately (project switch / quit). */

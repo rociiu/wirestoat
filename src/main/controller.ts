@@ -104,7 +104,7 @@ import { applySessionUserAgent, partitionFor, unprepareSession } from './browser
 import { TabManager, type ManagedTab } from './browser/tabManager'
 import { ElectronCdp } from './capture/cdp'
 import { TabCapture } from './capture/tabCapture'
-import { AuthTracker } from './capture/authTracker'
+import { AuthTracker, normalizeAuthOrigin } from './capture/authTracker'
 import { WsFrameStore } from './capture/wsStore'
 import { TrafficStore } from './capture/trafficStore'
 import { WirestoatDb } from './db/database'
@@ -1291,8 +1291,10 @@ export class Controller {
 
   removeIdentityAuth(sessionId: string, origin: string, name?: string): import('@shared/identity').SeenAuth[] {
     if (!this.workspace.session(sessionId)) throw new Error('Identity not found')
-    const cleanOrigin = origin.trim().replace(/\/+$/, '').toLowerCase()
+    const rawOrigin = origin.trim().replace(/\/+$/, '').toLowerCase()
+    const cleanOrigin = normalizeAuthOrigin(origin)
     this.db.removeSeenAuth(sessionId, cleanOrigin, name)
+    if (rawOrigin && rawOrigin !== cleanOrigin) this.db.removeSeenAuth(sessionId, rawOrigin, name)
     return this.auth.removeManual(sessionId, cleanOrigin, name)
   }
 
@@ -1524,6 +1526,9 @@ export class Controller {
 
   private onScopeChanged(): void {
     this.traffic.rescope(this.inScope)
+    for (const capture of this.captures.values()) {
+      capture.recorder.rescope(this.inScope)
+    }
   }
 
   // ---- traffic -------------------------------------------------------------

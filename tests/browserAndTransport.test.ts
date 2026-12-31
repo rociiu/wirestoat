@@ -319,4 +319,61 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
     expect(sanitizeDownloadFilename('report\x00\r\n.pdf')).toBe('report.pdf')
     expect(sanitizeDownloadFilename('...hidden')).toBe('hidden')
   })
+
+  it('prevents boot-navigation races, supports hardReload on failedUrl, and clears notifyTimer on closeAll', async () => {
+    const loads: string[] = []
+    let releaseBoot!: () => void
+    const bootPromise = new Promise<void>((r) => { releaseBoot = r })
+    const reloadIgnoringCache = vi.fn()
+    const changed = vi.fn()
+    const mgr: any = new TabManager(
+      { isDestroyed: () => false, contentView: { addChildView() {}, removeChildView() {} } } as any,
+      {
+        getSession: () => undefined,
+        attached: () => {},
+        detached: () => {},
+        changed,
+        sendToDecoder: () => {}
+      }
+    )
+    const tab: any = {
+      id: 't1',
+      sessionId: 's1',
+      view: {
+        webContents: {
+          isDestroyed: () => false,
+          loadURL: (u: string) => { loads.push(u); return Promise.resolve() },
+          reloadIgnoringCache,
+          close: () => {}
+        }
+      },
+      state: { id: 't1', sessionId: 's1', url: 'about:blank', title: '', favicon: null, loading: false, canGoBack: false, canGoForward: false, secure: false, error: null },
+      ready: bootPromise
+    }
+    mgr.tabs.set('t1', tab)
+    mgr.order = ['t1']
+    mgr.navigate('t1', 'https://first.test')
+    mgr.navigate('t1', 'https://second.test')
+    releaseBoot()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(loads).toEqual(['https://second.test'])
+
+    // hardReload retries failedUrl via navigate rather than reloading data: error page
+    tab.failedUrl = 'https://broken.test/'
+    mgr.hardReload('t1')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(loads).toEqual(['https://second.test', 'https://broken.test/'])
+    expect(reloadIgnoringCache).not.toHaveBeenCalled()
+
+    // hardReload calls reloadIgnoringCache when loaded normally
+    tab.failedUrl = undefined
+    mgr.hardReload('t1')
+    expect(reloadIgnoringCache).toHaveBeenCalledTimes(1)
+
+    // closeAll cancels pending notifyTimer
+    mgr.notify()
+    expect(mgr.notifyTimer).not.toBeNull()
+    mgr.closeAll()
+    expect(mgr.notifyTimer).toBeNull()
+  })
 })
