@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { compareResponses, diffHeaders, diffJson, diffLines } from '@shared/diff'
+import { runSyncTransform } from '@shared/decode'
+import { extractValue } from '@shared/sequence'
+import { sanitizeSiteStatus } from '@shared/sites'
 
 describe('diffJson', () => {
   it('reports added, removed, changed with paths', () => {
@@ -45,5 +48,38 @@ describe('compareResponses', () => {
     expect(h.find((x) => x.name === 'x-a')?.kind).toBe('changed')
     expect(h.find((x) => x.name === 'same')?.kind).toBe('same')
     expect(h.find((x) => x.name === 'new')?.kind).toBe('added')
+  })
+})
+
+describe('prototype safety across shared helpers (M-11)', () => {
+  it('handles prototype-named keys and deeply nested JSON in diffJson', () => {
+    const c = diffJson({ toString: 'a' }, {})
+    expect(c).toEqual([{ path: 'toString', kind: 'removed', before: 'a' }])
+    let a: Record<string, unknown> = { leaf: 1 }
+    let b: Record<string, unknown> = { leaf: 2 }
+    for (let i = 0; i < 80; i++) {
+      a = { n: a }
+      b = { n: b }
+    }
+    expect(() => diffJson(a, b)).not.toThrow()
+    expect(diffJson(a, b)).toHaveLength(1)
+  })
+
+  it('does not expand Object.prototype property names in htmlDecode', () => {
+    expect(runSyncTransform('htmlDecode', '&constructor;&toString;&amp;')).toBe('&constructor;&toString;&')
+  })
+
+  it('blocks prototype traversal in sequence jsonPath extraction', () => {
+    const res = { status: 200, statusText: 'OK', httpVersion: 'HTTP/1.1', headers: [], body: '{"a":{"b":"ok"}}', truncated: false, size: 16, mimeType: 'application/json' }
+    expect(extractValue({ name: 'x', source: 'json', expr: 'a.constructor' }, res)).toBeNull()
+    expect(extractValue({ name: 'x', source: 'json', expr: '__proto__.toString' }, res)).toBeNull()
+    expect(extractValue({ name: 'x', source: 'json', expr: 'a.b' }, res)).toBe('ok')
+  })
+
+  it('strips __proto__/constructor/prototype keys in sanitizeSiteStatus', () => {
+    const parsed = JSON.parse('{"__proto__":{"status":"known","at":1},"constructor":{"status":"known","at":1},"api.test":{"status":"known","at":1}}')
+    const clean = sanitizeSiteStatus(parsed)
+    expect(Object.keys(clean)).toEqual(['api.test'])
+    expect(Object.hasOwn(clean, 'constructor')).toBe(false)
   })
 })

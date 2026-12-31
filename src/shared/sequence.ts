@@ -193,6 +193,8 @@ export function applyCookieJar(req: ReplayRequestSnapshot, jar: SequenceCookieJa
   return { ...req, headers: setHeader(req.headers, 'Cookie', cookieHeader) }
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 /** Walk a dot path (`a.b.0.c`) through parsed JSON; returns the leaf as a string, or null. */
 function jsonPath(body: string, path: string): string | null {
   let cur: unknown
@@ -203,6 +205,7 @@ function jsonPath(body: string, path: string): string | null {
   }
   for (const key of path.split('.').map((k) => k.trim()).filter(Boolean)) {
     if (cur == null || typeof cur !== 'object') return null
+    if (FORBIDDEN_JSON_KEYS.has(key) || !Object.hasOwn(cur, key)) return null
     cur = (cur as Record<string, unknown>)[key]
   }
   if (cur == null) return null

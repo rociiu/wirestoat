@@ -70,19 +70,21 @@ export function buildSites(requests: NetworkRequest[], scope: ScopeRule[], statu
       requests: s.reqs.length,
       endpoints: buildEndpoints(s.reqs).length,
       scope: !scoped ? 'none' : s.inScope === s.reqs.length ? 'in' : s.inScope === 0 ? 'out' : 'partial',
-      status: statuses[host]?.status ?? 'new',
+      status: Object.hasOwn(statuses, host) ? statuses[host].status : 'new',
       lastSeen: s.lastSeen
     })
   }
   return out.sort((a, b) => b.requests - a.requests || a.host.localeCompare(b.host))
 }
 
+const FORBIDDEN_SITE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 /** Keep only well-formed triage entries (input from the renderer or an older store). */
 export function sanitizeSiteStatus(v: unknown): SiteStatusMap {
   if (!v || typeof v !== 'object') return {}
   const out: SiteStatusMap = {}
   for (const [host, entry] of Object.entries(v as Record<string, unknown>)) {
-    if (!host || !entry || typeof entry !== 'object') continue
+    if (!host || FORBIDDEN_SITE_KEYS.has(host) || !entry || typeof entry !== 'object') continue
     const status = (entry as SiteStatusEntry).status
     if (status !== 'known' && status !== 'ignored') continue
     const at = Number((entry as SiteStatusEntry).at)

@@ -173,8 +173,16 @@ function htmlEncode(s: string): string {
   return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch)
 }
 
+const HTML_NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
+  ['amp', '&'],
+  ['lt', '<'],
+  ['gt', '>'],
+  ['quot', '"'],
+  ['apos', "'"],
+  ['nbsp', '\u00a0']
+])
+
 function htmlDecode(s: string): string {
-  const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' }
   return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, ent: string) => {
     if (ent.startsWith('#x') || ent.startsWith('#X')) {
       const cp = parseInt(ent.slice(2), 16)
@@ -184,7 +192,7 @@ function htmlDecode(s: string): string {
       const cp = parseInt(ent.slice(1), 10)
       return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full
     }
-    return named[ent] ?? full
+    return HTML_NAMED_ENTITIES.get(ent) ?? full
   })
 }
 

@@ -60,28 +60,32 @@ function join(path: string, key: string | number): string {
   return path ? `${path}.${key}` : key
 }
 
+const MAX_DIFF_JSON_DEPTH = 64
+
 /** Structural JSON diff. Arrays are compared index by index. */
-export function diffJson(a: unknown, b: unknown, path = ''): JsonChange[] {
-  if (isObject(a) && isObject(b)) {
-    const out: JsonChange[] = []
-    const keys = new Set([...Object.keys(a), ...Object.keys(b)])
-    for (const k of keys) {
-      const p = join(path, k)
-      if (!(k in b)) out.push({ path: p, kind: 'removed', before: a[k] })
-      else if (!(k in a)) out.push({ path: p, kind: 'added', after: b[k] })
-      else out.push(...diffJson(a[k], b[k], p))
+export function diffJson(a: unknown, b: unknown, path = '', depth = 0): JsonChange[] {
+  if (depth < MAX_DIFF_JSON_DEPTH) {
+    if (isObject(a) && isObject(b)) {
+      const out: JsonChange[] = []
+      const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+      for (const k of keys) {
+        const p = join(path, k)
+        if (!Object.hasOwn(b, k)) out.push({ path: p, kind: 'removed', before: a[k] })
+        else if (!Object.hasOwn(a, k)) out.push({ path: p, kind: 'added', after: b[k] })
+        else out.push(...diffJson(a[k], b[k], p, depth + 1))
+      }
+      return out
     }
-    return out
-  }
-  if (Array.isArray(a) && Array.isArray(b)) {
-    const out: JsonChange[] = []
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      const p = join(path, i)
-      if (i >= b.length) out.push({ path: p, kind: 'removed', before: a[i] })
-      else if (i >= a.length) out.push({ path: p, kind: 'added', after: b[i] })
-      else out.push(...diffJson(a[i], b[i], p))
+    if (Array.isArray(a) && Array.isArray(b)) {
+      const out: JsonChange[] = []
+      for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        const p = join(path, i)
+        if (i >= b.length) out.push({ path: p, kind: 'removed', before: a[i] })
+        else if (i >= a.length) out.push({ path: p, kind: 'added', after: b[i] })
+        else out.push(...diffJson(a[i], b[i], p, depth + 1))
+      }
+      return out
     }
-    return out
   }
   if (Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b)) return []
   return [{ path: path || '(root)', kind: 'changed', before: a, after: b }]
