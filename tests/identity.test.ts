@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyCredentials, authHeadersOf, describeAuth, identityMatrix, isAuthHeader, pickSeenHeaders, siteOf } from '@shared/identity'
+import { applyCredentials, authHeadersOf, describeAuth, identityMatrix, isAuthHeader, pickSeenHeaders, sanitizeIdentityConfig, siteOf } from '@shared/identity'
 import type { ReplayAttempt, ReplayRequestSnapshot } from '@shared/types'
 import { AuthTracker } from '../src/main/capture/authTracker'
 
@@ -44,6 +44,41 @@ describe('applyCredentials', () => {
     const { request, applied } = applyCredentials(req, null)
     expect(request.headers.map(([k]) => k)).toEqual(['Accept', 'X-Request-Id'])
     expect(describeAuth(applied)).toBe('no credentials')
+  })
+  it('blocks prototype traversal and inherited property mutation in JSON dot-path rules', () => {
+    const origToString = Object.prototype.toString
+    const origHasOwn = Object.prototype.hasOwnProperty
+    const sanitized = sanitizeIdentityConfig({
+      bodyQueryRules: [
+        { id: '1', location: 'json', key: '__proto__.toString', values: { s1: 'pwn' } },
+        { id: '2', location: 'json', key: 'constructor.prototype.polluted', values: { s1: 'yes' } },
+        { id: '3', location: 'json', key: 'auth.token', values: { s1: 'tok2' } }
+      ]
+    })
+    expect(sanitized.bodyQueryRules.map((r) => r.key)).toEqual(['auth.token'])
+
+    const jsonReq: ReplayRequestSnapshot = {
+      method: 'POST',
+      url: 'https://api.example.com/v1',
+      headers: [['Content-Type', 'application/json']],
+      body: '{"auth":{"token":"tok1"}}'
+    }
+    const { request } = applyCredentials(
+      jsonReq,
+      { cookies: [], headers: [] },
+      {
+        sessionId: 's1',
+        bodyQueryRules: [
+          { id: '1', location: 'json', key: '__proto__.toString', values: { s1: 'pwn' } },
+          { id: '2', location: 'json', key: '__proto__.hasOwnProperty', values: {} },
+          { id: '3', location: 'json', key: 'toString', values: { s1: 'injected' } },
+          { id: '4', location: 'json', key: 'auth.token', values: { s1: 'tok2' } }
+        ]
+      }
+    )
+    expect(Object.prototype.toString).toBe(origToString)
+    expect(Object.prototype.hasOwnProperty).toBe(origHasOwn)
+    expect(JSON.parse(request.body)).toEqual({ auth: { token: 'tok2' } })
   })
 })
 

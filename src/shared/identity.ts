@@ -70,6 +70,15 @@ export const DEFAULT_IDENTITY_CONFIG: IdentityConfig = {
   bodyQueryRules: []
 }
 
+const UNSAFE_JSON_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function hasUnsafeJsonPath(key: string): boolean {
+  return key
+    .split('.')
+    .map((s) => s.trim())
+    .some((s) => UNSAFE_JSON_SEGMENTS.has(s))
+}
+
 export function sanitizeIdentityConfig(raw: unknown): IdentityConfig {
   if (!raw || typeof raw !== 'object') return { customAuthHeaders: [], crossOriginMaps: [], bodyQueryRules: [] }
   const r = raw as Record<string, unknown>
@@ -105,7 +114,7 @@ export function sanitizeIdentityConfig(raw: unknown): IdentityConfig {
             values
           }
         })
-        .filter((b) => b.key.length > 0)
+        .filter((b) => b.key.length > 0 && (b.location !== 'json' || !hasUnsafeJsonPath(b.key)))
         .slice(0, 50)
     : []
   return { customAuthHeaders, crossOriginMaps, bodyQueryRules }
@@ -196,14 +205,19 @@ export interface ApplyCredentialsOptions {
 
 function applyJsonDotPath(obj: unknown, parts: string[], value: string | undefined): boolean {
   if (!obj || typeof obj !== 'object' || !parts.length) return false
+  for (const part of parts) {
+    if (UNSAFE_JSON_SEGMENTS.has(part)) return false
+  }
   let cur = obj as Record<string, unknown>
   for (let i = 0; i < parts.length - 1; i++) {
-    const next = cur[parts[i]]
+    const seg = parts[i]
+    if (!Object.prototype.hasOwnProperty.call(cur, seg)) return false
+    const next = cur[seg]
     if (!next || typeof next !== 'object') return false
     cur = next as Record<string, unknown>
   }
   const leaf = parts[parts.length - 1]
-  if (!(leaf in cur)) return false
+  if (!Object.prototype.hasOwnProperty.call(cur, leaf)) return false
   if (value === undefined) delete cur[leaf]
   else cur[leaf] = value
   return true
