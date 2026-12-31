@@ -5,6 +5,8 @@ import {
   applyPayloads,
   clearMarkers,
   countPositions,
+  generateHexRange,
+  generateNumbers,
   jobCount,
   jobLabel,
   markedSpan,
@@ -64,17 +66,23 @@ describe('applyPayload', () => {
   it('only the first position is substituted', () => {
     expect(applyPayload('§a§-§b§', 'X', false)).toBe('X-§b§')
   })
+
+  it('does not interpret $ replacement patterns in applyPayload', () => {
+    expect(applyPayload('GET /?p=§x§ HTTP/1.1', "a$&b$'c$$d", false)).toBe("GET /?p=a$&b$'c$$d HTTP/1.1")
+  })
 })
 
 describe('multiple positions', () => {
-  it('addMark keeps existing positions and rejects crossing a marker', () => {
-    const one = 'a=§1§&b=2'
-    const two = addMark(one, one.indexOf('2'), one.indexOf('2') + 1)
-    expect(two).toBe('a=§1§&b=§2§')
+  it('addMark keeps existing positions and rejects crossing or nesting inside a marker', () => {
+    const one = 'a=§1234§&b=2'
+    const two = addMark(one, one.indexOf('2', one.indexOf('&')), one.indexOf('2', one.indexOf('&')) + 1)
+    expect(two).toBe('a=§1234§&b=§2§')
     expect(countPositions(two)).toBe(2)
-    expect(markedSpans(two)).toEqual(['1', '2'])
+    expect(markedSpans(two)).toEqual(['1234', '2'])
     // A selection spanning an existing marker is refused.
     expect(addMark(two, 0, two.length)).toBe(two)
+    // A selection strictly inside an existing marked span is also refused.
+    expect(addMark(one, one.indexOf('23'), one.indexOf('23') + 2)).toBe(one)
   })
 
   it('applyPayloads fills each position in order', () => {
@@ -168,6 +176,21 @@ describe('summarizeResults', () => {
   it('names the reason for a status outlier', () => {
     const results = [ok(200, 100), ok(200, 100), ok(200, 100), ok(500, 100)]
     expect(summarizeResults(results).reasons.get(results[3].id)).toEqual(['status 500'])
+  })
+
+  it('flags rare repeated length/body anomalies against a dominant baseline and rejects non-finite generator bounds', () => {
+    const results = [
+      ok(200, 100), ok(200, 100), ok(200, 100), ok(200, 100), ok(200, 100),
+      ok(200, 100), ok(200, 100), ok(200, 100), ok(200, 512), ok(200, 512)
+    ]
+    const s = summarizeResults(results)
+    expect(s.anomalies.has(results[8].id)).toBe(true)
+    expect(s.anomalies.has(results[9].id)).toBe(true)
+    expect(s.anomalies.has(results[0].id)).toBe(false)
+
+    expect(generateNumbers(-Infinity, 10)).toEqual([])
+    expect(generateNumbers(NaN, 10)).toEqual([])
+    expect(generateHexRange(0, Infinity)).toEqual([])
   })
 })
 

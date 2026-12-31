@@ -3,6 +3,7 @@ import type { InterceptResponseSnapshot } from './intercept'
 import { substitute, type EnvVar } from './env'
 import { hostMatches } from './scope'
 import { setHeader } from './http'
+import { compileSafeRegex } from './safeRegex'
 
 /**
  * A match/modify rule. Matches on host / method / path and rewrites outgoing requests
@@ -148,6 +149,16 @@ function hostOf(url: string): string {
   }
 }
 
+function explicitHostOf(url: string): string {
+  try {
+    const u = new URL(url)
+    const port = u.port || (u.protocol === 'https:' || u.protocol === 'wss:' ? '443' : u.protocol === 'http:' || u.protocol === 'ws:' ? '80' : '')
+    return port ? `${u.hostname}:${port}` : u.host
+  } catch {
+    return ''
+  }
+}
+
 function pathOf(url: string): string {
   try {
     const u = new URL(url)
@@ -160,7 +171,11 @@ function pathOf(url: string): string {
 /** True when a rule's match applies to this request. */
 export function ruleMatches(rule: Rule, req: Pick<ReplayRequestSnapshot, 'method' | 'url'>): boolean {
   const m = rule.match
-  if (m.host && !hostMatches(m.host, hostOf(req.url))) return false
+  if (m.host) {
+    const host = hostOf(req.url)
+    const explicit = explicitHostOf(req.url)
+    if (!hostMatches(m.host, host) && (!explicit || !hostMatches(m.host, explicit))) return false
+  }
   if (m.methods.length && !m.methods.map((x) => x.toUpperCase()).includes(req.method.toUpperCase())) return false
   if (m.pathContains && !pathOf(req.url).toLowerCase().includes(m.pathContains.toLowerCase())) return false
   return true
@@ -169,16 +184,34 @@ export function ruleMatches(rule: Rule, req: Pick<ReplayRequestSnapshot, 'method
 function replaceText(input: string, pattern: string, replacement: string, regex?: boolean): { out: string; changed: boolean } {
   if (!pattern) return { out: input, changed: false }
   if (regex) {
-    try {
-      const re = new RegExp(pattern, 'g')
-      const out = input.replace(re, replacement)
-      return { out, changed: out !== input }
-    } catch {
-      return { out: input, changed: false }
-    }
+    const re = compileSafeRegex(pattern, 'g')
+    if (!re) return { out: input, changed: false }
+    const out = input.replace(re, replacement)
+    return { out, changed: out !== input }
   }
   if (!input.includes(pattern)) return { out: input, changed: false }
   return { out: input.split(pattern).join(replacement), changed: true }
+}
+
+function resolveRuleValue(
+  raw: string,
+  vars: Map<string, string> | null,
+  escapedVars: Map<string, string> | null,
+  missing: Set<string>,
+  forRegex: boolean
+): string {
+  if (!vars) return raw
+  return substitute(raw, forRegex && escapedVars ? escapedVars : vars, missing)
+}
+
+function stripCrlf(s: string): string {
+  return s.replace(/[\r\n]+/g, '')
+}
+
+function syncContentLengthIfPresent(headers: Header[], body: string): Header[] {
+  const hasCl = headers.some(([k]) => k.toLowerCase() === 'content-length')
+  if (!hasCl) return headers
+  return setHeader(headers, 'Content-Length', String(new TextEncoder().encode(body).length))
 }
 
 /**
@@ -192,44 +225,60 @@ export function applyRules(
   opts?: { env?: EnvVar[]; strictVars?: boolean }
 ): { request: ReplayRequestSnapshot; applied: string[] } {
   const vars = opts?.env ? new Map(opts.env.filter((v) => v.enabled && v.name).map((v) => [v.name, v.value])) : null
+  const escapedVars = vars ? new Map([...vars.entries()].map(([k, v]) => [k, v.replace(/\$/g, '$$$$')])) : null
   const missing = new Set<string>()
   let headers: Header[] = req.headers
   let url = req.url
   let body = req.body
   let bodyChanged = false
+  let urlChanged = false
   const applied: string[] = []
   for (const rule of rules) {
     if (!rule.enabled || !ruleMatches(rule, { method: req.method, url })) continue
     for (const a of rule.actions) {
       if (!isRequestAction(a) || !a.name.trim()) continue
       if (a.type === 'setHeader') {
-        const value = vars ? substitute(a.value, vars, missing) : a.value
-        headers = setHeader(headers, a.name, value)
+        const value = stripCrlf(resolveRuleValue(a.value, vars, escapedVars, missing, false))
+        headers = setHeader(headers, stripCrlf(a.name), value)
         applied.push(`${rule.name}: set ${a.name}`)
       } else if (a.type === 'removeHeader') {
-        headers = setHeader(headers, a.name, null)
-        applied.push(`${rule.name}: remove ${a.name}`)
+        const next = setHeader(headers, a.name, null)
+        if (next.length !== headers.length) {
+          headers = next
+          applied.push(`${rule.name}: remove ${a.name}`)
+        }
       } else if (a.type === 'rewriteUrl') {
-        const value = vars ? substitute(a.value, vars, missing) : a.value
+        const value = resolveRuleValue(a.value, vars, escapedVars, missing, !!a.regex)
         const prevHost = hostOf(url)
         const r = replaceText(url, a.name, value, a.regex)
         if (r.changed && /^https?:\/\//i.test(r.out)) {
-          url = r.out
-          const nextHost = hostOf(url)
-          if (nextHost && prevHost && nextHost.toLowerCase() !== prevHost.toLowerCase()) {
-            const existingHost = headers.find(([k]) => k.toLowerCase() === 'host')?.[1]
-            if (existingHost && existingHost.toLowerCase() === prevHost.toLowerCase()) {
-              headers = setHeader(headers, 'Host', nextHost)
-            }
+          let parsedNext: URL | null = null
+          try {
+            const u = new URL(r.out)
+            if (u.protocol === 'http:' || u.protocol === 'https:') parsedNext = u
+          } catch {
+            parsedNext = null
           }
-          applied.push(`${rule.name}: rewrite URL`)
+          if (parsedNext) {
+            url = r.out
+            urlChanged = true
+            const nextHost = parsedNext.host
+            if (nextHost && prevHost && nextHost.toLowerCase() !== prevHost.toLowerCase()) {
+              const existingHost = headers.find(([k]) => k.toLowerCase() === 'host')?.[1]
+              if (existingHost && existingHost.toLowerCase() === prevHost.toLowerCase()) {
+                headers = setHeader(headers, 'Host', nextHost)
+              }
+            }
+            applied.push(`${rule.name}: rewrite URL`)
+          }
         }
       } else if (a.type === 'replaceRequestBody') {
-        const value = vars ? substitute(a.value, vars, missing) : a.value
+        const value = resolveRuleValue(a.value, vars, escapedVars, missing, !!a.regex)
         const r = replaceText(body, a.name, value, a.regex)
         if (r.changed) {
           body = r.out
           bodyChanged = true
+          headers = syncContentLengthIfPresent(headers, body)
           applied.push(`${rule.name}: replace request body`)
         }
       }
@@ -238,13 +287,14 @@ export function applyRules(
   if (opts?.strictVars && missing.size) {
     throw new Error(`Undefined variable${missing.size > 1 ? 's' : ''} in rule: ${[...missing].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
   }
-  if (headers === req.headers && url === req.url && !bodyChanged) return { request: req, applied }
+  if (headers === req.headers && !urlChanged && !bodyChanged) return { request: req, applied }
   return {
     request: {
       ...req,
       url,
       headers,
       body,
+      ...(urlChanged ? { rawPath: undefined } : {}),
       ...(bodyChanged ? { bodyBase64: undefined } : {})
     },
     applied
@@ -261,6 +311,7 @@ export function applyResponseRules(
   opts?: { env?: EnvVar[]; strictVars?: boolean }
 ): { response: InterceptResponseSnapshot; applied: string[]; changed: boolean } {
   const vars = opts?.env ? new Map(opts.env.filter((v) => v.enabled && v.name).map((v) => [v.name, v.value])) : null
+  const escapedVars = vars ? new Map([...vars.entries()].map(([k, v]) => [k, v.replace(/\$/g, '$$$$')])) : null
   const missing = new Set<string>()
   let headers: Header[] = res.headers
   let body = res.body
@@ -271,8 +322,8 @@ export function applyResponseRules(
     for (const a of rule.actions) {
       if (!isResponseAction(a) || !a.name.trim()) continue
       if (a.type === 'setResponseHeader') {
-        const value = vars ? substitute(a.value, vars, missing) : a.value
-        headers = setHeader(headers, a.name, value)
+        const value = stripCrlf(resolveRuleValue(a.value, vars, escapedVars, missing, false))
+        headers = setHeader(headers, stripCrlf(a.name), value)
         applied.push(`${rule.name}: set response ${a.name}`)
       } else if (a.type === 'removeResponseHeader') {
         const next = setHeader(headers, a.name, null)
@@ -281,7 +332,7 @@ export function applyResponseRules(
           applied.push(`${rule.name}: remove response ${a.name}`)
         }
       } else if (a.type === 'replaceResponseBody' && !res.base64Encoded) {
-        const value = vars ? substitute(a.value, vars, missing) : a.value
+        const value = resolveRuleValue(a.value, vars, escapedVars, missing, !!a.regex)
         const r = replaceText(body, a.name, value, a.regex)
         if (r.changed) {
           body = r.out
@@ -323,8 +374,10 @@ export function sanitizeRules(v: unknown): Rule[] {
           const raw = a as RuleAction
           const type: RuleActionType = VALID_ACTIONS.has(raw.type) ? raw.type : 'setHeader'
           const isHeaderAction = type === 'setHeader' || type === 'removeHeader' || type === 'setResponseHeader' || type === 'removeResponseHeader'
-          const out: RuleAction = { type, name: isHeaderAction ? raw.name.trim() : raw.name, value: String(raw.value ?? '') }
-          if (raw.regex === true) out.regex = true
+          const cleanName = isHeaderAction ? stripCrlf(raw.name).trim() : raw.name
+          const cleanValue = isHeaderAction ? stripCrlf(String(raw.value ?? '')) : String(raw.value ?? '')
+          const out: RuleAction = { type, name: cleanName, value: cleanValue }
+          if (raw.regex === true && !isHeaderAction) out.regex = true
           return out
         })
         .slice(0, 20)

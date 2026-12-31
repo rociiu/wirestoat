@@ -1,5 +1,6 @@
 import type { IntruderResult, ReplayResponseSnapshot } from './types'
 import { runSyncTransform } from './decode'
+import { compileSafeRegex } from './safeRegex'
 
 /**
  * Intruder sends one request per payload, each with the payload spliced into a
@@ -55,6 +56,10 @@ export function addMark(raw: string, start: number, end: number): string {
   const a = Math.max(0, Math.min(start, end))
   const b = Math.min(raw.length, Math.max(start, end))
   if (a === b || raw.slice(a, b).includes(MARKER)) return raw
+  // Reject selections strictly inside an existing `§…§` span (odd number of markers before `a`).
+  let priorMarkers = 0
+  for (let i = 0; i < a; i++) if (raw[i] === MARKER) priorMarkers++
+  if (priorMarkers % 2 === 1) return raw
   return `${raw.slice(0, a)}${MARKER}${raw.slice(a, b)}${MARKER}${raw.slice(b)}`
 }
 
@@ -66,7 +71,8 @@ export function markedSpan(raw: string): string | null {
 
 /** Build one concrete raw request by replacing the first marked span with `payload`. */
 export function applyPayload(raw: string, payload: string, encode: boolean): string {
-  return raw.replace(SPAN, encode ? encodeURIComponent(payload) : payload)
+  const val = encode ? encodeURIComponent(payload) : payload
+  return raw.replace(SPAN, () => val)
 }
 
 /** Replace every marked span, in order, with the matching value from `values`. */
@@ -252,6 +258,11 @@ export function summarizeResults(results: IntruderResult[]): ResultSummary {
   }
   // Only call things out once there is enough of a baseline to deviate from.
   if (done.length >= 3) {
+    const baselineLenCount = baselineLength !== null ? (lengthCounts.get(baselineLength) ?? 0) : 0
+    const baselineHashCount = baselineHash !== null ? (hashCounts.get(baselineHash) ?? 0) : 0
+    const rareCap = Math.max(2, Math.floor(done.length * 0.1))
+    const hasDominantLen = baselineLenCount >= Math.max(3, Math.ceil(done.length * 0.5))
+    const hasDominantHash = baselineHashCount >= Math.max(3, Math.ceil(done.length * 0.5))
     for (const r of results) {
       if (r.error) {
         add(r.id, 'error')
@@ -259,10 +270,20 @@ export function summarizeResults(results: IntruderResult[]): ResultSummary {
       }
       if (!r.response) continue
       if (r.response.status !== baselineStatus) add(r.id, `status ${r.response.status}`)
-      const uniqueLen = (lengthCounts.get(r.response.size) ?? 0) === 1 && baselineLength !== r.response.size
-      if (uniqueLen) add(r.id, 'length')
+      const lenCount = lengthCounts.get(r.response.size) ?? 0
+      const anomalousLen =
+        baselineLength !== null &&
+        r.response.size !== baselineLength &&
+        (lenCount === 1 || (hasDominantLen && lenCount <= rareCap && lenCount < baselineLenCount))
+      if (anomalousLen) add(r.id, 'length')
       const fp = responseBodyFingerprint(r.response)
-      if (!uniqueLen && (hashCounts.get(fp) ?? 0) === 1 && baselineHash !== null && fp !== baselineHash) add(r.id, 'body')
+      const hashCount = hashCounts.get(fp) ?? 0
+      const anomalousBody =
+        !anomalousLen &&
+        baselineHash !== null &&
+        fp !== baselineHash &&
+        (hashCount === 1 || (hasDominantHash && hashCount <= rareCap && hashCount < baselineHashCount))
+      if (anomalousBody) add(r.id, 'body')
       // Timing outlier: markedly slower than the median (and slow in absolute terms).
       if (medianMs !== null && medianMs > 0 && r.durationMs > medianMs * 3 && r.durationMs - medianMs > 250) add(r.id, 'slow')
     }
@@ -334,20 +355,26 @@ export function applyPayloadProcessors(value: string, processors?: PayloadProces
 
 /** Generate a numeric sequence (capped at `max`). */
 export function generateNumbers(from: number, to: number, step = 1, padWidth = 0, max = MAX_PAYLOADS): string[] {
-  const s = Math.max(1, Math.abs(Math.trunc(step) || 1))
-  const dir = to >= from ? 1 : -1
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return []
+  const s = Number.isFinite(step) ? Math.max(1, Math.abs(Math.trunc(step) || 1)) : 1
+  const pad = Number.isFinite(padWidth) ? Math.min(32, Math.max(0, Math.trunc(padWidth))) : 0
+  const start = Math.trunc(from)
+  const end = Math.trunc(to)
+  const dir = end >= start ? 1 : -1
   const out: string[] = []
-  for (let n = Math.trunc(from); dir > 0 ? n <= to : n >= to; n += dir * s) {
+  for (let n = start; dir > 0 ? n <= end : n >= end; n += dir * s) {
     if (out.length >= max) break
     const str = String(n)
-    out.push(padWidth > 0 && n >= 0 ? str.padStart(padWidth, '0') : str)
+    out.push(pad > 0 && n >= 0 ? str.padStart(pad, '0') : str)
   }
   return out
 }
 
 /** Generate a hexadecimal sequence (capped at `max`). */
 export function generateHexRange(from: number, to: number, step = 1, padWidth = 0, max = MAX_PAYLOADS): string[] {
-  const s = Math.max(1, Math.abs(Math.trunc(step) || 1))
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return []
+  const s = Number.isFinite(step) ? Math.max(1, Math.abs(Math.trunc(step) || 1)) : 1
+  const pad = Number.isFinite(padWidth) ? Math.min(32, Math.max(0, Math.trunc(padWidth))) : 0
   const start = Math.max(0, Math.trunc(from))
   const end = Math.max(0, Math.trunc(to))
   const dir = end >= start ? 1 : -1
@@ -355,7 +382,7 @@ export function generateHexRange(from: number, to: number, step = 1, padWidth = 
   for (let n = start; dir > 0 ? n <= end : n >= end; n += dir * s) {
     if (out.length >= max) break
     const h = n.toString(16)
-    out.push(padWidth > 0 ? h.padStart(padWidth, '0') : h)
+    out.push(pad > 0 ? h.padStart(pad, '0') : h)
   }
   return out
 }
@@ -402,11 +429,8 @@ export function evaluateGrepMatches(res: ReplayResponseSnapshot, rules?: GrepMat
   for (const r of rules) {
     if (!r.pattern) continue
     if (r.regex) {
-      try {
-        out[r.id] = new RegExp(r.pattern, r.ignoreCase ? 'i' : '').test(text)
-      } catch {
-        out[r.id] = false
-      }
+      const re = compileSafeRegex(r.pattern, r.ignoreCase ? 'i' : '')
+      out[r.id] = re ? re.test(text) : false
     } else {
       out[r.id] = r.ignoreCase ? text.toLowerCase().includes(r.pattern.toLowerCase()) : text.includes(r.pattern)
     }
@@ -421,12 +445,9 @@ export function evaluateGrepExtracts(res: ReplayResponseSnapshot, rules?: GrepEx
   const out: Record<string, string> = {}
   for (const r of rules) {
     if (!r.pattern) continue
-    try {
-      const m = new RegExp(r.pattern).exec(text)
-      if (m) out[r.id] = (m[1] ?? m[0]).slice(0, 200)
-    } catch {
-      /* invalid regex ignored */
-    }
+    const re = compileSafeRegex(r.pattern)
+    const m = re?.exec(text)
+    if (m) out[r.id] = (m[1] ?? m[0]).slice(0, 200)
   }
   return out
 }
