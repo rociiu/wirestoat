@@ -53,6 +53,48 @@ describe('Expanded JWT Workbench (HS/RS/ES/PS/none & JWK/JWKS)', () => {
     const esTok = signJwt('{"typ":"JWT"}', '{"sub":"ec-user"}', privPem, 'ES256')
     expect(verifyJwt(esTok, pubPem)).toMatchObject({ valid: true, alg: 'ES256' })
   })
+
+  it('prevents alg confusion, key-type/curve mismatches, prototype lookup crashes, and strict JWKS/crit checks', () => {
+    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const rsaPriv = rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    const rsaPub = rsa.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    const ec384 = generateKeyPairSync('ec', { namedCurve: 'P-384' })
+    const ec384Priv = ec384.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    const ec384Pub = ec384.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+
+    // 1. HS256 forged with RSA PEM public key must be rejected by verifyJwt
+    const forgedHs = signJwt('{"typ":"JWT"}', '{"admin":true}', rsaPub, 'HS256')
+    expect(verifyJwt(forgedHs, rsaPub).valid).toBe(false)
+
+    // 2. Key-type & EC curve mismatches rejected in signJwt and verifyJwt
+    expect(() => signJwt('{"typ":"JWT"}', '{"sub":"x"}', rsaPriv, 'ES256')).toThrow(/EC key/)
+    expect(() => signJwt('{"typ":"JWT"}', '{"sub":"x"}', ec384Priv, 'ES256')).toThrow(/prime256v1/)
+    expect(() => signJwt('{"typ":"JWT"}', '{"sub":"x"}', ec384Priv, 'RS256')).toThrow(/RSA key/)
+
+    const rsTok = signJwt('{"typ":"JWT"}', '{"sub":"x"}', rsaPriv, 'RS256')
+    expect(verifyJwt(rsTok, ec384Pub).valid).toBe(false)
+    const es384Tok = signJwt('{"typ":"JWT"}', '{"sub":"x"}', ec384Priv, 'ES384')
+    expect(verifyJwt(es384Tok, ec384Pub).valid).toBe(true)
+
+    // 3. Prototype property alg must not crash verifyJwt
+    const protoHdr = Buffer.from(JSON.stringify({ alg: 'toString', typ: 'JWT' })).toString('base64url')
+    const protoPay = Buffer.from('{}').toString('base64url')
+    expect(verifyJwt(`${protoHdr}.${protoPay}.sig`, 'secret')).toMatchObject({ valid: false })
+
+    // 4. Unmatched kid in JWKS and use:'enc' key must not verify
+    const pubJwk = rsa.publicKey.export({ format: 'jwk' }) as Record<string, unknown>
+    const encJwks = JSON.stringify({ keys: [{ ...pubJwk, kid: 'k1', use: 'enc' }] })
+    expect(verifyJwt(rsTok, encJwks).valid).toBe(false)
+    const sigJwks = JSON.stringify({ keys: [{ ...pubJwk, kid: 'k1', use: 'sig' }] })
+    const wrongKidTok = signJwt('{"typ":"JWT","kid":"missing"}', '{"sub":"x"}', rsaPriv, 'RS256')
+    expect(verifyJwt(wrongKidTok, sigJwks).valid).toBe(false)
+
+    // 5. Critical header extensions rejected; whitespace-only HMAC secret works consistently
+    const critTok = signJwt('{"typ":"JWT","crit":["b64"]}', '{"sub":"x"}', 'sec', 'HS256')
+    expect(verifyJwt(critTok, 'sec').valid).toBe(false)
+    const wsTok = signJwt('{"typ":"JWT"}', '{"sub":"x"}', '   ', 'HS256')
+    expect(verifyJwt(wsTok, '   ').valid).toBe(true)
+  })
 })
 
 describe('Native Interactsh v2 OAST client & Controller integration', () => {
