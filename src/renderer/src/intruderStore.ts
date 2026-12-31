@@ -46,6 +46,8 @@ export const defaultIntruderDraft = (): IntruderDraft => ({
 })
 
 let bufferedIntruderEvents: IntruderProgress[] = []
+let stopRequested = false
+let openRunSeq = 0
 
 interface IntruderState {
   running: boolean
@@ -110,17 +112,26 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   start: async (replayId, config) => {
     const generation = projectGeneration()
     if (get().running) return
+    stopRequested = false
+    openRunSeq++
     bufferedIntruderEvents = []
     const total = Math.min(MAX_PAYLOADS, jobCount(config.mode, countPositions(config.rawTemplate), config.lists))
     set((s) => ({ running: true, replayId: replayId || null, results: [], resultsVersion: s.resultsVersion + 1, total, selectedId: null, error: null, runId: null, loadedRunId: null, loadedRunName: null }))
     try {
       const runId = await window.wirestoat.intruder.start(replayId, config)
-      if (!isCurrentProject(generation)) return
+      if (!isCurrentProject(generation) || stopRequested || !get().running) {
+        stopRequested = false
+        bufferedIntruderEvents = []
+        void window.wirestoat.intruder.stop(runId).catch(() => {})
+        if (isCurrentProject(generation) && get().running) set({ running: false, runId: null })
+        return
+      }
       set({ runId })
       const pending = bufferedIntruderEvents.filter((ev) => ev.runId === runId)
       bufferedIntruderEvents = []
       for (const ev of pending) get()._ingest(ev)
     } catch (e) {
+      stopRequested = false
       bufferedIntruderEvents = []
       if (!isCurrentProject(generation)) return
       set({ running: false, error: ipcMessage(e) })
@@ -129,13 +140,19 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   },
 
   stop: () => {
-    const { runId } = get()
-    if (runId) void window.wirestoat.intruder.stop(runId)
+    const { running, runId } = get()
+    if (running) stopRequested = true
+    if (runId) void window.wirestoat.intruder.stop(runId).catch(() => {})
   },
 
   select: (selectedId) => set({ selectedId }),
 
-  clearRun: (keepDraft = false) =>
+  clearRun: (keepDraft = false) => {
+    const { running, runId } = get()
+    if (running) stopRequested = true
+    if (runId) void window.wirestoat.intruder.stop(runId).catch(() => {})
+    bufferedIntruderEvents = []
+    openRunSeq++
     set((s) => ({
       running: false,
       runId: null,
@@ -147,9 +164,12 @@ export const useIntruder = create<IntruderState>((set, get) => ({
       loadedRunId: null,
       loadedRunName: null,
       ...(keepDraft ? {} : { draft: defaultIntruderDraft(), draftReplayId: null })
-    })),
+    }))
+  },
 
   reset: () => {
+    stopRequested = true
+    openRunSeq++
     bufferedIntruderEvents = []
     set((s) => ({
       running: false,
@@ -180,9 +200,17 @@ export const useIntruder = create<IntruderState>((set, get) => ({
 
   openRun: async (id) => {
     const generation = projectGeneration()
+    const seq = ++openRunSeq
+    const cur = get()
+    if (cur.running) {
+      stopRequested = true
+      if (cur.runId) void window.wirestoat.intruder.stop(cur.runId).catch(() => {})
+      bufferedIntruderEvents = []
+      set({ running: false, runId: null })
+    }
     try {
       const run = await window.wirestoat.intruder.run(id)
-      if (!isCurrentProject(generation)) return
+      if (!isCurrentProject(generation) || seq !== openRunSeq) return
       if (!run) {
         useUi.getState().notify('That run is no longer available.', 'warning')
         void get().loadRuns()

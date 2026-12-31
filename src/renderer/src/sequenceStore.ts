@@ -43,6 +43,7 @@ function patch(list: Sequence[], id: string, fn: (s: Sequence) => Sequence): Seq
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const pendingStepSaves = new Map<string, SequenceStep[]>()
 let bufferedEvents: SequenceRunProgress[] = []
+let seqStopRequested = false
 
 function clearPendingSteps(id: string): void {
   clearTimeout(saveTimers.get(id))
@@ -79,22 +80,31 @@ export const useSequences = create<SequenceState>((set, get) => ({
 
   load: async () => {
     const generation = projectGeneration()
-    const [sequences, runs] = await Promise.all([window.wirestoat.sequence.list(), window.wirestoat.sequence.runs()])
-    if (!isCurrentProject(generation)) return
-    set((s) => ({
-      sequences,
-      runs,
-      activeId: s.activeId && sequences.some((x) => x.id === s.activeId) ? s.activeId : sequences[0]?.id ?? null
-    }))
+    try {
+      const [sequences, runs] = await Promise.all([window.wirestoat.sequence.list(), window.wirestoat.sequence.runs()])
+      if (!isCurrentProject(generation)) return
+      set((s) => ({
+        sequences,
+        runs,
+        activeId: s.activeId && sequences.some((x) => x.id === s.activeId) ? s.activeId : sequences[0]?.id ?? null
+      }))
+    } catch {
+      /* ignore during boot/switch */
+    }
   },
 
   loadRuns: async (sequenceId) => {
     const generation = projectGeneration()
-    const runs = await window.wirestoat.sequence.runs(sequenceId)
-    if (isCurrentProject(generation)) set({ runs })
+    try {
+      const runs = await window.wirestoat.sequence.runs(sequenceId)
+      if (isCurrentProject(generation)) set({ runs })
+    } catch {
+      /* ignore */
+    }
   },
 
   reset: () => {
+    seqStopRequested = true
     for (const timer of saveTimers.values()) clearTimeout(timer)
     saveTimers.clear()
     pendingStepSaves.clear()
@@ -136,7 +146,7 @@ export const useSequences = create<SequenceState>((set, get) => ({
 
   rename: (id, name) => {
     set((s) => ({ sequences: patch(s.sequences, id, (x) => ({ ...x, name })) }))
-    void window.wirestoat.sequence.update(id, { name })
+    void window.wirestoat.sequence.update(id, { name }).catch((e) => useUi.getState().notify(ipcMessage(e), 'error'))
   },
 
   setSteps: (id, steps) => {
@@ -150,14 +160,14 @@ export const useSequences = create<SequenceState>((set, get) => ({
         saveTimers.delete(id)
         pendingStepSaves.delete(id)
         notifyFlusherState()
-        void window.wirestoat.sequence.update(id, { steps })
+        void window.wirestoat.sequence.update(id, { steps }).catch((e) => useUi.getState().notify(ipcMessage(e), 'error'))
       }, 400)
     )
   },
 
   setOptions: (id, options) => {
     set((s) => ({ sequences: patch(s.sequences, id, (x) => ({ ...x, options })) }))
-    void window.wirestoat.sequence.update(id, { options })
+    void window.wirestoat.sequence.update(id, { options }).catch((e) => useUi.getState().notify(ipcMessage(e), 'error'))
   },
 
   remove: async (id) => {
@@ -184,23 +194,35 @@ export const useSequences = create<SequenceState>((set, get) => ({
   run: async (id) => {
     const generation = projectGeneration()
     if (get().running) return
+    seqStopRequested = false
     clearTimeout(saveTimers.get(id))
     saveTimers.delete(id)
-    pendingStepSaves.delete(id)
+    if (pendingStepSaves.delete(id)) notifyFlusherState()
     bufferedEvents = []
     // Set `running: true` immediately BEFORE awaiting update so rapid double-clicks cannot launch a duplicate run.
     set({ running: true, runId: null, runningSequenceId: id, resultsSequenceId: id, results: [], vars: {}, error: null })
     try {
       const seq = get().sequences.find((s) => s.id === id)
       if (seq) await window.wirestoat.sequence.update(id, { steps: seq.steps, name: seq.name, options: seq.options })
-      if (!isCurrentProject(generation)) return
+      if (!isCurrentProject(generation) || seqStopRequested) {
+        seqStopRequested = false
+        if (isCurrentProject(generation)) set({ running: false, runId: null, runningSequenceId: null })
+        return
+      }
       const runId = await window.wirestoat.sequence.run(id)
-      if (!isCurrentProject(generation)) return
+      if (!isCurrentProject(generation) || seqStopRequested) {
+        seqStopRequested = false
+        bufferedEvents = []
+        void window.wirestoat.sequence.stop(runId).catch(() => {})
+        if (isCurrentProject(generation)) set({ running: false, runId: null, runningSequenceId: null })
+        return
+      }
       set({ runId })
       const pending = bufferedEvents.filter((ev) => ev.runId === runId)
       bufferedEvents = []
       for (const ev of pending) get()._ingest(ev)
     } catch (e) {
+      seqStopRequested = false
       bufferedEvents = []
       if (!isCurrentProject(generation)) return
       set({ running: false, runningSequenceId: null, error: ipcMessage(e) })
@@ -209,11 +231,16 @@ export const useSequences = create<SequenceState>((set, get) => ({
   },
 
   stop: () => {
-    const { runId } = get()
-    if (runId) void window.wirestoat.sequence.stop(runId)
+    const { running, runId } = get()
+    if (running) seqStopRequested = true
+    if (runId) void window.wirestoat.sequence.stop(runId).catch(() => {})
   },
 
   viewRun: (record) => {
+    if (get().running) {
+      useUi.getState().notify('Stop the active sequence run before opening a past run.', 'info')
+      return
+    }
     set({ activeId: record.sequenceId, resultsSequenceId: record.sequenceId, results: record.results, vars: record.vars, error: null })
   },
 
