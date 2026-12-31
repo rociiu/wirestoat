@@ -56,6 +56,14 @@ main{max-width:520px;padding:24px}h1{font-size:16px;font-weight:600;margin:0 0 8
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
 }
 
+const MAX_POPUPS = 12
+
+interface ManagedPopup {
+  win: BrowserWindow
+  tabId: string
+  sessionId: string
+}
+
 export class TabManager {
   private tabs = new Map<string, ManagedTab>()
   private order: string[] = []
@@ -65,8 +73,8 @@ export class TabManager {
   private notifyTimer: NodeJS.Timeout | null = null
   /** When set, the active page lives in this separate window instead of the main one. */
   private detachWin: BrowserWindow | null = null
-  /** Open OAuth/SSO popup windows preserving window.opener, closed on project switch/dispose. */
-  private popups = new Map<string, BrowserWindow>()
+  /** Open OAuth/SSO popup windows preserving window.opener, closed on tab close/session switch/dispose. */
+  private popups = new Map<string, ManagedPopup>()
   /** Hosts the user explicitly allowed past a TLS certificate error in this session. */
   private allowedCertHosts = new Set<string>()
 
@@ -158,15 +166,26 @@ export class TabManager {
         webSecurity: true,
         allowRunningInsecureContent: false,
         safeDialogs: true,
+        webviewTag: false,
         spellcheck: false
       }
     })
+  }
+
+  private closePopupsForTab(tabId: string): void {
+    for (const [popupId, entry] of [...this.popups.entries()]) {
+      if (entry.tabId !== tabId) continue
+      this.popups.delete(popupId)
+      this.hooks.popupDetached?.(popupId)
+      if (!entry.win.isDestroyed()) entry.win.destroy()
+    }
   }
 
   close(id: string): void {
     const tab = this.tabs.get(id)
     if (!tab) return
     const idx = this.order.indexOf(id)
+    this.closePopupsForTab(id)
     this.destroyView(tab)
     this.tabs.delete(id)
     this.order.splice(idx, 1)
@@ -181,9 +200,10 @@ export class TabManager {
 
   closeAll(): void {
     this.setDetached(false)
-    for (const [popupId, win] of [...this.popups.entries()]) {
+    for (const [popupId, entry] of [...this.popups.entries()]) {
+      this.popups.delete(popupId)
       this.hooks.popupDetached?.(popupId)
-      if (!win.isDestroyed()) win.destroy()
+      if (!entry.win.isDestroyed()) entry.win.destroy()
     }
     this.popups.clear()
     for (const id of [...this.order]) this.close(id)
@@ -305,6 +325,7 @@ export class TabManager {
     if (!tab || !session || tab.sessionId === sessionId) return
     const url = tab.failedUrl ?? tab.state.url
     const wasActive = this.activeId === id
+    this.closePopupsForTab(id)
     this.destroyView(tab)
     tab.view = this.makeView(session, id)
     tab.sessionId = sessionId
@@ -441,11 +462,16 @@ export class TabManager {
       this.notify()
     }
 
+    const ownerSessionId = tab.sessionId
     const popupHandler = ({ url }: { url: string }) => {
-      if (!/^https?:/i.test(url)) return { action: 'deny' as const }
+      if (!isHttpUrl(url)) return { action: 'deny' as const }
+      if (this.popups.size >= MAX_POPUPS) return { action: 'deny' as const }
       // Preserve window.opener for popup OAuth/SSO & postMessage flows inside a hardened same-session popup window.
-      const session = this.hooks.getSession(tab.sessionId)
-      const partition = session ? partitionFor(session) : undefined
+      // Never fall back to Electron's defaultSession if the owning session was removed.
+      const session = this.hooks.getSession(ownerSessionId)
+      if (!session) return { action: 'deny' as const }
+      const partition = partitionFor(session)
+      prepareSession(partition)
       return {
         action: 'allow' as const,
         overrideBrowserWindowOptions: {
@@ -461,6 +487,7 @@ export class TabManager {
             webSecurity: true,
             allowRunningInsecureContent: false,
             safeDialogs: true,
+            webviewTag: false,
             spellcheck: false
           }
         }
@@ -469,7 +496,7 @@ export class TabManager {
 
     const wirePopup = (childWin: BrowserWindow): void => {
       const popupId = `popup:${randomUUID()}`
-      this.popups.set(popupId, childWin)
+      this.popups.set(popupId, { win: childWin, tabId: tab.id, sessionId: ownerSessionId })
       childWin.webContents.setWindowOpenHandler(popupHandler)
       childWin.webContents.on('did-create-window', wirePopup)
       childWin.webContents.on('will-navigate', (e, url) => {
@@ -492,8 +519,9 @@ export class TabManager {
           e.preventDefault()
           callback(true)
         } else {
-          if (host) {
-            s.certError = { host, url, error }
+          const curState = this.tabs.get(tab.id)?.state
+          if (host && curState) {
+            curState.certError = { host, url, error }
             this.notify()
           }
           callback(false)
@@ -514,10 +542,11 @@ export class TabManager {
           callback
         )
       })
-      void this.hooks.popupAttached?.(popupId, tab.id, tab.sessionId, childWin.webContents)
+      void this.hooks.popupAttached?.(popupId, tab.id, ownerSessionId, childWin.webContents)
       childWin.on('closed', () => {
-        this.popups.delete(popupId)
-        this.hooks.popupDetached?.(popupId)
+        if (this.popups.delete(popupId)) {
+          this.hooks.popupDetached?.(popupId)
+        }
       })
     }
 

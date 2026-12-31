@@ -136,6 +136,10 @@ export class Controller {
   readonly wsClient: WsClientManager
   readonly localProxy: LocalProxyServer
   private captures = new Map<string, TabCapture>()
+  /** Maps popupId -> owning tabId so clearTraffic(tabId) also clears popup captures. */
+  private popupOwners = new Map<string, string>()
+  /** Maps popup-captured requestId -> popupId so getBody/getPostData resolve the popup's TabCapture. */
+  private requestCaptureKey = new Map<string, string>()
   private bodies = new ByteLru<BodyResult>(64 * 1024 * 1024)
   /** The one in-flight Intruder run, if any. Only one runs at a time. */
   private intruderRun: { id: string; cancel: boolean; abort: AbortController } | null = null
@@ -515,12 +519,14 @@ export class Controller {
   }
 
   private async onPopupAttached(popupId: string, tabId: string, sessionId: string, wc: WebContents): Promise<void> {
+    this.popupOwners.set(popupId, tabId)
     const capture = new TabCapture(new ElectronCdp(wc), {
       tabId,
       sessionId,
       newId: randomUUID,
       isInScope: this.inScope,
       onUpdate: (req) => {
+        this.requestCaptureKey.set(req.id, popupId)
         this.traffic.upsert(req)
         this.auth.observe(req)
         this.maybeQueueAutoAuthz(req)
@@ -543,6 +549,10 @@ export class Controller {
   }
 
   private onPopupDetached(popupId: string): void {
+    this.popupOwners.delete(popupId)
+    for (const [reqId, owner] of this.requestCaptureKey) {
+      if (owner === popupId) this.requestCaptureKey.delete(reqId)
+    }
     this.captures.get(popupId)?.stop()
     this.captures.delete(popupId)
     let changed = false
@@ -1307,6 +1317,8 @@ export class Controller {
       this.broadcastIntercept()
     }
     this.domMonitorTabs?.clear()
+    this.popupOwners?.clear()
+    this.requestCaptureKey?.clear()
     this.bodies.clear()
     this.ws.clear()
     this.wsClient?.closeAll()
@@ -1378,7 +1390,7 @@ export class Controller {
     }
     const req = this.traffic.get(id)
     if (!req) return { error: 'Request not found' }
-    const capture = this.captures.get(req.tabId)
+    const capture = this.captures.get(this.requestCaptureKey.get(id) ?? req.tabId)
     if (!capture) return { error: 'The tab that made this request is closed, so its body is no longer available.' }
     try {
       return await capture.getBody(id)
@@ -1392,15 +1404,24 @@ export class Controller {
     if (!req) return null
     if (req.postData !== undefined) return req.postData
     try {
-      return (await this.captures.get(req.tabId)?.getPostData(id)) ?? null
+      return (await this.captures.get(this.requestCaptureKey.get(id) ?? req.tabId)?.getPostData(id)) ?? null
     } catch {
       return null
     }
   }
 
   clearTraffic(tabId?: string): void {
-    for (const [id, capture] of this.captures) if (!tabId || id === tabId) capture.clear()
+    for (const [id, capture] of this.captures) {
+      if (!tabId || id === tabId || this.popupOwners.get(id) === tabId) capture.clear()
+    }
     this.traffic.clear(tabId)
+    if (tabId) {
+      for (const reqId of this.requestCaptureKey.keys()) {
+        if (!this.traffic.get(reqId)) this.requestCaptureKey.delete(reqId)
+      }
+    } else {
+      this.requestCaptureKey.clear()
+    }
     this.bodies.clear()
     this.ws.clear((id) => !!this.traffic.get(id))
     this.db.clearRequests(this.workspace.project.id, tabId)
