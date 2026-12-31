@@ -4,6 +4,7 @@ import { activeTab, useUi } from '@/store'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
 import * as actions from '@/lib/actions'
+import { runIpc } from '@/lib/runIpc'
 
 function displayUrl(url: string): string {
   return url === 'about:blank' ? '' : url
@@ -54,7 +55,7 @@ function AddressBar() {
       className="address no-drag"
       onSubmit={(e) => {
         e.preventDefault()
-        if (tab) window.wirestoat.tab.navigate(tab.id, value)
+        if (tab) void runIpc(window.wirestoat.tab.navigate(tab.id, value))
         input.current?.blur()
       }}
     >
@@ -102,7 +103,7 @@ function AddressBar() {
           type="button"
           className="badge scope-badge out"
           title={`Certificate error (${tab.certError.error}) — click to trust ${tab.certError.host} for this session and reload`}
-          onClick={() => void window.wirestoat.browser.allowCertHost(tab.certError!.host)}
+          onClick={() => void runIpc(window.wirestoat.browser.allowCertHost(tab.certError!.host))}
         >
           Trust cert: {tab.certError.host}
         </button>
@@ -169,18 +170,18 @@ export function Toolbar() {
 
   return (
     <div className="toolbar">
-      <button className="icon-btn no-drag" disabled={!tab?.canGoBack} onClick={() => id && api.tab.back(id)} aria-label="Back" title="Back (⌘[)">
+      <button className="icon-btn no-drag" disabled={!tab?.canGoBack} onClick={() => id && void runIpc(api.tab.back(id))} aria-label="Back" title="Back (⌘[)">
         <Icon name="back" />
       </button>
-      <button className="icon-btn no-drag" disabled={!tab?.canGoForward} onClick={() => id && api.tab.forward(id)} aria-label="Forward" title="Forward (⌘])">
+      <button className="icon-btn no-drag" disabled={!tab?.canGoForward} onClick={() => id && void runIpc(api.tab.forward(id))} aria-label="Forward" title="Forward (⌘])">
         <Icon name="forward" />
       </button>
       {tab?.loading ? (
-        <button className="icon-btn no-drag" onClick={() => id && api.tab.stop(id)} aria-label="Stop loading" title="Stop">
+        <button className="icon-btn no-drag" onClick={() => id && void runIpc(api.tab.stop(id))} aria-label="Stop loading" title="Stop">
           <Icon name="stop" />
         </button>
       ) : (
-        <button className="icon-btn no-drag" disabled={!tab || tab.url === 'about:blank'} onClick={() => id && api.tab.reload(id)} aria-label="Reload" title="Reload (⌘R)">
+        <button className="icon-btn no-drag" disabled={!tab || tab.url === 'about:blank'} onClick={() => id && void runIpc(api.tab.reload(id))} aria-label="Reload" title="Reload (⌘R)">
           <Icon name="reload" />
         </button>
       )}
@@ -188,7 +189,7 @@ export function Toolbar() {
       <button
         className="icon-btn no-drag"
         disabled={!tab || tab.url === 'about:blank'}
-        onClick={() => id && void api.tab.toggleDevTools(id)}
+        onClick={() => id && void runIpc(api.tab.toggleDevTools(id))}
         aria-label="Inspect Page DevTools"
         title="Toggle Page DevTools (⌥⌘I) — capture auto-reattaches when DevTools closes"
       >

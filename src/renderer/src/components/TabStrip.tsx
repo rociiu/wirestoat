@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { formatShortcut } from '@/lib/theme'
+import { runIpc } from '@/lib/runIpc'
 import { useUi } from '@/store'
 import { Icon } from './Icon'
 
@@ -58,7 +59,7 @@ export function TabStrip() {
             <div
               key={t.id}
               className={`tab no-drag${active ? ' active' : ''}`}
-              onAuxClick={(e) => e.button === 1 && api.tab.close(t.id)}
+              onAuxClick={(e) => e.button === 1 && void runIpc(api.tab.close(t.id))}
               title={`${title}\n${t.url}`}
             >
               <button
@@ -66,14 +67,14 @@ export function TabStrip() {
                 className="tab-select"
                 aria-selected={active}
                 tabIndex={active ? 0 : -1}
-                onClick={() => api.tab.activate(t.id)}
+                onClick={() => void runIpc(api.tab.activate(t.id))}
                 onKeyDown={(e) => {
                   const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[e.key]
                   if (typeof next !== 'number') return
                   e.preventDefault()
                   const i = (next + tabs.length) % tabs.length
                   list.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[i]?.focus()
-                  void api.tab.activate(tabs[i].id)
+                  void runIpc(api.tab.activate(tabs[i].id))
                 }}
               >
                 {t.loading ? (
@@ -86,7 +87,7 @@ export function TabStrip() {
                 <span className="title">{title}</span>
                 {sessions.length > 1 && session && <span className="dot" style={{ background: session.color }} title={session.name} />}
               </button>
-              <button className="close" tabIndex={active ? 0 : -1} onClick={() => api.tab.close(t.id)} aria-label={`Close ${title}`}>
+              <button className="close" tabIndex={active ? 0 : -1} onClick={() => void runIpc(api.tab.close(t.id))} aria-label={`Close ${title}`}>
                 <Icon name="close" size={11} />
               </button>
             </div>
@@ -96,7 +97,7 @@ export function TabStrip() {
       <button
         className="icon-btn sm no-drag"
         style={{ marginBottom: 3 }}
-        onClick={() => api.tab.create({})}
+        onClick={() => void runIpc(api.tab.create({}))}
         aria-label="New tab"
         title={`New tab (${formatShortcut('⌘T')})`}
       >

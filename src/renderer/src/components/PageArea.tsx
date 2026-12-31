@@ -61,6 +61,9 @@ export function PageArea({ hidden }: { hidden: boolean }) {
     }
   }, [overlays, hidden])
 
+  // Ensure the native WebContentsView never stays floating if PageArea unmounts.
+  useEffect(() => () => window.wirestoat.layout.setPageVisible(false), [])
+
   if (hidden) return null
   const blank = !tab || tab.url === 'about:blank'
   return (

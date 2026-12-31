@@ -11,6 +11,7 @@ import { Menu, type MenuItem } from '@/components/Menu'
 import * as actions from '@/lib/actions'
 import { saveRequest } from '@/lib/evidence'
 import { addRequestToNote } from '@/lib/noteLinks'
+import { runIpc } from '@/lib/runIpc'
 import { Inspector } from './Inspector'
 import { RequestList } from './RequestList'
 import { openComparePicker } from '../compare/pickerStore'
@@ -74,7 +75,7 @@ const TAG_COLORS: Array<{ id: RequestColorTag; label: string }> = [
 /** The same verbs on a request wherever it is listed. */
 export function requestMenuItems(r: NetworkRequest): MenuItem[] {
   const annotate = (patch: { color?: RequestColorTag | null; note?: string }) =>
-    void window.wirestoat.traffic.setAnnotation(r.id, patch)
+    void runIpc(window.wirestoat.traffic.setAnnotation(r.id, patch))
 
   return [
     { label: 'Send to Repeater', hint: '⇧⌘R', onClick: () => void sendToReplay(r.id) },

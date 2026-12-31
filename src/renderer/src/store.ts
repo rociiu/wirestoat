@@ -211,7 +211,7 @@ export const useUi = create<UiState>((set, get) => ({
   setScope: (scope) => set({ scope }),
   setSessions: (sessions) => set({ sessions }),
   setProjects: (projects) => set({ projects, project: projects.find((p) => p.id === get().project?.id) ?? get().project }),
-  refreshProjectStats: () => void window.wirestoat.project.stats().then((projectStats) => set({ projectStats })),
+  refreshProjectStats: () => void window.wirestoat.project.stats().then((projectStats) => set({ projectStats })).catch(() => {}),
   setLayout: (patch) => {
     const { browserShown, browserDock, browserFraction, sidebarCollapsed } = get()
     const next: WorkspaceLayout = { browserShown, browserDock, browserFraction, sidebarCollapsed, ...patch }
@@ -232,17 +232,18 @@ export const useUi = create<UiState>((set, get) => ({
   openBrowser: (mode = 'dock', url) => {
     const state = get()
     const tab = activeTab(state)
+    const report = (p: Promise<unknown>) => p.catch((e) => get().notify(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e), 'error'))
     if (url) {
-      if (tab && tab.url === 'about:blank') void window.wirestoat.tab.navigate(tab.id, url)
-      else void window.wirestoat.tab.create({ url })
+      if (tab && tab.url === 'about:blank') void report(window.wirestoat.tab.navigate(tab.id, url))
+      else void report(window.wirestoat.tab.create({ url }))
     }
     if (mode === 'detach') {
       // Ensure tab/address bar controls remain reachable if popping out from a blank hidden browser.
       if (!url && !state.browserShown && (!tab || tab.url === 'about:blank')) state.setLayout({ browserShown: true })
-      if (!state.browserDetached) void window.wirestoat.browser.setDetached(true)
+      if (!state.browserDetached) void report(window.wirestoat.browser.setDetached(true))
       return
     }
-    if (state.browserDetached) void window.wirestoat.browser.setDetached(false)
+    if (state.browserDetached) void report(window.wirestoat.browser.setDetached(false))
     if (mode === 'tab') {
       state.showWorkspace('browser')
     } else {
@@ -264,13 +265,14 @@ export const useUi = create<UiState>((set, get) => ({
   toggleBrowserDetached: () => {
     const { browserDetached, workspaceTab, browserShown, setLayout } = get()
     const tab = activeTab(get())
+    const report = (p: Promise<unknown>) => p.catch((e) => get().notify(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e), 'error'))
     if (browserDetached) {
       // Re-docking should reveal the browser pane even if the detached placeholder had been hidden.
       if (workspaceTab !== 'browser' && !browserShown) setLayout({ browserShown: true })
-      void window.wirestoat.browser.setDetached(false)
+      void report(window.wirestoat.browser.setDetached(false))
     } else {
       if (!browserShown && (!tab || tab.url === 'about:blank')) setLayout({ browserShown: true })
-      void window.wirestoat.browser.setDetached(true)
+      void report(window.wirestoat.browser.setDetached(true))
     }
   },
   showWorkspace: (tab, sub) =>

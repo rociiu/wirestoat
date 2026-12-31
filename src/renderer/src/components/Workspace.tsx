@@ -12,9 +12,11 @@ import { ViewBoundary } from './ViewBoundary'
  * only hides its native view, so URL, history, cookies and page state survive.
  */
 export function Workspace() {
-  const workspaceTab = useUi(s => s.workspaceTab)
-  const browserShown = useUi(s => s.browserShown)
-  const browserDock = useUi(s => s.browserDock)
+  const projectId = useUi((s) => s.project?.id ?? '')
+  const workspaceTab = useUi((s) => s.workspaceTab)
+  const subView = useUi((s) => s.subViews[s.workspaceTab] ?? '')
+  const browserShown = useUi((s) => s.browserShown)
+  const browserDock = useUi((s) => s.browserDock)
   const browserOnly = workspaceTab === 'browser'
   const browserVisible = browserOnly || browserShown
 
@@ -27,7 +29,7 @@ export function Workspace() {
       </BrowserPane>
       {!browserOnly && (
         <section className="tool-pane">
-          <ViewBoundary key={workspaceTab}><WorkspaceView /></ViewBoundary>
+          <ViewBoundary key={`${projectId}:${workspaceTab}:${subView}`}><WorkspaceView /></ViewBoundary>
         </section>
       )}
     </div>

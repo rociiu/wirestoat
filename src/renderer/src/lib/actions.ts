@@ -13,6 +13,7 @@ import { useTraffic } from '@/traffic'
 import { useWs } from '@/wsStore'
 import { isCurrentProject, projectGeneration } from './projectGeneration'
 import { ipcMessage } from './ipcError'
+import { runIpc } from './runIpc'
 
 async function bodyOf(req: NetworkRequest): Promise<string> {
   return req.postData ?? (req.hasPostData ? ((await window.wirestoat.traffic.getPostData(req.id)) ?? '') : '')
@@ -151,7 +152,7 @@ export function revealRequest(req: NetworkRequest): void {
 /** Open a captured request's URL in a new tab with the same session (GET only; the browser re-sends it). */
 export function openInBrowser(req: NetworkRequest): void {
   const ui = useUi.getState()
-  void window.wirestoat.tab.create({ url: req.url, sessionId: req.sessionId })
+  void runIpc(window.wirestoat.tab.create({ url: req.url, sessionId: req.sessionId }))
   if (!ui.browserDetached && ui.workspaceTab !== 'browser' && !ui.browserShown) ui.setLayout({ browserShown: true })
 }
 
@@ -165,12 +166,12 @@ export function filterBySite(req: NetworkRequest): void {
 export function openPageAs(sessionId: string): void {
   const tab = activeTab(useUi.getState())
   const url = tab && tab.url !== 'about:blank' ? tab.url : undefined
-  void window.wirestoat.tab.create({ url, sessionId })
+  void runIpc(window.wirestoat.tab.create({ url, sessionId }))
 }
 
 export function setTabIdentity(sessionId: string): void {
   const tab = activeTab(useUi.getState())
-  if (tab) void window.wirestoat.tab.setSession(tab.id, sessionId)
+  if (tab) void runIpc(window.wirestoat.tab.setSession(tab.id, sessionId))
 }
 
 export function currentHost(): string | null {
