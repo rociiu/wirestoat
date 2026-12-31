@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { hasScope } from '@shared/scope'
-import { buildSites } from '@shared/sites'
 import { useUi, type BrowserDock } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useNet } from '@/netStore'
@@ -13,7 +13,6 @@ import { formatShortcut } from '@/lib/theme'
 import { Icon } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
 import { compactCount } from './Sidebar'
-import { useAllRequests } from '../views/network/RequestSplit'
 
 const DOCKS: Array<{ id: BrowserDock; label: string; icon: 'dockTop' | 'dockLeft' | 'dockRight' }> = [
   { id: 'left', label: 'Browser on the left', icon: 'dockLeft' },
@@ -24,14 +23,15 @@ const DOCKS: Array<{ id: BrowserDock; label: string; icon: 'dockTop' | 'dockLeft
 function SiteFilter() {
   const siteFilter = useUi((s) => s.siteFilter)
   const setSiteFilter = useUi((s) => s.setSiteFilter)
-  const scope = useUi((s) => s.scope)
   const version = useTraffic((s) => s.version)
   const menu = useMenu()
-  const sites = useMemo(
-    () => (menu.isOpen ? buildSites([...useTraffic.getState().map.values()], scope) : []),
+  const sites = useMemo(() => {
+    if (!menu.isOpen) return []
+    return [...useTraffic.getState().siteCounts.entries()]
+      .map(([host, requests]) => ({ host, requests }))
+      .sort((a, b) => b.requests - a.requests || a.host.localeCompare(b.host))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [menu.isOpen, version, scope]
-  )
+  }, [menu.isOpen, version])
   const items: MenuItem[] = [
     { label: `${siteFilter === null ? '✓ ' : '   '}All Sites`, onClick: () => setSiteFilter(null) },
     ...(sites.length ? ([{ separator: true }] as MenuItem[]) : []),
@@ -202,16 +202,33 @@ export function TopBar() {
     browserShown,
     browserDock,
     tabs,
+    siteFilter,
     toggleBrowser,
     setLayout,
     showWorkspace,
     setPaletteOpen,
     browserDetached,
     toggleBrowserDetached
-  } = useUi()
+  } = useUi(
+    useShallow((s) => ({
+      workspaceTab: s.workspaceTab,
+      browserShown: s.browserShown,
+      browserDock: s.browserDock,
+      tabs: s.tabs,
+      siteFilter: s.siteFilter,
+      toggleBrowser: s.toggleBrowser,
+      setLayout: s.setLayout,
+      showWorkspace: s.showWorkspace,
+      setPaletteOpen: s.setPaletteOpen,
+      browserDetached: s.browserDetached,
+      toggleBrowserDetached: s.toggleBrowserDetached
+    }))
+  )
   const errors = tabs.filter((t) => t.captureError)
-  const total = useTraffic((s) => s.version && s.map.size)
-  const visible = useAllRequests().length
+  const total = useTraffic((s) => (s.version >= 0 ? s.map.size : 0))
+  const visible = useTraffic((s) =>
+    s.version >= 0 ? (siteFilter === null ? s.map.size : (s.siteCounts.get(siteFilter) ?? 0)) : 0
+  )
   const browserOnly = workspaceTab === 'browser'
   const browserOn = browserOnly || browserShown || browserDetached
   const loadedTabs = tabs.filter((t) => t.url !== 'about:blank').length

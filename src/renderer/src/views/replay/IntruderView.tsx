@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import type { IntruderResult } from '@shared/types'
 import { formatRawRequest } from '@shared/http'
 import { formatBytes, formatDuration, formatAge } from '@shared/format'
@@ -241,6 +242,7 @@ export function IntruderView() {
     clearRun,
     running,
     results,
+    resultsVersion,
     total,
     selectedId,
     error,
@@ -280,6 +282,7 @@ export function IntruderView() {
   const [sortBy, setSortBy] = useState<SortKey>('index')
   const [sortDir, setSortDir] = useState<1 | -1>(1)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  const tableWrapRef = useRef<HTMLDivElement>(null)
   const [sel, setSel] = useState<[number, number]>([0, 0])
 
   useEffect(() => {
@@ -315,7 +318,13 @@ export function IntruderView() {
   const perPosition = mode !== 'sniper' && positions > 1
   const lists = useMemo(() => payloadTexts.map((t) => parsePayloads(t)), [payloadTexts])
   const planned = jobCount(mode, positions, lists)
-  const summary = useMemo(() => summarizeResults(results), [results])
+  const summary = useMemo(() => summarizeResults(results), [results, resultsVersion])
+  const fingerprints = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const r of results) m.set(r.id, responseBodyFingerprint(r.response))
+    return m
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [results, resultsVersion])
   const selected = results.find((r) => r.id === selectedId)
 
   const visibleResults = useMemo(() => {
@@ -333,11 +342,22 @@ export function IntruderView() {
       else if (sortBy === 'payload') cmp = a.payload.localeCompare(b.payload)
       else if (sortBy === 'status') cmp = (a.response?.status ?? -1) - (b.response?.status ?? -1)
       else if (sortBy === 'length') cmp = (a.response?.size ?? -1) - (b.response?.size ?? -1)
-      else if (sortBy === 'hash') cmp = responseBodyFingerprint(a.response).localeCompare(responseBodyFingerprint(b.response))
+      else if (sortBy === 'hash') cmp = (fingerprints.get(a.id) ?? '').localeCompare(fingerprints.get(b.id) ?? '')
       else if (sortBy === 'time') cmp = a.durationMs - b.durationMs
       return cmp * sortDir
     })
-  }, [results, resultFilter, onlyAnomalies, summary.anomalies, sortBy, sortDir])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [results, resultsVersion, resultFilter, onlyAnomalies, summary.anomalies, sortBy, sortDir, fingerprints])
+
+  const rowVirtualizer = useVirtualizer({
+    count: visibleResults.length,
+    getScrollElement: () => tableWrapRef.current,
+    estimateSize: () => 26,
+    overscan: 15
+  })
+  const virtualRows = rowVirtualizer.getVirtualItems()
+  const topPad = virtualRows.length ? virtualRows[0].start : 0
+  const bottomPad = virtualRows.length ? rowVirtualizer.getTotalSize() - virtualRows[virtualRows.length - 1].end : 0
 
   const toggleSort = (key: SortKey) => {
     if (sortBy === key) setSortDir((d) => (d === 1 ? -1 : 1))
@@ -791,7 +811,7 @@ export function IntruderView() {
                   {visibleResults.length} / {results.length}
                 </span>
               </div>
-              <div className="in-table-wrap">
+              <div className="in-table-wrap" ref={tableWrapRef}>
                 <table className="in-table">
                   <thead>
                     <tr>
@@ -812,8 +832,14 @@ export function IntruderView() {
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleResults.map((r) => {
-                      const fp = responseBodyFingerprint(r.response)
+                    {topPad > 0 && (
+                      <tr aria-hidden="true">
+                        <td colSpan={8 + activeMatchRules.length + activeExtractRules.length} style={{ height: topPad, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {virtualRows.map((vr) => {
+                      const r = visibleResults[vr.index]
+                      const fp = fingerprints.get(r.id) ?? ''
                       return (
                         <tr key={r.id} className={`${statusClass(r)}${r.id === selectedId ? ' selected' : ''}${summary.anomalies.has(r.id) ? ' anomaly' : ''}`} onClick={() => select(r.id)}>
                           <td onClick={(e) => e.stopPropagation()}>
@@ -845,6 +871,11 @@ export function IntruderView() {
                         </tr>
                       )
                     })}
+                    {bottomPad > 0 && (
+                      <tr aria-hidden="true">
+                        <td colSpan={8 + activeMatchRules.length + activeExtractRules.length} style={{ height: bottomPad, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

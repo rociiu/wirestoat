@@ -57,6 +57,8 @@ interface IntruderState {
   /** Replay id the current draft was initialized from (prevents re-initializing on remount). */
   draftReplayId: string | null
   results: IntruderResult[]
+  /** Incremented whenever `results` changes in place (avoids O(N^2) copies during 50k streaming runs). */
+  resultsVersion: number
   total: number
   selectedId: string | null
   error: string | null
@@ -86,6 +88,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
   draft: defaultIntruderDraft(),
   draftReplayId: null,
   results: [],
+  resultsVersion: 0,
   total: 0,
   selectedId: null,
   error: null,
@@ -109,7 +112,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
     if (get().running) return
     bufferedIntruderEvents = []
     const total = Math.min(MAX_PAYLOADS, jobCount(config.mode, countPositions(config.rawTemplate), config.lists))
-    set({ running: true, replayId: replayId || null, results: [], total, selectedId: null, error: null, runId: null, loadedRunId: null, loadedRunName: null })
+    set((s) => ({ running: true, replayId: replayId || null, results: [], resultsVersion: s.resultsVersion + 1, total, selectedId: null, error: null, runId: null, loadedRunId: null, loadedRunName: null }))
     try {
       const runId = await window.wirestoat.intruder.start(replayId, config)
       if (!isCurrentProject(generation)) return
@@ -137,6 +140,7 @@ export const useIntruder = create<IntruderState>((set, get) => ({
       running: false,
       runId: null,
       results: [],
+      resultsVersion: s.resultsVersion + 1,
       total: 0,
       selectedId: null,
       error: null,
@@ -147,20 +151,21 @@ export const useIntruder = create<IntruderState>((set, get) => ({
 
   reset: () => {
     bufferedIntruderEvents = []
-    set({
+    set((s) => ({
       running: false,
       runId: null,
       replayId: null,
       draft: defaultIntruderDraft(),
       draftReplayId: null,
       results: [],
+      resultsVersion: s.resultsVersion + 1,
       runs: [],
       total: 0,
       selectedId: null,
       error: null,
       loadedRunId: null,
       loadedRunName: null
-    })
+    }))
   },
 
   loadRuns: async () => {
@@ -199,19 +204,20 @@ export const useIntruder = create<IntruderState>((set, get) => ({
         parallelBurst: !!cfg.parallelBurst,
         preRequestSequenceId: cfg.preRequestSequenceId ?? ''
       }
-      set({
+      set((s) => ({
         running: false,
         runId: null,
         replayId: run.replayId,
         draft,
         draftReplayId: run.replayId ?? `run:${id}`,
         results: run.results,
+        resultsVersion: s.resultsVersion + 1,
         total: run.results.length,
         selectedId: run.results[0]?.id ?? null,
         error: null,
         loadedRunId: id,
         loadedRunName: run.name
-      })
+      }))
       useUi.getState().showWorkspace('intruder')
     } catch (e) {
       if (isCurrentProject(generation)) useUi.getState().notify(ipcMessage(e), 'error')
@@ -239,10 +245,15 @@ export const useIntruder = create<IntruderState>((set, get) => ({
     // Ignore updates from a run the store is no longer tracking (e.g. after reset).
     if (!cur.runId || p.runId !== cur.runId) return
     set((s) => {
-      const results = p.results ? [...s.results, ...p.results] : s.results
+      if (p.results?.length) s.results.push(...p.results)
       // Auto-select the first result so the response panel is never empty.
-      const selectedId = s.selectedId ?? results[0]?.id ?? null
-      return { results, total: p.total ?? s.total, selectedId }
+      const selectedId = s.selectedId ?? s.results[0]?.id ?? null
+      return {
+        results: s.results,
+        resultsVersion: p.results?.length ? s.resultsVersion + 1 : s.resultsVersion,
+        total: p.total ?? s.total,
+        selectedId
+      }
     })
     if (p.done) {
       set({ running: false })

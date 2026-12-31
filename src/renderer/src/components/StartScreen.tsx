@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { buildSites } from '@shared/sites'
 import { formatShortcut } from '@/lib/theme'
 import { activeTab, useUi } from '@/store'
@@ -9,7 +10,17 @@ import { Icon } from './Icon'
 
 /** Shown inside a blank Embedded Browser tab — frames the browser as an integrated capture module. */
 export function StartScreen() {
-  const { sessions, scope, workspaceTab, toggleBrowser, toggleBrowserDetached, setPaletteOpen, openDialog } = useUi()
+  const { sessions, scope, workspaceTab, toggleBrowser, toggleBrowserDetached, setPaletteOpen, openDialog } = useUi(
+    useShallow((s) => ({
+      sessions: s.sessions,
+      scope: s.scope,
+      workspaceTab: s.workspaceTab,
+      toggleBrowser: s.toggleBrowser,
+      toggleBrowserDetached: s.toggleBrowserDetached,
+      setPaletteOpen: s.setPaletteOpen,
+      openDialog: s.openDialog
+    }))
+  )
   const tab = useUi(activeTab)
   const version = useTraffic((s) => s.version)
   const siteStatus = useSites((s) => s.status)

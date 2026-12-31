@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { discardFailedDrafts, flushDrafts, useSaveStatus } from '@/lib/drafts'
 import { hasScope } from '@shared/scope'
 import { activeTab, useUi } from '@/store'
@@ -5,7 +6,20 @@ import { useRules, activeRuleCount } from '@/rulesStore'
 import { useProxy } from '@/proxyStore'
 
 export function StatusBar() {
-  const { project, sessions, scope, tabs, browserShown, browserDetached, workspaceTab, openSettings, showWorkspace, toggleBrowser } = useUi()
+  const { project, sessions, scope, tabCount, browserShown, browserDetached, workspaceTab, openSettings, showWorkspace, toggleBrowser } = useUi(
+    useShallow((s) => ({
+      project: s.project,
+      sessions: s.sessions,
+      scope: s.scope,
+      tabCount: s.tabs.length,
+      browserShown: s.browserShown,
+      browserDetached: s.browserDetached,
+      workspaceTab: s.workspaceTab,
+      openSettings: s.openSettings,
+      showWorkspace: s.showWorkspace,
+      toggleBrowser: s.toggleBrowser
+    }))
+  )
   const status = useSaveStatus((s) => s.status)
   const tab = useUi(activeTab)
   const identity = sessions.find((s) => s.id === tab?.sessionId) ?? sessions[0]
@@ -61,7 +75,7 @@ export function StatusBar() {
         onClick={toggleBrowser}
         title="Toggle Embedded Browser pane (⌘B)"
       >
-        Browser: {tabs.length} tab{tabs.length === 1 ? '' : 's'} · {browserStatus}
+        Browser: {tabCount} tab{tabCount === 1 ? '' : 's'} · {browserStatus}
       </button>
       <span className="local-storage" role="status">
         {status === 'failed' ? (

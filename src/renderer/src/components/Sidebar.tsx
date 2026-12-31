@@ -1,5 +1,6 @@
 import { formatShortcut } from '@/lib/theme'
 import { useEffect, useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useUi, type SubViews, type WorkspaceTab } from '@/store'
 import { useTraffic } from '@/traffic'
 import { useReplay } from '@/replayStore'
@@ -12,7 +13,6 @@ import { useNotebook } from '@/notebookStore'
 import { useNotes } from '@/notesStore'
 import { useSites } from '@/sitesStore'
 import { changeProject } from '@/lib/snapshot'
-import { buildSites, siteOf } from '@shared/sites'
 import { Icon, Logo } from './Icon'
 import { useMenu, type MenuItem } from './Menu'
 
@@ -27,30 +27,34 @@ export function compactCount(n: number): string {
 
 const plural = (n: number, word: string) => `${compactCount(n)} ${word}${n === 1 ? '' : 's'}`
 
-/** Distinct sites + untriaged site count in the current project's captured traffic. */
+/** Distinct sites + untriaged site count in the current project's captured traffic (O(#sites), never scans 20k requests). */
 function useSiteStats(): { total: number; discovered: number } {
-  const version = useTraffic((s) => s.version)
-  const scope = useUi((s) => s.scope)
+  const sitesVersion = useTraffic((s) => s.sitesVersion)
   const status = useSites((s) => s.status)
   return useMemo(() => {
-    const sites = buildSites([...useTraffic.getState().map.values()], scope, status)
-    return { total: sites.length, discovered: sites.filter((s) => s.status === 'new').length }
+    const { siteCounts } = useTraffic.getState()
+    let discovered = 0
+    for (const host of siteCounts.keys()) {
+      if (!status[host]) discovered++
+    }
+    return { total: siteCounts.size, discovered }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, scope, status])
+  }, [sitesVersion, status])
 }
 
 function ProjectSwitcher({ collapsed }: { collapsed: boolean }) {
-  const { projects, project, projectStats, openDialog, openSettings, refreshProjectStats } = useUi()
-  const requests = useTraffic((s) => s.version && s.map.size)
-  const sites = useMemo(() => {
-    const hosts = new Set<string>()
-    for (const r of useTraffic.getState().map.values()) {
-      const h = siteOf(r.url)
-      if (h) hosts.add(h)
-    }
-    return hosts.size
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requests])
+  const { projects, project, projectStats, openDialog, openSettings, refreshProjectStats } = useUi(
+    useShallow((s) => ({
+      projects: s.projects,
+      project: s.project,
+      projectStats: s.projectStats,
+      openDialog: s.openDialog,
+      openSettings: s.openSettings,
+      refreshProjectStats: s.refreshProjectStats
+    }))
+  )
+  const requests = useTraffic((s) => (s.version >= 0 ? s.map.size : 0))
+  const sites = useTraffic((s) => (s.sitesVersion >= 0 ? s.siteCounts.size : 0))
   const menu = useMenu()
   const api = window.wirestoat
 
@@ -148,7 +152,21 @@ export function Sidebar() {
     browserDetached,
     sidebarCollapsed,
     toggleSidebar
-  } = useUi()
+  } = useUi(
+    useShallow((s) => ({
+      workspaceTab: s.workspaceTab,
+      subViews: s.subViews,
+      showWorkspace: s.showWorkspace,
+      openSettings: s.openSettings,
+      openDialog: s.openDialog,
+      sessions: s.sessions,
+      tabs: s.tabs,
+      browserShown: s.browserShown,
+      browserDetached: s.browserDetached,
+      sidebarCollapsed: s.sidebarCollapsed,
+      toggleSidebar: s.toggleSidebar
+    }))
+  )
   const requests = useTraffic((s) => s.version && s.map.size)
   const replays = useReplay((s) => s.items.length)
   const authzEnabled = useAuthz((s) => s.config.enabled)

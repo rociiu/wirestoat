@@ -1,10 +1,23 @@
 import { useLayoutEffect, useRef } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { formatShortcut } from '@/lib/theme'
 import { useUi } from '@/store'
 import { Icon } from './Icon'
 
 export function TabStrip() {
-  const { tabs, activeTabId, sessions, workspaceTab, browserDetached, toggleBrowser, toggleBrowserOnly, toggleBrowserDetached, showWorkspace } = useUi()
+  const { tabs, activeTabId, sessions, workspaceTab, browserDetached, toggleBrowser, toggleBrowserOnly, toggleBrowserDetached, showWorkspace } = useUi(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      sessions: s.sessions,
+      workspaceTab: s.workspaceTab,
+      browserDetached: s.browserDetached,
+      toggleBrowser: s.toggleBrowser,
+      toggleBrowserOnly: s.toggleBrowserOnly,
+      toggleBrowserDetached: s.toggleBrowserDetached,
+      showWorkspace: s.showWorkspace
+    }))
+  )
   const api = window.wirestoat
   const list = useRef<HTMLDivElement>(null)
   const browserOnly = workspaceTab === 'browser'

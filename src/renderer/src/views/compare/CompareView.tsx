@@ -217,14 +217,14 @@ const srcKey = (s: CompareSource | null) =>
 /** Everything that can be compared: replay attempts, Intruder results, then recent captured requests. */
 export function useAllSources(): Array<{ src: CompareSource; label: string }> {
   const items = useReplay((s) => s.items)
-  const intruderResults = useIntruder((s) => s.results)
+  const intruderVersion = useIntruder((s) => s.resultsVersion)
   const version = useTraffic((s) => s.version)
   return useMemo(() => {
     const out: Array<{ src: CompareSource; label: string }> = []
     for (const item of items)
       for (const a of item.attempts)
         if (a.response) out.push({ src: { kind: 'attempt', replayId: item.replay.id, attemptId: a.id }, label: `Repeater · ${item.replay.name} · Attempt ${a.number}${a.identity ? ` as ${a.identity.name}` : ''} (${a.response.status})` })
-    for (const r of intruderResults.slice(0, 200))
+    for (const r of useIntruder.getState().results.slice(0, 200))
       if (r.response) out.push({ src: { kind: 'intruder', resultId: r.id }, label: `Intruder #${r.index + 1} · ${r.payload || '∅'} (${r.response.status})` })
     const { map, order } = useTraffic.getState()
     for (const id of order.slice(-300).reverse()) {
@@ -233,7 +233,7 @@ export function useAllSources(): Array<{ src: CompareSource; label: string }> {
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, intruderResults, version])
+  }, [items, intruderVersion, version])
 }
 
 export { describeSource }
