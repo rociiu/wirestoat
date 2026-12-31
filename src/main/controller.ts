@@ -154,8 +154,15 @@ export class Controller {
   }
   private paused = new Map<
     string,
-    | { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined; proxyResolve?: undefined }
-    | { item: InterceptedRequest; cdpId?: undefined; cdpSession?: undefined; proxyResolve: (decision: ProxyRequestDecision | ProxyResponseDecision) => void }
+    | { item: InterceptedRequest; cdpId: string; cdpSession: string | undefined; bodyFetched?: boolean; proxyResolve?: undefined; cleanup?: undefined }
+    | {
+        item: InterceptedRequest
+        cdpId?: undefined
+        cdpSession?: undefined
+        bodyFetched?: undefined
+        proxyResolve: (decision: ProxyRequestDecision | ProxyResponseDecision) => void
+        cleanup?: () => void
+      }
   >()
   private forwarding = new Set<string>()
   /** Live background Auto-Authz state (entries persisted per project). */
@@ -318,9 +325,9 @@ export class Controller {
   /** Handle an incoming Local Proxy request through Intercept + live Match & Replace rules. */
   private onProxyRequest(
     original: ReplayRequestSnapshot,
-    meta: { resourceType: string; sessionId: string; projectId?: string }
+    meta: { resourceType: string; sessionId: string; projectId?: string; signal?: AbortSignal }
   ): Promise<ProxyRequestDecision> {
-    if (meta.projectId && meta.projectId !== this.workspace.project.id) {
+    if (meta.signal?.aborted || (meta.projectId && meta.projectId !== this.workspace.project.id)) {
       return Promise.resolve({ action: 'forward', request: original })
     }
     const hold =
@@ -351,7 +358,15 @@ export class Controller {
         request: original,
         pausedAt: Date.now()
       }
-      this.paused.set(item.id, { item, proxyResolve: resolve as (d: ProxyRequestDecision | ProxyResponseDecision) => void })
+      const onAbort = () => {
+        if (this.paused.delete(item.id)) {
+          this.broadcastIntercept()
+          resolve({ action: 'drop' })
+        }
+      }
+      meta.signal?.addEventListener('abort', onAbort, { once: true })
+      const cleanup = () => meta.signal?.removeEventListener('abort', onAbort)
+      this.paused.set(item.id, { item, proxyResolve: resolve as (d: ProxyRequestDecision | ProxyResponseDecision) => void, cleanup })
       this.broadcastIntercept()
     })
   }
@@ -385,9 +400,9 @@ export class Controller {
   private onProxyResponse(
     originalReq: ReplayRequestSnapshot,
     originalRes: InterceptResponseSnapshot,
-    meta: { resourceType: string; sessionId: string; projectId?: string }
+    meta: { resourceType: string; sessionId: string; projectId?: string; signal?: AbortSignal }
   ): Promise<ProxyResponseDecision> {
-    if (meta.projectId && meta.projectId !== this.workspace.project.id) {
+    if (meta.signal?.aborted || (meta.projectId && meta.projectId !== this.workspace.project.id)) {
       return Promise.resolve({ action: 'forward', response: originalRes, modified: false })
     }
     const hold =
@@ -419,7 +434,15 @@ export class Controller {
         response: originalRes,
         pausedAt: Date.now()
       }
-      this.paused.set(item.id, { item, proxyResolve: resolve as (d: ProxyRequestDecision | ProxyResponseDecision) => void })
+      const onAbort = () => {
+        if (this.paused.delete(item.id)) {
+          this.broadcastIntercept()
+          resolve({ action: 'drop' })
+        }
+      }
+      meta.signal?.addEventListener('abort', onAbort, { once: true })
+      const cleanup = () => meta.signal?.removeEventListener('abort', onAbort)
+      this.paused.set(item.id, { item, proxyResolve: resolve as (d: ProxyRequestDecision | ProxyResponseDecision) => void, cleanup })
       this.broadcastIntercept()
     })
   }
@@ -427,6 +450,7 @@ export class Controller {
   private releaseProxyPaused(): void {
     for (const p of this.paused.values()) {
       if (!p.proxyResolve) continue
+      p.cleanup?.()
       if (p.item.stage === 'response') {
         p.proxyResolve({ action: 'forward', response: p.item.response ?? { status: 200, statusText: 'OK', headers: [], body: '' }, modified: false })
       } else {
@@ -830,6 +854,7 @@ export class Controller {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private async onPausedResponse(tab: Pick<ManagedTab, 'id' | 'sessionId'>, capture: TabCapture, params: any, cdpSession: string | undefined, original: ReplayRequestSnapshot): Promise<void> {
+    const projectId = this.workspace.project.id
     if (params.responseErrorReason) {
       await capture.continueResponse(params.requestId, cdpSession).catch(() => {})
       return
@@ -907,8 +932,18 @@ export class Controller {
     }
 
     const responseSnap: InterceptResponseSnapshot = { status, statusText, headers, body, base64Encoded }
-    if (!hold) {
-      const { response: next, changed } = applyResponseRules(original, responseSnap, matchingRespRules, { env: this.env() })
+
+    // Re-check capture ownership, active project, and intercept enabled state after the async body fetch
+    // so disabling Intercept or switching tabs/projects mid-fetch never strands a paused response.
+    if (this.captures.get(tab.id) !== capture || this.workspace.project.id !== projectId) {
+      await capture.continueResponse(params.requestId, cdpSession).catch(() => {})
+      return
+    }
+    const stillHold = hold && this.intercept.enabled && (this.intercept.stage === 'response' || this.intercept.stage === 'both')
+    if (!stillHold) {
+      const { response: next, changed } = matchingRespRules.length
+        ? applyResponseRules(original, responseSnap, matchingRespRules, { env: this.env() })
+        : { response: responseSnap, changed: false }
       try {
         if (changed && bodyFetched) await capture.fulfillPaused(params.requestId, cdpSession, fulfillParams(next))
         else if (changed) {
@@ -934,7 +969,7 @@ export class Controller {
       response: responseSnap,
       pausedAt: Date.now()
     }
-    this.paused.set(item.id, { item, cdpId: params.requestId, cdpSession })
+    this.paused.set(item.id, { item, cdpId: params.requestId, cdpSession, bodyFetched })
     this.broadcastIntercept()
   }
 
@@ -988,6 +1023,7 @@ export class Controller {
     // Local Proxy intercepted item: resolve its awaiting promise directly (applying live rules too).
     if (p.proxyResolve) {
       this.paused.delete(id)
+      p.cleanup?.()
       if (p.item.stage === 'response') {
         const origRes = p.item.response ?? { status: 200, statusText: 'OK', headers: [], body: '' }
         const baseRes = editedResponse ? checkResponseSnapshot(editedResponse) : origRes
@@ -1013,10 +1049,20 @@ export class Controller {
       const baseRes = editedResponse ? checkResponseSnapshot(editedResponse) : origRes
       const { response: prepared } = applyResponseRules(p.item.request, baseRes, liveRules(this.rules()), { env: this.env() })
       const changed = responseChanged(origRes, prepared)
+      const bodyChanged = prepared.body !== origRes.body || !!prepared.base64Encoded !== !!origRes.base64Encoded
       this.forwarding.add(id)
       try {
-        if (changed) await capture.fulfillPaused(p.cdpId, p.cdpSession, fulfillParams(prepared))
-        else await capture.continueResponse(p.cdpId, p.cdpSession)
+        if (changed && (bodyChanged || p.bodyFetched !== false)) {
+          await capture.fulfillPaused(p.cdpId, p.cdpSession, fulfillParams(prepared))
+        } else if (changed) {
+          await capture.continueResponse(p.cdpId, p.cdpSession, {
+            responseCode: prepared.status,
+            ...(prepared.statusText ? { responsePhrase: prepared.statusText } : {}),
+            responseHeaders: prepared.headers.map(([name, value]) => ({ name, value }))
+          })
+        } else {
+          await capture.continueResponse(p.cdpId, p.cdpSession)
+        }
         this.paused.delete(id)
       } catch (error) {
         if (isTerminalCdpError(error)) {
@@ -1057,6 +1103,7 @@ export class Controller {
 
     if (p.proxyResolve) {
       this.paused.delete(id)
+      p.cleanup?.()
       if (clean && p.item.stage === 'request') p.proxyResolve({ action: 'mock', response: clean })
       else if (clean && p.item.stage === 'response') p.proxyResolve({ action: 'forward', response: clean, modified: true })
       else p.proxyResolve({ action: 'drop' })
@@ -2776,16 +2823,16 @@ export class Controller {
         .some((part) => !(part.startsWith(MARKER) && part.endsWith(MARKER) && part.length >= 2) && /\{\{\s*oast\s*\}\}/.test(part))
     // Resolve {{env}} in the static template parts ONCE before splicing payloads, so SSTI payloads like
     // {{config}} or {{token}} are never treated as env variables or leaking secrets.
-    let templateError: string | null = null
+    let baseTemplateError: string | null = null
     let resolvedTemplate = config.rawTemplate
-    if (!templateUsesOast) {
+    if (!templateUsesOast && !config.preRequestSequenceId) {
       const missing = new Set<string>()
       const parts = config.rawTemplate.split(/(§[^§]*§)/g)
       resolvedTemplate = parts
         .map((part) => (part.startsWith(MARKER) && part.endsWith(MARKER) && part.length >= 2 ? part : substitute(part, envMap, missing)))
         .join('')
       if (missing.size) {
-        templateError = `Undefined variable${missing.size > 1 ? 's' : ''}: ${[...missing].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`
+        baseTemplateError = `Undefined variable${missing.size > 1 ? 's' : ''}: ${[...missing].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`
       }
     }
     const concurrency = Math.max(1, Math.min(MAX_CONCURRENCY, Math.round(Number(config.concurrency) || 1)))
@@ -2795,62 +2842,70 @@ export class Controller {
     const executeOne = async (i: number): Promise<IntruderResult | null> => {
       if (isCancelled()) return null
       const job = jobs[i]
-      const processedValues = job.values.map((v, pIdx) => {
-        const activePos = job.position === undefined || job.position === pIdx
-        if (!activePos) {
-          const missingSpan = new Set<string>()
-          const sub = substitute(v, envMap, missingSpan)
-          if (missingSpan.size && !templateError) {
-            templateError = `Undefined variable${missingSpan.size > 1 ? 's' : ''}: ${[...missingSpan].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`
-          }
-          return sub
-        }
-        const chain = config.mode === 'sniper' ? config.processors?.[0] : config.processors?.[pIdx]
-        return chain?.length ? applyPayloadProcessors(v, chain) : v
-      })
-      const wireValues = processedValues.map((v, pIdx) => {
-        const activePos = job.position === undefined || job.position === pIdx
-        return activePos && config.encode ? encodeURIComponent(v) : v
-      })
-      const payload = jobLabel(processedValues, job.position)
       const sentAt = Date.now()
+      let processedValues = job.values
+      let payload = jobLabel(job.values, job.position)
       let result: IntruderResult
       try {
         let activeEnv = env
+        let activeEnvMap = envMap
         let activeTemplate = resolvedTemplate
+        let jobTemplateError: string | null = baseTemplateError
+        const inactiveUsesOast =
+          !!this.oastConfig().baseDomain &&
+          job.values.some((v, pIdx) => job.position !== undefined && job.position !== pIdx && /\{\{\s*oast\s*\}\}/.test(v))
+
         if (config.preRequestSequenceId && this.intruderRun) {
           await this.runRefreshSequence(projectId, config.preRequestSequenceId, this.intruderRun.abort.signal)
           if (isCancelled()) return null
           activeEnv = structuredClone(this.env())
-          const freshMap = new Map(activeEnv.filter((v) => v.enabled && v.name).map((v) => [v.name, v.value]))
-          if (!freshMap.has('oast') && templateUsesOast) {
+          activeEnvMap = new Map(activeEnv.filter((v) => v.enabled && v.name).map((v) => [v.name, v.value]))
+          if (!activeEnvMap.has('oast') && (templateUsesOast || inactiveUsesOast)) {
             const rec = await this.generateOastPayload(`Intruder #${i + 1}`, config.baseUrl)
-            freshMap.set('oast', rec.payload)
+            if (isCancelled()) return null
+            activeEnvMap.set('oast', rec.payload)
             activeEnv = [...activeEnv, { name: 'oast', value: rec.payload, enabled: true }]
           }
           const missingFresh = new Set<string>()
           activeTemplate = config.rawTemplate
             .split(/(§[^§]*§)/g)
-            .map((part) => (part.startsWith(MARKER) && part.endsWith(MARKER) && part.length >= 2 ? part : substitute(part, freshMap, missingFresh)))
+            .map((part) => (part.startsWith(MARKER) && part.endsWith(MARKER) && part.length >= 2 ? part : substitute(part, activeEnvMap, missingFresh)))
             .join('')
-          if (missingFresh.size) {
-            throw new Error(`Undefined variable${missingFresh.size > 1 ? 's' : ''}: ${[...missingFresh].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
-          }
-        } else if (templateUsesOast) {
+          jobTemplateError = missingFresh.size
+            ? `Undefined variable${missingFresh.size > 1 ? 's' : ''}: ${[...missingFresh].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`
+            : null
+        } else if (templateUsesOast || (!envMap.has('oast') && inactiveUsesOast)) {
           const rec = await this.generateOastPayload(`Intruder #${i + 1}`, config.baseUrl)
-          const perReqMap = new Map(envMap)
-          perReqMap.set('oast', rec.payload)
+          if (isCancelled()) return null
+          activeEnvMap = new Map(envMap)
+          activeEnvMap.set('oast', rec.payload)
           activeEnv = [...env, { name: 'oast', value: rec.payload, enabled: true }]
           const missingPerReq = new Set<string>()
           activeTemplate = config.rawTemplate
             .split(/(§[^§]*§)/g)
-            .map((part) => (part.startsWith(MARKER) && part.endsWith(MARKER) && part.length >= 2 ? part : substitute(part, perReqMap, missingPerReq)))
+            .map((part) => (part.startsWith(MARKER) && part.endsWith(MARKER) && part.length >= 2 ? part : substitute(part, activeEnvMap, missingPerReq)))
             .join('')
-          if (missingPerReq.size) {
-            throw new Error(`Undefined variable${missingPerReq.size > 1 ? 's' : ''}: ${[...missingPerReq].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
-          }
-        } else if (templateError) {
-          throw new Error(templateError)
+          jobTemplateError = missingPerReq.size
+            ? `Undefined variable${missingPerReq.size > 1 ? 's' : ''}: ${[...missingPerReq].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`
+            : null
+        }
+
+        const missingSpan = new Set<string>()
+        processedValues = job.values.map((v, pIdx) => {
+          const activePos = job.position === undefined || job.position === pIdx
+          if (!activePos) return substitute(v, activeEnvMap, missingSpan)
+          const chain = config.mode === 'sniper' ? config.processors?.[0] : config.processors?.[pIdx]
+          return chain?.length ? applyPayloadProcessors(v, chain) : v
+        })
+        const wireValues = processedValues.map((v, pIdx) => {
+          const activePos = job.position === undefined || job.position === pIdx
+          return activePos && config.encode ? encodeURIComponent(v) : v
+        })
+        payload = jobLabel(processedValues, job.position)
+
+        if (jobTemplateError) throw new Error(jobTemplateError)
+        if (missingSpan.size) {
+          throw new Error(`Undefined variable${missingSpan.size > 1 ? 's' : ''}: ${[...missingSpan].map((n) => `{{${n}}}`).join(', ')}. Define it in Settings → Environment.`)
         }
         const parsedReq = parseRawRequest(applyPayloads(activeTemplate, wireValues, false), config.baseUrl)
         const request = applyRules(parsedReq, rules, { env: activeEnv, strictVars: true }).request

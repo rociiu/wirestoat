@@ -206,13 +206,13 @@ export interface LocalProxyDeps {
   clientTls?: () => ClientTlsCredentials | undefined
   interceptRequest?: (
     req: ReplayRequestSnapshot,
-    meta: { resourceType: string; sessionId: string; projectId?: string }
+    meta: { resourceType: string; sessionId: string; projectId?: string; signal?: AbortSignal }
   ) => Promise<ProxyRequestDecision>
   wantsResponseHook?: (req: ReplayRequestSnapshot, resourceType: string) => boolean
   interceptResponse?: (
     req: ReplayRequestSnapshot,
     res: InterceptResponseSnapshot,
-    meta: { resourceType: string; sessionId: string; projectId?: string }
+    meta: { resourceType: string; sessionId: string; projectId?: string; signal?: AbortSignal }
   ) => Promise<ProxyResponseDecision>
   onRequest: (req: NetworkRequest, body?: BodyResult, projectId?: string) => void
   onWsFrame?: (frame: WsFrame, projectId?: string) => void
@@ -521,11 +521,17 @@ export class LocalProxyServer {
     let effReqBuf = reqBufInitial
 
     if (this.deps.interceptRequest) {
+      const reqAbort = new AbortController()
+      const onClientClose = () => reqAbort.abort()
+      if (clientRes.destroyed) reqAbort.abort()
+      else clientRes.once('close', onClientClose)
       let decision: ProxyRequestDecision
       try {
-        decision = await this.deps.interceptRequest(effReq, { resourceType: reqTypeGuess, sessionId, projectId })
+        decision = await this.deps.interceptRequest(effReq, { resourceType: reqTypeGuess, sessionId, projectId, signal: reqAbort.signal })
       } catch {
         decision = { action: 'forward', request: effReq }
+      } finally {
+        clientRes.off('close', onClientClose)
       }
       if (clientRes.destroyed) return
       if (decision.action === 'drop') {
@@ -744,11 +750,22 @@ export class LocalProxyServer {
                   body: finalBodyText,
                   base64Encoded: finalBase64
                 }
+                const resAbort = new AbortController()
+                const onClientClose = () => resAbort.abort()
+                if (clientRes.destroyed) resAbort.abort()
+                else clientRes.once('close', onClientClose)
                 let resDec: ProxyResponseDecision
                 try {
-                  resDec = await this.deps.interceptResponse(effReq, snap, { resourceType: inferResourceType(mimeType, acceptHdr), sessionId, projectId })
+                  resDec = await this.deps.interceptResponse(effReq, snap, {
+                    resourceType: inferResourceType(mimeType, acceptHdr),
+                    sessionId,
+                    projectId,
+                    signal: resAbort.signal
+                  })
                 } catch {
                   resDec = { action: 'forward', response: snap, modified: false }
+                } finally {
+                  clientRes.off('close', onClientClose)
                 }
                 if (clientRes.destroyed) return
                 if (resDec.action === 'drop') {
