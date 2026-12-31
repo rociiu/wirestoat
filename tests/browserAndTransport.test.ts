@@ -19,7 +19,7 @@ import { WirestoatDb } from '../src/main/db/database'
 import { loadClientTlsFromSettings } from '../src/main/replay/httpClient'
 import { TabManager } from '../src/main/browser/tabManager'
 import { hardenSessionPermissions, isAllowedPageNavigation, isAllowedShellRequestUrl, resolveDevRendererUrl, unprepareSession } from '../src/main/browser/security'
-import { Controller } from '../src/main/controller'
+import { Controller, sanitizeDownloadFilename } from '../src/main/controller'
 import { CH } from '../src/shared/ipc'
 
 describe('Step 8: Browser usability, User-Agent override, and mTLS transport', () => {
@@ -270,5 +270,14 @@ describe('Step 8: Browser usability, User-Agent override, and mTLS transport', (
     expect(checkHandler(unfocusedWc, 'fullscreen', 'https://a.test', { isMainFrame: true })).toBe(false)
     expect(checkHandler(focusedWc, 'fullscreen', 'https://a.test', { isMainFrame: false })).toBe(false)
     expect(() => unprepareSession('persist:wirestoat-test')).not.toThrow()
+  })
+
+  it('sanitizes dangerous download filenames against traversal and control characters', () => {
+    expect(sanitizeDownloadFilename('..')).toBe('download')
+    expect(sanitizeDownloadFilename('.')).toBe('download')
+    expect(sanitizeDownloadFilename('../../../etc/passwd')).toBe('passwd')
+    expect(sanitizeDownloadFilename('..\\..\\evil.exe')).toBe('evil.exe')
+    expect(sanitizeDownloadFilename('report\x00\r\n.pdf')).toBe('report.pdf')
+    expect(sanitizeDownloadFilename('...hidden')).toBe('hidden')
   })
 })

@@ -185,8 +185,10 @@ export class Controller {
   private domMonitorTabs = new Set<string>()
   /** Pending HTTP Basic/Digest/Proxy auth prompts awaiting user response. */
   private pendingAuth = new Map<string, { tabId: string; callback: (username?: string, password?: string) => void }>()
-  /** Partitions that already have download and cert-verify hooks attached. */
-  private hookedPartitions = new Set<string>()
+  /** Partitions that already have download and cert-verify hooks attached, mapped to their cleanup callback. */
+  private hookedPartitions = new Map<string, () => void>()
+  /** Resolves once the latest session proxy & hook configuration has finished applying. */
+  private proxyReady: Promise<void> = Promise.resolve()
 
   constructor(
     readonly db: WirestoatDb,
@@ -261,7 +263,12 @@ export class Controller {
       changed: (state) => this.send(CH.tabs, state),
       sendToDecoder: (text) => this.send(CH.decoder, text)
     })
-    void this.syncSessionProxies()
+    this.proxyReady = this.syncSessionProxies()
+  }
+
+  /** Wait until all current sessions have finished applying proxy settings and hooks. */
+  waitForSessionProxies(): Promise<void> {
+    return this.proxyReady
   }
 
   // ---- messaging to the (trusted) UI --------------------------------------
@@ -659,7 +666,8 @@ export class Controller {
         : settings
     const saved = this.db.setNetworkSettings(this.workspace.project.id, sanitizedInput)
     this.db?.pruneResponseBodies?.(this.workspace.project.id, saved.bodyCacheMaxMb)
-    await this.syncSessionProxies()
+    this.proxyReady = this.syncSessionProxies()
+    await this.proxyReady
     return saved
   }
 
@@ -687,17 +695,18 @@ export class Controller {
       })
     }
     if (this.hookedPartitions.has(partition)) return
-    this.hookedPartitions.add(partition)
+    let removeDownload: (() => void) | undefined
     if (typeof ses.on === 'function') {
-      ses.on('will-download', (_event, item) => {
-        const filename = basename(item.getFilename() || 'download')
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const onDownload = (_event: any, item: any) => {
+        const filename = sanitizeDownloadFilename(item.getFilename() || 'download')
         try {
           const downloadsDir = app.getPath('downloads')
           item.setSaveDialogOptions({ title: 'Save downloaded file', defaultPath: join(downloadsDir, filename) })
         } catch {
           /* default save dialog */
         }
-        item.once('done', (_e, state) => {
+        item.once('done', (_e: unknown, state: string) => {
           if (state === 'completed') {
             const savedPath = item.getSavePath()
             this.send(CH.notice, { message: `Downloaded ${filename}${savedPath ? ` → ${savedPath}` : ''}`, tone: 'success' })
@@ -705,7 +714,28 @@ export class Controller {
             this.send(CH.notice, { message: `Download interrupted: ${filename}`, tone: 'warning' })
           }
         })
-      })
+      }
+      ses.on('will-download', onDownload)
+      removeDownload = () => {
+        if (typeof ses.removeListener === 'function') ses.removeListener('will-download', onDownload)
+        else if (typeof ses.off === 'function') ses.off('will-download', onDownload)
+      }
+    }
+    this.hookedPartitions.set(partition, () => {
+      removeDownload?.()
+      if (typeof ses.setCertificateVerifyProc === 'function') ses.setCertificateVerifyProc(null)
+    })
+  }
+
+  private unhookPartition(partition: string): void {
+    const cleanup = this.hookedPartitions.get(partition)
+    if (cleanup) {
+      this.hookedPartitions.delete(partition)
+      try {
+        cleanup()
+      } catch {
+        /* ignore during teardown */
+      }
     }
   }
 
@@ -1197,7 +1227,7 @@ export class Controller {
 
   createSession(name: string, ephemeral: boolean): BrowserSession {
     const s = this.workspace.addSession(name, ephemeral)
-    void this.syncSessionProxies()
+    this.proxyReady = this.syncSessionProxies()
     return s
   }
 
@@ -1302,7 +1332,7 @@ export class Controller {
     const partition = partitionFor(session)
     const ses = electronSession.fromPartition(partition)
     await Promise.allSettled([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()])
-    this.hookedPartitions.delete(partition)
+    this.unhookPartition(partition)
     unprepareSession(partition)
     return this.workspace.sessions
   }
@@ -1377,7 +1407,7 @@ export class Controller {
       await Promise.allSettled(
         sessions.flatMap((s) => {
           const partition = partitionFor(s)
-          this.hookedPartitions.delete(partition)
+          this.unhookPartition(partition)
           unprepareSession(partition)
           const ses = electronSession.fromPartition(partition)
           return [ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()]
@@ -1448,7 +1478,7 @@ export class Controller {
       this.syncOastPoller?.()
       this.broadcastOast?.()
     }
-    void this.syncSessionProxies()
+    this.proxyReady = this.syncSessionProxies()
     this.ensureTab()
     return this.snapshot()
   }
@@ -3641,8 +3671,17 @@ export class Controller {
     this.traffic.flushNow()
     this.ws.flushNow()
     this.tabs.closeAll()
+    for (const partition of [...this.hookedPartitions.keys()]) this.unhookPartition(partition)
     this.db.close()
   }
+}
+
+/** Strip path separators, traversal segments (`.` / `..`), and control chars from a browser download filename. */
+export function sanitizeDownloadFilename(raw: string): string {
+  const normalized = String(raw ?? '').replace(/\\/g, '/').replace(/[\x00-\x1f\x7f]/g, '')
+  const base = basename(normalized).replace(/^\.+/, '').trim()
+  if (!base || base === '.' || base === '..') return 'download'
+  return base.slice(0, 200)
 }
 
 /** Requests restored from disk belong to a previous run: nothing about them is still in flight. */

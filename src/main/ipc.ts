@@ -69,7 +69,11 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
     'project.export': () => c.exportProject(),
     'project.import': () => c.importProject(),
 
-    'session.create': (name, ephemeral) => c.createSession(assertString(name, 'name'), !!ephemeral),
+    'session.create': async (name, ephemeral) => {
+      const s = c.createSession(assertString(name, 'name'), !!ephemeral)
+      await c.waitForSessionProxies()
+      return s
+    },
     'session.rename': (id, name) => c.renameSession(assertString(id, 'id'), assertString(name, 'name')),
     'session.clear': (id) => c.clearSession(assertString(id, 'id')),
     'session.remove': (id) => c.removeSession(assertString(id, 'id')),
@@ -78,11 +82,12 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
     'scope.update': (rule) => c.updateScope(assertScopeRule(rule)),
     'scope.remove': (id) => c.removeScope(assertString(id, 'id')),
 
-    'tab.create': (opts) => {
+    'tab.create': async (opts) => {
       if (opts !== undefined && opts !== null && typeof opts !== 'object') throw new Error('opts must be an object')
       const o = (opts ?? {}) as { sessionId?: unknown; url?: unknown }
       const sid = o.sessionId === undefined ? undefined : assertString(o.sessionId, 'sessionId')
       const url = o.url === undefined ? undefined : assertString(o.url, 'url')
+      await c.waitForSessionProxies()
       return c.newTab(sid, url)
     },
     'tab.close': (id) => {
@@ -90,7 +95,10 @@ export function registerIpc(ui: BrowserWindow, c: Controller): void {
       c.ensureTab()
     },
     'tab.activate': (id) => c.tabs.activate(assertString(id, 'id')),
-    'tab.navigate': (id, input) => c.tabs.navigate(assertString(id, 'id'), assertString(input, 'input')),
+    'tab.navigate': async (id, input) => {
+      await c.waitForSessionProxies()
+      c.tabs.navigate(assertString(id, 'id'), assertString(input, 'input'))
+    },
     'tab.back': (id) => c.tabs.back(assertString(id, 'id')),
     'tab.forward': (id) => c.tabs.forward(assertString(id, 'id')),
     'tab.reload': (id) => c.tabs.reload(assertString(id, 'id')),
