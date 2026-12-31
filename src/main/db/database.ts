@@ -285,27 +285,36 @@ export class WirestoatDb {
     return seq
   }
 
-  updateSequence(id: string, patch: { name?: string; steps?: SequenceStep[]; options?: SequenceOptions }): Sequence | undefined {
+  updateSequence(
+    id: string,
+    patch: { name?: string; steps?: SequenceStep[]; options?: SequenceOptions },
+    projectId?: string
+  ): Sequence | undefined {
     const seq = this.getSequence(id)
-    if (!seq) return undefined
+    if (!seq || (projectId && seq.projectId !== projectId)) return undefined
     const nextOpts: SequenceOptions | undefined =
       patch.options !== undefined
         ? { cookieJar: patch.options.cookieJar !== false, followRedirects: patch.options.followRedirects === true }
         : seq.options
     const next: Sequence = {
       ...seq,
-      name: patch.name !== undefined ? patch.name.trim() || seq.name : seq.name,
+      name: typeof patch.name === 'string' ? patch.name.trim() || seq.name : seq.name,
       steps: patch.steps !== undefined ? sanitizeSteps(patch.steps) : seq.steps,
       options: nextOpts,
       updatedAt: Date.now()
     }
-    this.run('UPDATE sequences SET name = ?, steps = ?, options = ?, updated_at = ? WHERE id = ?', next.name, JSON.stringify(next.steps), nextOpts ? JSON.stringify(nextOpts) : null, next.updatedAt, id)
+    this.run('UPDATE sequences SET name = ?, steps = ?, options = ?, updated_at = ? WHERE id = ? AND project_id = ?', next.name, JSON.stringify(next.steps), nextOpts ? JSON.stringify(nextOpts) : null, next.updatedAt, id, seq.projectId)
     return next
   }
 
-  removeSequence(id: string): void {
-    this.run('DELETE FROM sequences WHERE id = ?', id)
-    this.run('DELETE FROM sequence_runs WHERE sequence_id = ?', id)
+  removeSequence(id: string, projectId?: string): void {
+    if (projectId) {
+      this.run('DELETE FROM sequences WHERE id = ? AND project_id = ?', id, projectId)
+      this.run('DELETE FROM sequence_runs WHERE sequence_id = ? AND project_id = ?', id, projectId)
+    } else {
+      this.run('DELETE FROM sequences WHERE id = ?', id)
+      this.run('DELETE FROM sequence_runs WHERE sequence_id = ?', id)
+    }
   }
 
   listSequenceRuns(projectId: string, sequenceId?: string): SequenceRunRecord[] {
@@ -340,8 +349,9 @@ export class WirestoatDb {
     return { ...rec, results: cappedResults, createdAt }
   }
 
-  removeSequenceRun(id: string): void {
-    this.run('DELETE FROM sequence_runs WHERE id = ?', id)
+  removeSequenceRun(id: string, projectId?: string): void {
+    if (projectId) this.run('DELETE FROM sequence_runs WHERE id = ? AND project_id = ?', id, projectId)
+    else this.run('DELETE FROM sequence_runs WHERE id = ?', id)
   }
 
   // ---- persisted WebSocket frames -------------------------------------------
@@ -533,8 +543,10 @@ export class WirestoatDb {
     )
   }
 
-  getIntruderRun(id: string): IntruderRun | undefined {
-    const row = this.all('SELECT * FROM intruder_runs WHERE id = ?', id)[0]
+  getIntruderRun(id: string, projectId?: string): IntruderRun | undefined {
+    const row = projectId
+      ? this.all('SELECT * FROM intruder_runs WHERE id = ? AND project_id = ?', id, projectId)[0]
+      : this.all('SELECT * FROM intruder_runs WHERE id = ?', id)[0]
     if (!row) return undefined
     return {
       id: row.id as string,
@@ -565,8 +577,9 @@ export class WirestoatDb {
     return { ...run, results: cappedResults, createdAt }
   }
 
-  removeIntruderRun(id: string): void {
-    this.run('DELETE FROM intruder_runs WHERE id = ?', id)
+  removeIntruderRun(id: string, projectId?: string): void {
+    if (projectId) this.run('DELETE FROM intruder_runs WHERE id = ? AND project_id = ?', id, projectId)
+    else this.run('DELETE FROM intruder_runs WHERE id = ?', id)
   }
 
   // ---- site triage (stored in meta; no schema change) -----------------------
@@ -751,16 +764,20 @@ export class WirestoatDb {
     return session
   }
 
-  renameSession(id: string, name: string): BrowserSession | undefined {
+  renameSession(id: string, name: string, projectId?: string): BrowserSession | undefined {
     const clean = name.trim()
     if (!clean) return undefined
-    this.run('UPDATE sessions SET name = ? WHERE id = ?', clean.slice(0, 80), id)
-    const row = this.all('SELECT * FROM sessions WHERE id = ?', id)[0]
+    if (projectId) this.run('UPDATE sessions SET name = ? WHERE id = ? AND project_id = ?', clean.slice(0, 80), id, projectId)
+    else this.run('UPDATE sessions SET name = ? WHERE id = ?', clean.slice(0, 80), id)
+    const row = projectId
+      ? this.all('SELECT * FROM sessions WHERE id = ? AND project_id = ?', id, projectId)[0]
+      : this.all('SELECT * FROM sessions WHERE id = ?', id)[0]
     return row ? toSession(row) : undefined
   }
 
-  removeSession(id: string): void {
-    this.run('DELETE FROM sessions WHERE id = ?', id)
+  removeSession(id: string, projectId?: string): void {
+    if (projectId) this.run('DELETE FROM sessions WHERE id = ? AND project_id = ?', id, projectId)
+    else this.run('DELETE FROM sessions WHERE id = ?', id)
   }
 
   // ---- scope --------------------------------------------------------------
@@ -781,12 +798,17 @@ export class WirestoatDb {
     return rule
   }
 
-  updateScopeRule(rule: ScopeRule): void {
-    this.run('UPDATE scope_rules SET pattern = ?, kind = ?, enabled = ? WHERE id = ?', rule.pattern, rule.kind, rule.enabled ? 1 : 0, rule.id)
+  updateScopeRule(rule: ScopeRule, projectId?: string): void {
+    if (projectId) {
+      this.run('UPDATE scope_rules SET pattern = ?, kind = ?, enabled = ? WHERE id = ? AND project_id = ?', rule.pattern, rule.kind, rule.enabled ? 1 : 0, rule.id, projectId)
+    } else {
+      this.run('UPDATE scope_rules SET pattern = ?, kind = ?, enabled = ? WHERE id = ?', rule.pattern, rule.kind, rule.enabled ? 1 : 0, rule.id)
+    }
   }
 
-  removeScopeRule(id: string): void {
-    this.run('DELETE FROM scope_rules WHERE id = ?', id)
+  removeScopeRule(id: string, projectId?: string): void {
+    if (projectId) this.run('DELETE FROM scope_rules WHERE id = ? AND project_id = ?', id, projectId)
+    else this.run('DELETE FROM scope_rules WHERE id = ?', id)
   }
 
   // ---- captured requests (metadata only, never response bodies) ----------
@@ -951,13 +973,20 @@ export class WirestoatDb {
     return replay
   }
 
-  updateReplay(id: string, patch: { name?: string; request?: ReplayRequestSnapshot }): void {
-    if (patch.name !== undefined) this.run('UPDATE replay_requests SET name = ?, updated_at = ? WHERE id = ?', patch.name, Date.now(), id)
-    if (patch.request !== undefined) this.run('UPDATE replay_requests SET request = ?, updated_at = ? WHERE id = ?', JSON.stringify(patch.request), Date.now(), id)
+  updateReplay(id: string, patch: { name?: string; request?: ReplayRequestSnapshot }, projectId?: string): void {
+    if (typeof patch.name === 'string') {
+      if (projectId) this.run('UPDATE replay_requests SET name = ?, updated_at = ? WHERE id = ? AND project_id = ?', patch.name, Date.now(), id, projectId)
+      else this.run('UPDATE replay_requests SET name = ?, updated_at = ? WHERE id = ?', patch.name, Date.now(), id)
+    }
+    if (patch.request !== undefined) {
+      if (projectId) this.run('UPDATE replay_requests SET request = ?, updated_at = ? WHERE id = ? AND project_id = ?', JSON.stringify(patch.request), Date.now(), id, projectId)
+      else this.run('UPDATE replay_requests SET request = ?, updated_at = ? WHERE id = ?', JSON.stringify(patch.request), Date.now(), id)
+    }
   }
 
-  removeReplay(id: string): void {
-    this.run('DELETE FROM replay_requests WHERE id = ?', id)
+  removeReplay(id: string, projectId?: string): void {
+    if (projectId) this.run('DELETE FROM replay_requests WHERE id = ? AND project_id = ?', id, projectId)
+    else this.run('DELETE FROM replay_requests WHERE id = ?', id)
   }
 
   /** Appends an attempt, assigning the next per-replay sequence number. Bodies are capped. */
@@ -1007,8 +1036,15 @@ export class WirestoatDb {
     return raw ? JSON.parse(raw as string) as ReplayResponseSnapshot : undefined
   }
 
-  listAttempts(replayId: string): ReplayAttempt[] {
-    return this.all('SELECT * FROM replay_attempts WHERE replay_id = ? ORDER BY number', replayId).map((r) => ({
+  listAttempts(replayId: string, projectId?: string): ReplayAttempt[] {
+    const rows = projectId
+      ? this.all(
+          'SELECT a.* FROM replay_attempts a JOIN replay_requests r ON r.id = a.replay_id WHERE a.replay_id = ? AND r.project_id = ? ORDER BY a.number',
+          replayId,
+          projectId
+        )
+      : this.all('SELECT * FROM replay_attempts WHERE replay_id = ? ORDER BY number', replayId)
+    return rows.map((r) => ({
       id: r.id as string,
       replayId: r.replay_id as string,
       number: r.number as number,
@@ -1100,10 +1136,11 @@ export class WirestoatDb {
       Omit<Pick<Finding, 'title' | 'status' | 'severity' | 'cvssScore' | 'cvssVector' | 'cwe' | 'asset' | 'steps' | 'impact' | 'remediation' | 'notes' | 'tags'>, 'severity'> & {
         severity?: FindingSeverity | null
       }
-    >
+    >,
+    projectId?: string
   ): Finding | undefined {
     const f = this.getFinding(id)
-    if (!f) return undefined
+    if (!f || (projectId && f.projectId !== projectId)) return undefined
     const severity: FindingSeverity | undefined =
       'severity' in patch
         ? patch.severity && (FINDING_SEVERITIES as readonly string[]).includes(patch.severity)
@@ -1112,18 +1149,23 @@ export class WirestoatDb {
         : f.severity
     const next: Finding = {
       ...f,
-      title: patch.title !== undefined ? patch.title.trim() || f.title : f.title,
+      title: typeof patch.title === 'string' ? patch.title.trim() || f.title : f.title,
       status: patch.status && (FINDING_STATUSES as readonly string[]).includes(patch.status) ? patch.status : f.status,
       severity,
-      cvssScore: patch.cvssScore !== undefined ? patch.cvssScore : f.cvssScore,
-      cvssVector: patch.cvssVector !== undefined ? patch.cvssVector : f.cvssVector,
-      cwe: patch.cwe !== undefined ? patch.cwe : f.cwe,
-      asset: patch.asset !== undefined ? patch.asset : f.asset,
-      steps: patch.steps !== undefined ? patch.steps : f.steps,
-      impact: patch.impact !== undefined ? patch.impact : f.impact,
-      remediation: patch.remediation !== undefined ? patch.remediation : f.remediation,
-      notes: patch.notes ?? f.notes,
-      tags: patch.tags ? [...new Set(patch.tags.map((t) => t.trim()).filter(Boolean))] : f.tags,
+      cvssScore:
+        patch.cvssScore !== undefined
+          ? typeof patch.cvssScore === 'number' && Number.isFinite(patch.cvssScore) && patch.cvssScore >= 0 && patch.cvssScore <= 10
+            ? patch.cvssScore
+            : undefined
+          : f.cvssScore,
+      cvssVector: typeof patch.cvssVector === 'string' ? patch.cvssVector : patch.cvssVector === undefined ? f.cvssVector : undefined,
+      cwe: typeof patch.cwe === 'string' ? patch.cwe : patch.cwe === undefined ? f.cwe : undefined,
+      asset: typeof patch.asset === 'string' ? patch.asset : patch.asset === undefined ? f.asset : undefined,
+      steps: typeof patch.steps === 'string' ? patch.steps : patch.steps === undefined ? f.steps : undefined,
+      impact: typeof patch.impact === 'string' ? patch.impact : patch.impact === undefined ? f.impact : undefined,
+      remediation: typeof patch.remediation === 'string' ? patch.remediation : patch.remediation === undefined ? f.remediation : undefined,
+      notes: typeof patch.notes === 'string' ? patch.notes : f.notes,
+      tags: Array.isArray(patch.tags) ? [...new Set(patch.tags.filter((t): t is string => typeof t === 'string').map((t) => t.trim()).filter(Boolean))] : f.tags,
       updatedAt: Date.now()
     }
     const meta = {
@@ -1137,38 +1179,40 @@ export class WirestoatDb {
       remediation: next.remediation
     }
     this.run(
-      'UPDATE findings SET title = ?, status = ?, notes = ?, tags = ?, report_meta = ?, updated_at = ? WHERE id = ?',
+      'UPDATE findings SET title = ?, status = ?, notes = ?, tags = ?, report_meta = ?, updated_at = ? WHERE id = ? AND project_id = ?',
       next.title,
       next.status,
       next.notes,
       JSON.stringify(next.tags),
       JSON.stringify(meta),
       next.updatedAt,
-      id
+      id,
+      f.projectId
     )
     return next
   }
 
-  addEvidence(id: string, input: EvidenceInput): Finding | undefined {
+  addEvidence(id: string, input: EvidenceInput, projectId?: string): Finding | undefined {
     const f = this.getFinding(id)
-    if (!f) return undefined
+    if (!f || (projectId && f.projectId !== projectId)) return undefined
     const now = Date.now()
     const evidence = [...f.evidence, withEvidenceId(input, now)]
-    this.run('UPDATE findings SET evidence = ?, updated_at = ? WHERE id = ?', JSON.stringify(evidence), now, id)
+    this.run('UPDATE findings SET evidence = ?, updated_at = ? WHERE id = ? AND project_id = ?', JSON.stringify(evidence), now, id, f.projectId)
     return { ...f, evidence, updatedAt: now }
   }
 
-  removeEvidence(id: string, evidenceId: string): Finding | undefined {
+  removeEvidence(id: string, evidenceId: string, projectId?: string): Finding | undefined {
     const f = this.getFinding(id)
-    if (!f) return undefined
+    if (!f || (projectId && f.projectId !== projectId)) return undefined
     const now = Date.now()
     const evidence = f.evidence.filter((e) => e.id !== evidenceId)
-    this.run('UPDATE findings SET evidence = ?, updated_at = ? WHERE id = ?', JSON.stringify(evidence), now, id)
+    this.run('UPDATE findings SET evidence = ?, updated_at = ? WHERE id = ? AND project_id = ?', JSON.stringify(evidence), now, id, f.projectId)
     return { ...f, evidence, updatedAt: now }
   }
 
-  removeFinding(id: string): void {
-    this.run('DELETE FROM findings WHERE id = ?', id)
+  removeFinding(id: string, projectId?: string): void {
+    if (projectId) this.run('DELETE FROM findings WHERE id = ? AND project_id = ?', id, projectId)
+    else this.run('DELETE FROM findings WHERE id = ?', id)
   }
 
   // ---- notes --------------------------------------------------------------
@@ -1200,35 +1244,41 @@ export class WirestoatDb {
     return note
   }
 
-  updateNote(id: string, patch: Partial<Pick<Note, 'title' | 'body'>>): Note | undefined {
+  updateNote(id: string, patch: Partial<Pick<Note, 'title' | 'body'>>, projectId?: string): Note | undefined {
     const n = this.getNote(id)
-    if (!n) return undefined
+    if (!n || (projectId && n.projectId !== projectId)) return undefined
     const now = Date.now()
-    const next: Note = { ...n, title: patch.title ?? n.title, body: patch.body ?? n.body, updatedAt: now }
-    this.run('UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE id = ?', next.title, next.body, now, id)
+    const next: Note = {
+      ...n,
+      title: typeof patch.title === 'string' ? patch.title : n.title,
+      body: typeof patch.body === 'string' ? patch.body : n.body,
+      updatedAt: now
+    }
+    this.run('UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE id = ? AND project_id = ?', next.title, next.body, now, id, n.projectId)
     return next
   }
 
-  addNoteLink(id: string, input: NoteLinkInput): Note | undefined {
+  addNoteLink(id: string, input: NoteLinkInput, projectId?: string): Note | undefined {
     const n = this.getNote(id)
-    if (!n) return undefined
+    if (!n || (projectId && n.projectId !== projectId)) return undefined
     const now = Date.now()
     const links = [...n.links, withLinkId(input, now)]
-    this.run('UPDATE notes SET links = ?, updated_at = ? WHERE id = ?', JSON.stringify(links), now, id)
+    this.run('UPDATE notes SET links = ?, updated_at = ? WHERE id = ? AND project_id = ?', JSON.stringify(links), now, id, n.projectId)
     return { ...n, links, updatedAt: now }
   }
 
-  removeNoteLink(id: string, linkId: string): Note | undefined {
+  removeNoteLink(id: string, linkId: string, projectId?: string): Note | undefined {
     const n = this.getNote(id)
-    if (!n) return undefined
+    if (!n || (projectId && n.projectId !== projectId)) return undefined
     const now = Date.now()
     const links = n.links.filter((l) => l.id !== linkId)
-    this.run('UPDATE notes SET links = ?, updated_at = ? WHERE id = ?', JSON.stringify(links), now, id)
+    this.run('UPDATE notes SET links = ?, updated_at = ? WHERE id = ? AND project_id = ?', JSON.stringify(links), now, id, n.projectId)
     return { ...n, links, updatedAt: now }
   }
 
-  removeNote(id: string): void {
-    this.run('DELETE FROM notes WHERE id = ?', id)
+  removeNote(id: string, projectId?: string): void {
+    if (projectId) this.run('DELETE FROM notes WHERE id = ? AND project_id = ?', id, projectId)
+    else this.run('DELETE FROM notes WHERE id = ?', id)
   }
 }
 

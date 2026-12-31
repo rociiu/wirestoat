@@ -56,7 +56,7 @@ export class Workspace {
   }
 
   renameSession(id: string, name: string): BrowserSession | undefined {
-    const updated = this.db.renameSession(id, name)
+    const updated = this.db.renameSession(id, name, this.project.id)
     if (!updated) return undefined
     this.sessions = this.sessions.map((s) => (s.id === id ? updated : s))
     return updated
@@ -64,7 +64,7 @@ export class Workspace {
 
   removeSession(id: string): void {
     if (this.sessions.length <= 1) return
-    this.db.removeSession(id)
+    this.db.removeSession(id, this.project.id)
     this.sessions = this.sessions.filter((s) => s.id !== id)
   }
 
@@ -78,12 +78,12 @@ export class Workspace {
   updateScope(rule: ScopeRule): void {
     const pattern = normalizeScopePattern(rule.pattern)
     if (!pattern) return
-    this.db.updateScopeRule({ ...rule, pattern })
+    this.db.updateScopeRule({ ...rule, projectId: this.project.id, pattern }, this.project.id)
     this.scope = this.db.listScope(this.project.id)
   }
 
   removeScope(id: string): void {
-    this.db.removeScopeRule(id)
+    this.db.removeScopeRule(id, this.project.id)
     this.scope = this.db.listScope(this.project.id)
   }
 }

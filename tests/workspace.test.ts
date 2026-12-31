@@ -59,4 +59,43 @@ describe('Workspace', () => {
     w.remove(w.project.id)
     expect(w.project.id).toBe(removedId)
   })
+
+  it('scopes updates and deletes by projectId so one project cannot modify or delete another project’s records', () => {
+    const db = new WirestoatDb(':memory:')
+    try {
+      const pA = db.createProject('Project A')
+      const pB = db.createProject('Project B')
+      const scopeA = db.addScopeRule(pA.id, 'a.test', 'include')
+      const repA = db.createReplay(pA.id, 'Req A', { method: 'GET', url: 'https://a.test/', headers: [], body: '' })
+      db.addAttempt(repA.id, { request: repA.request, sentAt: 1, durationMs: 1 })
+      const findingA = db.createFinding(pA.id, 'Finding A')
+      const noteA = db.createNote(pA.id, 'Note A')
+      const seqA = db.createSequence(pA.id, 'Seq A')
+
+      // Attempting mutations scoped to pB must be no-ops / undefined
+      db.updateScopeRule({ ...scopeA, pattern: 'evil.test' }, pB.id)
+      db.removeScopeRule(scopeA.id, pB.id)
+      expect(db.listScope(pA.id)[0].pattern).toBe('a.test')
+
+      db.updateReplay(repA.id, { name: 'Hacked' }, pB.id)
+      db.removeReplay(repA.id, pB.id)
+      expect(db.listReplays(pA.id)[0].name).toBe('Req A')
+      expect(db.listAttempts(repA.id, pB.id)).toEqual([])
+      expect(db.listAttempts(repA.id, pA.id)).toHaveLength(1)
+
+      expect(db.updateFinding(findingA.id, { title: 'Hacked' }, pB.id)).toBeUndefined()
+      db.removeFinding(findingA.id, pB.id)
+      expect(db.getFinding(findingA.id)?.title).toBe('Finding A')
+
+      expect(db.updateNote(noteA.id, { title: 'Hacked' }, pB.id)).toBeUndefined()
+      db.removeNote(noteA.id, pB.id)
+      expect(db.getNote(noteA.id)?.title).toBe('Note A')
+
+      expect(db.updateSequence(seqA.id, { name: 'Hacked' }, pB.id)).toBeUndefined()
+      db.removeSequence(seqA.id, pB.id)
+      expect(db.getSequence(seqA.id)?.name).toBe('Seq A')
+    } finally {
+      db.close()
+    }
+  })
 })

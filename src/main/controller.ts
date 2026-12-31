@@ -642,7 +642,22 @@ export class Controller {
   }
 
   async setNetworkSettings(settings: NetworkSettings): Promise<NetworkSettings> {
-    const saved = this.db.setNetworkSettings(this.workspace.project.id, settings)
+    const cleanPath = (p: unknown): string => {
+      if (typeof p !== 'string') return ''
+      const t = p.trim()
+      if (!t || /[\0\r\n]/.test(t)) return ''
+      return t
+    }
+    const sanitizedInput: NetworkSettings =
+      settings && typeof settings === 'object'
+        ? {
+            ...settings,
+            clientCertPath: cleanPath(settings.clientCertPath),
+            clientKeyPath: cleanPath(settings.clientKeyPath),
+            clientPfxPath: cleanPath(settings.clientPfxPath)
+          }
+        : settings
+    const saved = this.db.setNetworkSettings(this.workspace.project.id, sanitizedInput)
     this.db?.pruneResponseBodies?.(this.workspace.project.id, saved.bodyCacheMaxMb)
     await this.syncSessionProxies()
     return saved
@@ -2090,7 +2105,7 @@ export class Controller {
     if (!this.db.listFindings(projectId).some((f) => f.id === id)) throw new Error('Finding does not belong to this project')
     const evidence = await this.preserveEvidence(input)
     if (this.workspace.project.id !== projectId) throw new Error('Project changed while evidence was being saved')
-    return this.db.addEvidence(id, evidence)
+    return this.db.addEvidence(id, evidence, projectId)
   }
 
   /** Export a finding as a folder bundle (`report.md` + embedded screenshots) with optional credential/PII redaction. */
@@ -3426,6 +3441,30 @@ export class Controller {
       if (typeof v !== 'string') throw new Error(`${what} must be a string`)
       return v
     }
+    const obj = (v: unknown, what: string): Record<string, unknown> => {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${what} must be an object`)
+      return v as Record<string, unknown>
+    }
+    const pid = () => this.workspace.project.id
+    const VALID_TAG_COLORS = new Set<RequestColorTag>(['red', 'orange', 'yellow', 'green', 'blue', 'purple'])
+    const sanitizeReplayDraftPatch = (raw: unknown): { name?: string; request?: ReplayRequestSnapshot } => {
+      const p = obj(raw ?? {}, 'patch')
+      const out: { name?: string; request?: ReplayRequestSnapshot } = {}
+      if (p.name !== undefined) out.name = str(p.name, 'name').slice(0, 160)
+      if (p.request !== undefined) out.request = checkDraftSnapshot(p.request)
+      return out
+    }
+    const sanitizeAnnotationPatch = (raw: unknown): { color?: RequestColorTag | null; note?: string } => {
+      const p = obj(raw ?? {}, 'patch')
+      const out: { color?: RequestColorTag | null; note?: string } = {}
+      if ('color' in p) {
+        if (p.color === null || p.color === '') out.color = null
+        else if (typeof p.color === 'string' && VALID_TAG_COLORS.has(p.color as RequestColorTag)) out.color = p.color as RequestColorTag
+        else throw new Error('Invalid tag color')
+      }
+      if (p.note !== undefined) out.note = str(p.note, 'note').slice(0, 1000)
+      return out
+    }
     const kind = (v: unknown): 'local' | 'session' => (v === 'session' ? 'session' : 'local')
     return {
       'traffic.getBody': (id) => this.getBody(str(id, 'id')),
@@ -3438,14 +3477,14 @@ export class Controller {
             ? { requestIds: ((opts as { requestIds: unknown[] }).requestIds).filter((x): x is string => typeof x === 'string') }
             : undefined
         ),
-      'traffic.setAnnotation': (id, patch) => this.setRequestAnnotation(str(id, 'id'), (patch ?? {}) as { color?: RequestColorTag | null; note?: string }),
+      'traffic.setAnnotation': (id, patch) => this.setRequestAnnotation(str(id, 'id'), sanitizeAnnotationPatch(patch)),
       'proxy.state': () => this.proxyState(),
       'proxy.setConfig': (patch) => this.setProxyConfig((patch ?? {}) as Partial<LocalProxyConfig>),
       'proxy.exportCa': () => this.exportProxyCa(),
 
       'replay.create': (opts) => this.createReplay(opts ?? {}),
-      'replay.update': (id, patch) => this.db.updateReplay(str(id, 'id'), patch ?? {}),
-      'replay.remove': (id) => this.db.removeReplay(str(id, 'id')),
+      'replay.update': (id, patch) => this.db.updateReplay(str(id, 'id'), sanitizeReplayDraftPatch(patch), pid()),
+      'replay.remove': (id) => this.db.removeReplay(str(id, 'id'), pid()),
       'replay.importOpenApi': () => this.importOpenApi(),
       'replay.pickFile': () => this.pickReplayFile(),
       'env.get': () => this.env(),
@@ -3475,7 +3514,7 @@ export class Controller {
       'replay.send': (id, request) => this.sendReplay(str(id, 'id'), request),
       'replay.sendParallel': (id, request, count) => this.sendReplayParallel(str(id, 'id'), request, Number(count)),
       'replay.cancel': (id) => this.cancelReplay(str(id, 'id')),
-      'replay.attempts': (id) => this.db.listAttempts(str(id, 'id')),
+      'replay.attempts': (id) => this.db.listAttempts(str(id, 'id'), pid()),
       'replay.sendAs': (id, request, targets) =>
         this.replayAs(str(id, 'id'), request, Array.isArray(targets) ? targets.map((t) => (typeof t === 'string' ? t : null)) : []),
       'identity.preview': (url) => this.identityPreview(str(url, 'url')),
@@ -3497,20 +3536,29 @@ export class Controller {
       'browser.allowCertHost': (host) => this.tabs.allowCertHost(str(host, 'host')),
       'browser.respondAuth': (id, username, password) =>
         this.respondAuth(str(id, 'id'), username === null ? null : str(username, 'username'), typeof password === 'string' ? password : ''),
-      'sequence.list': () => this.db.listSequences(this.workspace.project.id),
-      'sequence.create': (name) => this.db.createSequence(this.workspace.project.id, str(name, 'name')),
-      'sequence.update': (id, patch) => this.db.updateSequence(str(id, 'id'), patch ?? {}),
-      'sequence.remove': (id) => this.db.removeSequence(str(id, 'id')),
+      'sequence.list': () => this.db.listSequences(pid()),
+      'sequence.create': (name) => this.db.createSequence(pid(), str(name, 'name')),
+      'sequence.update': (id, patch) =>
+        this.db.updateSequence(
+          str(id, 'id'),
+          obj(patch ?? {}, 'patch') as {
+            name?: string
+            steps?: import('@shared/types').SequenceStep[]
+            options?: import('@shared/types').SequenceOptions
+          },
+          pid()
+        ),
+      'sequence.remove': (id) => this.db.removeSequence(str(id, 'id'), pid()),
       'sequence.run': (id) => this.runSequence(str(id, 'id')),
       'sequence.stop': (runId) => this.stopSequence(str(runId, 'runId')),
-      'sequence.runs': (sequenceId) => this.db.listSequenceRuns(this.workspace.project.id, typeof sequenceId === 'string' ? sequenceId : undefined),
-      'sequence.deleteRun': (id) => this.db.removeSequenceRun(str(id, 'id')),
+      'sequence.runs': (sequenceId) => this.db.listSequenceRuns(pid(), typeof sequenceId === 'string' ? sequenceId : undefined),
+      'sequence.deleteRun': (id) => this.db.removeSequenceRun(str(id, 'id'), pid()),
       'sequence.exportVarsToEnv': (vars) => this.exportVarsToEnv((vars ?? {}) as Record<string, string>),
       'intruder.start': (id, config) => this.startIntruder(str(id, 'id'), config as IntruderConfig),
       'intruder.stop': (runId) => this.stopIntruder(str(runId, 'runId')),
-      'intruder.runs': () => this.db.listIntruderRuns(this.workspace.project.id),
-      'intruder.run': (id) => this.db.getIntruderRun(str(id, 'id')),
-      'intruder.deleteRun': (id) => this.db.removeIntruderRun(str(id, 'id')),
+      'intruder.runs': () => this.db.listIntruderRuns(pid()),
+      'intruder.run': (id) => this.db.getIntruderRun(str(id, 'id'), pid()),
+      'intruder.deleteRun': (id) => this.db.removeIntruderRun(str(id, 'id'), pid()),
       'intruder.loadListFile': () => this.loadIntruderListFile(),
       'decoder.runStep': (op, input, arg) => runDecoderStepAsync(str(op, 'op') as TransformOp, str(input, 'input'), typeof arg === 'string' ? arg : ''),
       'decoder.signJwtHs256': (headerJson, payloadJson, secret) => signJwtHs256(str(headerJson, 'header'), str(payloadJson, 'payload'), str(secret, 'secret')),
@@ -3538,13 +3586,13 @@ export class Controller {
       'oast.poll': () => this.pollOast(),
       'oast.clear': () => this.clearOast(),
 
-      'notebook.list': () => this.db.listFindings(this.workspace.project.id),
+      'notebook.list': () => this.db.listFindings(pid()),
       'notebook.create': (title, evidence) =>
         this.createFinding(str(title, 'title'), Array.isArray(evidence) ? evidence : []),
-      'notebook.update': (id, patch) => this.db.updateFinding(str(id, 'id'), patch ?? {}),
+      'notebook.update': (id, patch) => this.db.updateFinding(str(id, 'id'), obj(patch ?? {}, 'patch'), pid()),
       'notebook.addEvidence': (id, evidence) => this.addFindingEvidence(str(id, 'id'), evidence),
-      'notebook.removeEvidence': (id, evidenceId) => this.db.removeEvidence(str(id, 'id'), str(evidenceId, 'evidenceId')),
-      'notebook.remove': (id) => this.db.removeFinding(str(id, 'id')),
+      'notebook.removeEvidence': (id, evidenceId) => this.db.removeEvidence(str(id, 'id'), str(evidenceId, 'evidenceId'), pid()),
+      'notebook.remove': (id) => this.db.removeFinding(str(id, 'id'), pid()),
       'notebook.exportBundle': (id, opts) =>
         this.exportFindingBundle(
           str(id, 'id'),
@@ -3560,13 +3608,13 @@ export class Controller {
               }
             : undefined
         ),
-      'notes.list': () => this.db.listNotes(this.workspace.project.id),
+      'notes.list': () => this.db.listNotes(pid()),
       'notes.create': (title, links) =>
-        this.db.createNote(this.workspace.project.id, str(title, 'title'), Array.isArray(links) ? links.map((l) => this.checkNoteLink(l)) : []),
-      'notes.update': (id, patch) => this.db.updateNote(str(id, 'id'), (patch ?? {}) as { title?: string; body?: string }),
-      'notes.addLink': (id, link) => this.db.addNoteLink(str(id, 'id'), this.checkNoteLink(link)),
-      'notes.removeLink': (id, linkId) => this.db.removeNoteLink(str(id, 'id'), str(linkId, 'linkId')),
-      'notes.remove': (id) => this.db.removeNote(str(id, 'id')),
+        this.db.createNote(pid(), str(title, 'title'), Array.isArray(links) ? links.map((l) => this.checkNoteLink(l)) : []),
+      'notes.update': (id, patch) => this.db.updateNote(str(id, 'id'), obj(patch ?? {}, 'patch') as { title?: string; body?: string }, pid()),
+      'notes.addLink': (id, link) => this.db.addNoteLink(str(id, 'id'), this.checkNoteLink(link), pid()),
+      'notes.removeLink': (id, linkId) => this.db.removeNoteLink(str(id, 'id'), str(linkId, 'linkId'), pid()),
+      'notes.remove': (id) => this.db.removeNote(str(id, 'id'), pid()),
       'notebook.screenshot': (tabId) => this.screenshot(str(tabId, 'tabId')),
 
       'storage.cookies': (tabId, all) => this.getCookies(str(tabId, 'tabId'), !!all),
@@ -3612,6 +3660,24 @@ function bodyError(e: unknown): string {
 function isTerminalCdpError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error)
   return /invalid interceptionid|session with given id not found|target closed|webcontents.*destroyed|debugger is not attached|cannot find context/i.test(msg)
+}
+
+/** Validates a draft request snapshot persisted by Repeater (allows in-progress URLs & binary/rawWire metadata). */
+function checkDraftSnapshot(v: unknown): ReplayRequestSnapshot {
+  const r = v as ReplayRequestSnapshot
+  if (!r || typeof r.method !== 'string' || typeof r.url !== 'string' || typeof r.body !== 'string' || !Array.isArray(r.headers)) {
+    throw new Error('Invalid request')
+  }
+  return {
+    method: r.method,
+    url: r.url,
+    body: r.body,
+    headers: r.headers.filter((h) => Array.isArray(h) && typeof h[0] === 'string' && typeof h[1] === 'string').map(([n, val]) => [n, val]),
+    ...(typeof r.bodyBase64 === 'string' ? { bodyBase64: r.bodyBase64 } : {}),
+    ...(typeof r.rawPath === 'string' ? { rawPath: r.rawPath } : {}),
+    ...(r.target && typeof r.target === 'object' ? { target: r.target } : {}),
+    ...(r.options && typeof r.options === 'object' ? { options: r.options } : {})
+  }
 }
 
 /** Validates a request snapshot coming from the renderer. */
