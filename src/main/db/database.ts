@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { randomUUID, createHash } from 'node:crypto'
+import { chmodSync, closeSync, existsSync, openSync } from 'node:fs'
 import { sanitizeIdentityConfig, type IdentityConfig, type SeenAuth } from '@shared/identity'
 import { sanitizeAuthzConfig, type AuthzConfig, type AuthzEntry } from '@shared/authz'
 import { sanitizeOastConfig, type OastCallback, type OastConfig, type OastPayloadRecord } from '@shared/oast'
@@ -151,18 +152,41 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
   }
 }
 
+function tightenDbPermissions(dbPath: string): void {
+  if (dbPath === ':memory:' || process.platform === 'win32') return
+  for (const suffix of ['', '-wal', '-shm']) {
+    const file = `${dbPath}${suffix}`
+    try {
+      if (existsSync(file)) chmodSync(file, 0o600)
+    } catch {
+      /* best-effort on filesystems without POSIX mode bits */
+    }
+  }
+}
+
 export class WirestoatDb {
   private db: DatabaseSync
   private requestCountEstimate = new Map<string, number>()
   private wsFrameCountEstimate = new Map<string, number>()
 
   constructor(path: string) {
+    if (path !== ':memory:' && process.platform !== 'win32') {
+      try {
+        if (!existsSync(path)) {
+          const fd = openSync(path, 'a', 0o600)
+          closeSync(fd)
+        }
+      } catch {
+        /* ignore; DatabaseSync will report real open errors */
+      }
+    }
     this.db = new DatabaseSync(path)
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
     this.db.exec(SCHEMA)
     this.migrate()
     // Older releases persisted credentials for in-memory browser partitions.
     this.db.exec('DELETE FROM identity_auth WHERE session_id IN (SELECT id FROM sessions WHERE ephemeral = 1)')
+    tightenDbPermissions(path)
   }
 
   /** Additive column migrations for databases created by older versions. */

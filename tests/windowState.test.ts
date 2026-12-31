@@ -28,6 +28,14 @@ describe('Desktop window state persistence', () => {
     expect(offscreen).toEqual({ width: 1400, height: 850, maximized: false })
     expect(offscreen.x).toBeUndefined()
     expect(offscreen.y).toBeUndefined()
+
+    // Titlebar above the top edge or below the reachable bottom strip must also recenter.
+    const aboveTop = normalizeWindowState({ x: 100, y: -200, width: 1200, height: 800, maximized: false }, primaryDisplay)
+    expect(aboveTop.x).toBeUndefined()
+    expect(aboveTop.y).toBeUndefined()
+    const belowBottom = normalizeWindowState({ x: 100, y: 1060, width: 1200, height: 800, maximized: false }, primaryDisplay)
+    expect(belowBottom.x).toBeUndefined()
+    expect(belowBottom.y).toBeUndefined()
   })
 
   it('round-trips window state cleanly through disk and tolerates corrupt JSON', async () => {

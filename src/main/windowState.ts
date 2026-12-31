@@ -27,7 +27,8 @@ const MIN_HEIGHT = 600
 function intersects(a: Required<Pick<WindowBounds, 'x' | 'y' | 'width' | 'height'>>, b: DisplayWorkArea): boolean {
   const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
   const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
-  return overlapX >= 80 && overlapY >= 60
+  const titlebarReachable = a.y >= b.y && a.y <= b.y + b.height - 40
+  return overlapX >= 80 && overlapY >= 60 && titlebarReachable
 }
 
 /**

@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, nativeTheme, screen, shell } from 'electron'
+import { app, BaseWindow, BrowserWindow, dialog, nativeTheme, screen, shell } from 'electron'
+import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Controller } from './controller'
 import { hardenDefaultSession, isAllowedShellRequestUrl, isHttpUrl, resolveDevRendererUrl } from './browser/security'
@@ -33,7 +34,16 @@ const devIcon = app.isPackaged ? undefined : join(__dirname, '../../build/icon.p
 
 function createWindow(): void {
   const isMac = process.platform === 'darwin'
-  const statePath = join(app.getPath('userData'), 'window-state.json')
+  const userDataDir = app.getPath('userData')
+  if (process.platform !== 'win32') {
+    try {
+      mkdirSync(userDataDir, { recursive: true, mode: 0o700 })
+      chmodSync(userDataDir, 0o700)
+    } catch {
+      /* best-effort on filesystems without POSIX permissions */
+    }
+  }
+  const statePath = join(userDataDir, 'window-state.json')
   const displays = screen.getAllDisplays().map((d) => d.workArea)
   const initial = loadWindowState(statePath, displays)
 
@@ -72,7 +82,7 @@ function createWindow(): void {
   let lastNormalBounds: WindowBounds = { ...initial }
   let saveTimer: NodeJS.Timeout | null = null
   const captureBounds = () => {
-    if (ui.isDestroyed()) return
+    if (ui.isDestroyed() || ui.isMinimized()) return
     if (!ui.isMaximized() && !ui.isFullScreen()) {
       const b = ui.getBounds()
       lastNormalBounds = { x: b.x, y: b.y, width: b.width, height: b.height, maximized: false }
@@ -136,13 +146,20 @@ function createWindow(): void {
     })
   }
 
-  const db = new WirestoatDb(join(app.getPath('userData'), 'wirestoat.db'))
-  controller = new Controller(db, ui, undefined, join(app.getPath('userData'), 'ca'))
+  const db = new WirestoatDb(join(userDataDir, 'wirestoat.db'))
+  controller = new Controller(db, ui, undefined, join(userDataDir, 'ca'))
   registerIpc(ui, controller)
   const c = controller
   installMenu({
     newTab: () => c.newTab(),
-    closeTab: () => c.closeActiveTab(),
+    closeTab: () => {
+      const focused = BaseWindow.getFocusedWindow()
+      if (focused && focused !== ui && !focused.isDestroyed()) {
+        focused.close()
+        return
+      }
+      c.closeActiveTab()
+    },
     reload: () => c.tabs.activeTabId && c.tabs.reload(c.tabs.activeTabId),
     hardReload: () => c.tabs.activeTabId && c.tabs.hardReload(c.tabs.activeTabId),
     back: () => c.tabs.active() && c.tabs.back(c.tabs.activeTabId!),
@@ -165,7 +182,7 @@ function createWindow(): void {
           'License: MIT'
         ].join('\n'),
         buttons: ['OK']
-      })
+      }).catch(() => {})
     },
     shortcut: (name) => c.shortcut(name)
   })
@@ -199,7 +216,11 @@ function createWindow(): void {
       dialog.showErrorBox('Unable to reopen Wirestoat', 'Quit and reopen Wirestoat to recover saved work.')
     })
   })
-  void loadShell()
+  void loadShell().catch((error) => {
+    if (ui.isDestroyed()) return
+    console.error('Unable to load interface', error)
+    dialog.showErrorBox('Unable to load Wirestoat', 'Wirestoat could not load its user interface. Try restarting the application.')
+  })
 
   ui.on('closed', () => {
     if (mainWindow === ui) mainWindow = null

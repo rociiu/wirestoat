@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { MAX_REQUESTS_PER_PROJECT, WirestoatDb } from '../src/main/db/database'
 import { MAX_STORED_BODY_BYTES } from '@shared/types'
@@ -222,5 +225,22 @@ describe('migrations', () => {
     const imported = db.importProject(hugeExport)
     expect(db.getInterceptFilter(imported.id).methods).toEqual(['POST', 'PUT'])
     expect(db.listIntruderRuns(imported.id)).toHaveLength(50)
+  })
+
+  it('tightens on-disk SQLite file permissions to 0600 on POSIX platforms', () => {
+    if (process.platform === 'win32') return
+    const dir = mkdtempSync(join(tmpdir(), 'wirestoat-db-perms-'))
+    const dbPath = join(dir, 'wirestoat.db')
+    try {
+      const diskDb = new WirestoatDb(dbPath)
+      try {
+        diskDb.createProject('perm-check')
+        expect(statSync(dbPath).mode & 0o777).toBe(0o600)
+      } finally {
+        diskDb.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

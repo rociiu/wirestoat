@@ -100,9 +100,9 @@ export function installMenu(a: MenuActions): void {
       submenu: [
         { label: 'User Guide', accelerator: 'F1', click: () => a.shortcut('userGuide') },
         { type: 'separator' },
-        { label: 'Wirestoat Documentation', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat#readme') },
-        { label: 'Report an Issue…', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat/issues') },
-        { label: 'Security Policy', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat/security') },
+        { label: 'Wirestoat Documentation', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat#readme').catch(() => {}) },
+        { label: 'Report an Issue…', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat/issues').catch(() => {}) },
+        { label: 'Security Policy', click: () => void shell.openExternal('https://github.com/rociiu/wirestoat/security').catch(() => {}) },
         ...(!isMac && a.showAbout ? ([{ type: 'separator' }, { label: 'About Wirestoat', click: a.showAbout }] as MenuItemConstructorOptions[]) : [])
       ]
     }
