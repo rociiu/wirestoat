@@ -18,7 +18,6 @@ import { compareResponses, snapshotToCompareInput } from './diff'
 
 const AUTH_HEADERS = new Set([
   'authorization',
-  'proxy-authorization',
   'api-key',
   'apikey',
   'x-api-key',

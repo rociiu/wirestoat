@@ -87,13 +87,56 @@ function rawHeadersToPairs(raw: string[]): Header[] {
   return out
 }
 
+const PROXY_HOP_BY_HOP = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade'
+])
+
+function stripNodeHopByHop(headers: http.IncomingHttpHeaders): Record<string, string | string[]> {
+  const connectionTokens = new Set<string>()
+  const conn = headers.connection
+  if (typeof conn === 'string') {
+    for (const tok of conn.split(',')) {
+      const clean = tok.trim().toLowerCase()
+      if (clean) connectionTokens.add(clean)
+    }
+  }
+  const out: Record<string, string | string[]> = Object.create(null)
+  for (const [k, v] of Object.entries(headers)) {
+    if (v === undefined) continue
+    const lower = k.toLowerCase()
+    if (PROXY_HOP_BY_HOP.has(lower) || connectionTokens.has(lower)) continue
+    out[k] = v
+  }
+  return out
+}
+
 function pairsToNodeHeaders(headers: Header[]): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {}
+  const connectionTokens = new Set<string>()
+  for (const [k, v] of headers) {
+    if (k.toLowerCase() === 'connection') {
+      for (const tok of v.split(',')) {
+        const clean = tok.trim().toLowerCase()
+        if (clean) connectionTokens.add(clean)
+      }
+    }
+  }
+  const out: Record<string, string | string[]> = Object.create(null)
+  const keyByLower = new Map<string, string>()
   for (const [k, v] of headers) {
     const lower = k.toLowerCase()
-    if (!k || lower === 'proxy-connection') continue
-    const prev = out[k]
-    out[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v]
+    if (!k || PROXY_HOP_BY_HOP.has(lower) || connectionTokens.has(lower)) continue
+    const canonical = keyByLower.get(lower) ?? k
+    keyByLower.set(lower, canonical)
+    const prev = out[canonical]
+    out[canonical] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v]
   }
   return out
 }
@@ -415,7 +458,10 @@ export class LocalProxyServer {
     if (clientRes.destroyed) return
 
     const reqBufInitial = Buffer.concat(reqChunks)
-    const initialHeaders = rawHeadersToPairs(clientReq.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection')
+    const initialHeaders = rawHeadersToPairs(clientReq.rawHeaders).filter(([k]) => {
+      const lower = k.toLowerCase()
+      return lower !== 'proxy-connection' && lower !== 'proxy-authorization' && lower !== 'proxy-authenticate'
+    })
     const acceptHdr = String(clientReq.headers.accept ?? '')
     const reqTypeGuess = inferResourceType(String(clientReq.headers['content-type'] ?? ''), acceptHdr)
     const sessionId = this.sessionId()
@@ -571,7 +617,7 @@ export class LocalProxyServer {
         const resChunks: Buffer[] = []
         let resSize = 0
         if (!bufferForResponseHook && !clientRes.headersSent) {
-          clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, upRes.headers)
+          clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, stripNodeHopByHop(upRes.headers))
         }
         upRes.on('data', (chunk: Buffer) => {
           if (!bufferForResponseHook && !clientRes.writableEnded) clientRes.write(chunk)
@@ -635,7 +681,7 @@ export class LocalProxyServer {
                 if (!clientRes.headersSent) clientRes.writeHead(finalStatus, finalStatusText, sendHeaders)
                 if (!clientRes.writableEnded) clientRes.end(outBuf)
               } else {
-                if (!clientRes.headersSent) clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, upRes.headers)
+                if (!clientRes.headersSent) clientRes.writeHead(upRes.statusCode ?? 200, upRes.statusMessage, stripNodeHopByHop(upRes.headers))
                 if (!clientRes.writableEnded) clientRes.end(rawBuf)
               }
             } else {
@@ -752,7 +798,10 @@ export class LocalProxyServer {
 
     const reqId = randomUUID()
     const sessionId = this.sessionId()
-    const reqHeaders = rawHeadersToPairs(clientReq.rawHeaders).filter(([k]) => k.toLowerCase() !== 'proxy-connection')
+    const reqHeaders = rawHeadersToPairs(clientReq.rawHeaders).filter(([k]) => {
+      const lower = k.toLowerCase()
+      return lower !== 'proxy-connection' && lower !== 'proxy-authorization' && lower !== 'proxy-authenticate'
+    })
     const wsRecord: NetworkRequest = {
       id: reqId,
       cdpId: `proxy:ws:${reqId}`,

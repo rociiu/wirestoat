@@ -305,4 +305,14 @@ export function toFfuf(req: ReplayRequestSnapshot): string {
 }
 
 /** Headers that cannot/should not be set when replaying with our own client. */
-export const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection', 'te', 'trailer'])
+export const HOP_BY_HOP = new Set([
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'upgrade',
+  'proxy-connection',
+  'proxy-authorization',
+  'proxy-authenticate',
+  'te',
+  'trailer'
+])

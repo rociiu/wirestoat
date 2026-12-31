@@ -1,7 +1,14 @@
+import http from 'node:http'
+import net from 'node:net'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { sanitizeLocalProxyConfig } from '../src/main/proxy/localProxy'
+import { LocalProxyServer, sanitizeLocalProxyConfig } from '../src/main/proxy/localProxy'
 import { WirestoatDb } from '../src/main/db/database'
 import { Controller } from '../src/main/controller'
+import { AuthTracker } from '../src/main/capture/authTracker'
+import { HOP_BY_HOP } from '../src/shared/http'
 
 vi.mock('electron', () => ({
   session: { fromPartition: () => ({ cookies: { get: async () => [] }, setProxy: async () => {} }) },
@@ -121,6 +128,79 @@ describe('Unified Local Proxy with Intercept, Rules, and Identity', () => {
       expect(ctrl.interceptState().queue).toHaveLength(0)
     } finally {
       db.close()
+    }
+  })
+
+  it('strips Transfer-Encoding and Proxy-Authorization before forwarding chunked proxy requests and excludes Proxy-Authorization from AuthTracker', async () => {
+    expect(HOP_BY_HOP.has('proxy-authorization')).toBe(true)
+    const tracker = new AuthTracker(() => {})
+    tracker.observe({
+      sessionId: 's1',
+      host: 'origin.example',
+      url: 'https://origin.example/api',
+      headers: [['Proxy-Authorization', 'Basic cHJveHk6c2VjcmV0'], ['Authorization', 'Bearer origin-tok']],
+      timestamp: 100
+    })
+    expect(tracker.records('s1')[0].headers).toEqual([['authorization', 'Bearer origin-tok']])
+
+    let seenHeaders: http.IncomingHttpHeaders = {}
+    let seenBody = ''
+    const upstream = http.createServer((req, res) => {
+      seenHeaders = req.headers
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        seenBody = Buffer.concat(chunks).toString('utf8')
+        res.writeHead(200, { 'Content-Type': 'text/plain' })
+        res.end('ok')
+      })
+    })
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+    const upPort = (upstream.address() as net.AddressInfo).port
+    const caDir = mkdtempSync(join(tmpdir(), 'wirestoat-proxy-c5-'))
+    const proxy = new LocalProxyServer(caDir, {
+      defaultSessionId: () => 's1',
+      isInScope: () => true,
+      ignoreTlsErrors: () => false,
+      onRequest: () => {},
+      onStateChange: () => {}
+    })
+    try {
+      const probe = net.createServer()
+      await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+      const proxyPort = (probe.address() as net.AddressInfo).port
+      await new Promise<void>((resolve) => probe.close(() => resolve()))
+      await proxy.applyConfig({ enabled: true, host: '127.0.0.1', port: proxyPort, mitmTls: false })
+
+      const rawResp = await new Promise<string>((resolve, reject) => {
+        const sock = net.connect(proxyPort, '127.0.0.1', () => {
+          sock.write(
+            `POST http://127.0.0.1:${upPort}/submit HTTP/1.1\r\n` +
+              `Host: 127.0.0.1:${upPort}\r\n` +
+              `Proxy-Authorization: Basic cHJveHk6c2VjcmV0\r\n` +
+              `Transfer-Encoding: chunked\r\n` +
+              `Connection: close, X-Custom-Hop\r\n` +
+              `X-Custom-Hop: secret\r\n` +
+              `\r\n` +
+              `5\r\nhello\r\n0\r\n\r\n`
+          )
+        })
+        let out = ''
+        sock.on('data', (d) => (out += d.toString('utf8')))
+        sock.on('end', () => resolve(out))
+        sock.on('error', reject)
+      })
+      expect(rawResp).toContain('200 OK')
+      expect(seenBody).toBe('hello')
+      expect(seenHeaders['transfer-encoding']).toBeUndefined()
+      expect(seenHeaders['content-length']).toBe('5')
+      expect(seenHeaders['proxy-authorization']).toBeUndefined()
+      expect(seenHeaders['x-custom-hop']).toBeUndefined()
+    } finally {
+      await proxy.stop()
+      upstream.closeAllConnections()
+      await new Promise<void>((resolve) => upstream.close(() => resolve()))
+      rmSync(caDir, { recursive: true, force: true })
     }
   })
 })
