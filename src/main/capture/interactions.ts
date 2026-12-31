@@ -25,6 +25,8 @@ const WORLD = 'wirestoat-interactions'
  * coming back over the binding are still treated as untrusted data.
  */
 const SOURCE = `(() => {
+  if (window.__wirestoatInteractionInstalled) return
+  window.__wirestoatInteractionInstalled = true
   const send = (o) => { try { window.${BINDING}(JSON.stringify(o)) } catch {} }
   const cssEscape = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/[^a-zA-Z0-9_-]/g, '\\\\$&'))
   function selectorOf(el) {
@@ -48,11 +50,13 @@ const SOURCE = `(() => {
     return parts.join(' > ')
   }
   const handler = (type) => (e) => {
+    if (!e.isTrusted) return
     if (type === 'keydown' && e.key !== 'Enter') return
     const t = e.target instanceof Element ? (e.target.closest('button, a, input, select, textarea, form, [role=button], [onclick]') || e.target) : null
     if (!t) return
+    const sensitive = t.matches('input, select, textarea, [contenteditable]') || !!t.closest('[contenteditable]')
     send({ eventType: type, selector: selectorOf(t), tag: t.tagName.toLowerCase(),
-      text: (t.getAttribute('aria-label') || (t.matches('input, select, textarea, [contenteditable]') ? '' : t.textContent) || '').trim().slice(0, 60) })
+      text: (t.getAttribute('aria-label') || (sensitive ? '' : t.textContent) || '').trim().slice(0, 60) })
   }
   for (const type of ['click', 'submit', 'change', 'keydown']) window.addEventListener(type, handler(type), true)
 })()`

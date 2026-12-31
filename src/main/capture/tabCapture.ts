@@ -20,6 +20,8 @@ export interface TabCaptureDeps {
   onPaused?: (params: any, sessionId: string | undefined) => void
   /** Called when an attached child iframe/worker CDP session detaches so paused items can be evicted. */
   onChildDetached?: (sessionId: string) => void
+  /** Called when the root CDP debugger detaches (e.g. DevTools opened or target closed). */
+  onDetached?: (reason: string) => void
   onBodyCached?: (requestId: string, body: BodyResult) => void
   bodies: ByteLru<BodyResult>
 }
@@ -28,6 +30,7 @@ const TEXTUAL = /json|xml|html|text\/|javascript|ecmascript|css|x-www-form-urlen
 const EAGER_TYPES = new Set(['Document', 'XHR', 'Fetch', 'Script', 'Stylesheet', 'Other', 'Preflight'])
 const EAGER_MAX_BYTES = 768 * 1024
 const MAX_BODY_BYTES = 12 * 1024 * 1024
+const TERMINAL_CDP_ERR = /session.*not found|target closed|detached|webcontents destroyed|cannot find context/i
 
 function decodedLength(b: { body: string; base64Encoded: boolean }): number {
   if (!b.base64Encoded) return Buffer.byteLength(b.body)
@@ -49,6 +52,7 @@ export class TabCapture {
   /** Attached child sessions (iframes, workers), so interception can follow them. */
   private children = new Set<string>()
   private interceptMode: 'off' | 'request' | 'response' | 'both' = 'off'
+  private interceptQueue: Promise<void> = Promise.resolve()
 
   constructor(
     private cdp: CdpTransport,
@@ -67,12 +71,15 @@ export class TabCapture {
   }
 
   async start(): Promise<void> {
+    if (this.stopped) return
     this.cdp.onEvent((method, params, sessionId) => this.onEvent(method, params, sessionId))
     const step = async (name: string, fn: () => Promise<unknown>) => {
+      if (this.stopped) return
       const t = Date.now()
       try {
         await fn()
       } catch (e) {
+        if (this.stopped) return
         console.warn(`[capture] ${name} failed:`, e instanceof Error ? e.message : e)
         this.deps.onError?.(`${name}: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -126,7 +133,9 @@ export class TabCapture {
       return
     }
     if (method === 'Wirestoat.detached') {
-      this.deps.onError?.(`Capture detached: ${params.reason ?? 'unknown reason'}`)
+      const reason = String(params?.reason ?? 'unknown reason')
+      this.deps.onDetached?.(reason)
+      this.deps.onError?.(`Capture detached: ${reason}`)
       return
     }
     if (method === 'Runtime.bindingCalled') {
@@ -151,12 +160,22 @@ export class TabCapture {
   private async instrumentChild(child: string): Promise<void> {
     try {
       await this.enableSession(child)
+      if (this.stopped || !this.children.has(child)) return
       if (this.interceptMode !== 'off') await this.enableFetch(child, this.interceptMode)
+      if (this.stopped || !this.children.has(child)) return
       await this.cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, child)
     } catch (error) {
-      this.deps.onError?.(`Child capture: ${error instanceof Error ? error.message : String(error)}`)
+      const msg = error instanceof Error ? error.message : String(error)
+      if (TERMINAL_CDP_ERR.test(msg)) this.children.delete(child)
+      else if (!this.stopped) this.deps.onError?.(`Child capture: ${msg}`)
     } finally {
-      await this.cdp.send('Runtime.runIfWaitingForDebugger', {}, child).catch((error) => this.deps.onError?.(`Could not resume child: ${String(error)}`))
+      if (!this.stopped && this.children.has(child)) {
+        await this.cdp.send('Runtime.runIfWaitingForDebugger', {}, child).catch((error) => {
+          const msg = error instanceof Error ? error.message : String(error)
+          if (TERMINAL_CDP_ERR.test(msg)) this.children.delete(child)
+          else if (!this.stopped) this.deps.onError?.(`Could not resume child: ${msg}`)
+        })
+      }
     }
   }
 
@@ -176,10 +195,16 @@ export class TabCapture {
   private async fetchBody(id: string, cdpId: string): Promise<BodyResult> {
     const cached = this.deps.bodies.get(id)
     if (cached) return cached
+    const colon = cdpId.indexOf(':')
+    const isChild = colon > 0
+    const childSession = isChild ? this.childSessions.get(cdpId) : undefined
+    if (isChild && !childSession) {
+      throw new Error('The iframe or worker that made this request has closed, so its body is no longer available.')
+    }
     const raw = await this.cdp.send<{ body: string; base64Encoded: boolean }>(
       'Network.getResponseBody',
-      { requestId: cdpId.includes(':') ? cdpId.slice(cdpId.indexOf(':') + 1) : cdpId },
-      this.childSessions.get(cdpId)
+      { requestId: isChild ? cdpId.slice(colon + 1) : cdpId },
+      childSession
     )
     const size = decodedLength(raw)
     if (this.stopped || !this.recorder.records.has(id)) throw new Error('Capture was closed or cleared')
@@ -210,10 +235,14 @@ export class TabCapture {
     if (!rec) return null
     if (rec.postData !== undefined) return rec.postData
     if (!rec.hasPostData) return null
+    const colon = rec.cdpId.indexOf(':')
+    const isChild = colon > 0
+    const childSession = isChild ? this.childSessions.get(rec.cdpId) : undefined
+    if (isChild && !childSession) return null
     const r = await this.cdp.send<{ postData: string }>(
       'Network.getRequestPostData',
-      { requestId: rec.cdpId.includes(':') ? rec.cdpId.slice(rec.cdpId.indexOf(':') + 1) : rec.cdpId },
-      this.childSessions.get(rec.cdpId)
+      { requestId: isChild ? rec.cdpId.slice(colon + 1) : rec.cdpId },
+      childSession
     )
     if (this.stopped || this.recorder.records.get(id) !== rec) return null
     rec.postData = r.postData
@@ -233,8 +262,14 @@ export class TabCapture {
     return this.cdp.send('Fetch.enable', { patterns }, sessionId)
   }
 
-  /** Pause requests and/or responses at the CDP Fetch stage (the controller decides which ones to hold). */
-  async setIntercept(on: boolean | 'off' | 'request' | 'response' | 'both'): Promise<void> {
+  /** Pause requests and/or responses at the CDP Fetch stage (serialized so overlapping toggles stay in sync). */
+  setIntercept(on: boolean | 'off' | 'request' | 'response' | 'both'): Promise<void> {
+    const run = this.interceptQueue.then(() => this.applyIntercept(on))
+    this.interceptQueue = run.catch(() => {})
+    return run
+  }
+
+  private async applyIntercept(on: boolean | 'off' | 'request' | 'response' | 'both'): Promise<void> {
     const nextMode: 'off' | 'request' | 'response' | 'both' = on === true ? 'request' : on === false ? 'off' : on
     if (this.stopped || nextMode === this.interceptMode) return
     const previous = this.interceptMode
@@ -256,7 +291,7 @@ export class TabCapture {
       results.forEach((res, idx) => {
         if (res.status === 'rejected') {
           const msg = res.reason instanceof Error ? res.reason.message : String(res.reason)
-          if (/session.*not found|target closed|detached/i.test(msg)) this.children.delete(kids[idx])
+          if (TERMINAL_CDP_ERR.test(msg)) this.children.delete(kids[idx])
         }
       })
     }

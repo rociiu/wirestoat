@@ -313,6 +313,14 @@ export class Controller {
 
   private inScope = (url: string): boolean => isInScope(this.workspace.scope, url)
 
+  private evictPausedForTab(tabId: string): void {
+    let changed = false
+    for (const [id, p] of this.paused) {
+      if (!p.proxyResolve && p.item.tabId === tabId) changed = this.paused.delete(id) || changed
+    }
+    if (changed) this.broadcastIntercept()
+  }
+
   private onChildDetached(tabId: string, cdpSession: string): void {
     let changed = false
     for (const [id, p] of this.paused) {
@@ -495,6 +503,7 @@ export class Controller {
       },
       onPaused: (params, cdpSession) => this.onPaused(tab, capture, params, cdpSession),
       onChildDetached: (childSession) => this.onChildDetached(tab.id, childSession),
+      onDetached: () => this.evictPausedForTab(tab.id),
       onBodyCached: (reqId, body) => {
         if (this.workspace.project.id !== projectId) return
         this.persistBody(reqId, body)
@@ -522,9 +531,7 @@ export class Controller {
     this.captures.get(tab.id)?.stop()
     this.captures.delete(tab.id)
     // Its paused requests died with it.
-    let changed = false
-    for (const [id, p] of this.paused) if (p.item.tabId === tab.id) changed = this.paused.delete(id) || changed
-    if (changed) this.broadcastIntercept()
+    this.evictPausedForTab(tab.id)
   }
 
   /** Re-attach CDP network capture on a tab (e.g. after DevTools detached the debugger). */
@@ -533,6 +540,7 @@ export class Controller {
     if (!tab || tab.view.webContents.isDestroyed()) return
     this.captures.get(tabId)?.stop()
     this.captures.delete(tabId)
+    this.evictPausedForTab(tabId)
     await this.onTabAttached(tab)
   }
 
@@ -604,6 +612,7 @@ export class Controller {
       },
       onPaused: (params, cdpSession) => this.onPaused({ id: popupId, sessionId }, capture, params, cdpSession),
       onChildDetached: (childSession) => this.onChildDetached(popupId, childSession),
+      onDetached: () => this.evictPausedForTab(popupId),
       onBodyCached: (reqId, body) => {
         if (this.workspace.project.id !== projectId) return
         this.persistBody(reqId, body)
@@ -629,9 +638,7 @@ export class Controller {
     }
     this.captures.get(popupId)?.stop()
     this.captures.delete(popupId)
-    let changed = false
-    for (const [id, p] of this.paused) if (p.item.tabId === popupId) changed = this.paused.delete(id) || changed
-    if (changed) this.broadcastIntercept()
+    this.evictPausedForTab(popupId)
   }
 
   // ---- environment & network settings -----------------------------------------

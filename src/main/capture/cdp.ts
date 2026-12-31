@@ -20,7 +20,10 @@ export class ElectronCdp implements CdpTransport {
   constructor(private wc: WebContents) {}
 
   attach(): void {
+    if (this.wc.isDestroyed()) throw new Error('WebContents destroyed')
     const dbg = this.wc.debugger
+    if (this.listener) dbg.removeListener('message', this.listener)
+    if (this.detached) dbg.removeListener('detach', this.detached)
     if (!dbg.isAttached()) dbg.attach('1.3')
     this.listener = (_e: unknown, method: string, params: unknown, sessionId?: string) => this.cb?.(method, params, sessionId || undefined)
     dbg.on('message', this.listener)
@@ -31,8 +34,14 @@ export class ElectronCdp implements CdpTransport {
   detach(): void {
     if (this.wc.isDestroyed()) return
     const dbg = this.wc.debugger
-    if (this.listener) dbg.removeListener('message', this.listener)
-    if (this.detached) dbg.removeListener('detach', this.detached)
+    if (this.listener) {
+      dbg.removeListener('message', this.listener)
+      this.listener = undefined
+    }
+    if (this.detached) {
+      dbg.removeListener('detach', this.detached)
+      this.detached = undefined
+    }
     try {
       if (dbg.isAttached()) dbg.detach()
     } catch {

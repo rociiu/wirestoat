@@ -244,3 +244,47 @@ it('isolates LocalProxy callbacks, refresh macros, and OAST payload generation a
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+it('rejects getBody/getPostData on detached child sessions, ignores terminal child errors, and serializes setIntercept', async () => {
+  const { capture, send, error, event } = setup()
+  await capture.start()
+  // Child request arrives then child target detaches
+  event('Target.attachedToTarget', { sessionId: 'child-1', targetInfo: { type: 'iframe' } })
+  await new Promise((r) => setTimeout(r, 0))
+  // Simulate child network event directly via capture onEvent with child session
+  ;(capture as any).onEvent('Network.requestWillBeSent', {
+    requestId: 'req-42',
+    timestamp: 1,
+    request: { url: 'https://iframe.test/api', method: 'POST', headers: {}, hasPostData: true }
+  }, 'child-1')
+  ;(capture as any).onEvent('Network.loadingFinished', { requestId: 'req-42', timestamp: 2 }, 'child-1')
+  event('Target.detachedFromTarget', { sessionId: 'child-1' })
+
+  send.mockClear()
+  // Must NOT fall back to querying main frame with raw 'req-42'
+  await expect(capture.getBody('r')).rejects.toThrow(/iframe or worker.*closed/i)
+  await expect(capture.getPostData('r')).resolves.toBeNull()
+  expect(send).not.toHaveBeenCalled()
+
+  // Terminal child error during instrumentChild does NOT surface as a tab-level error
+  error.mockClear()
+  send.mockRejectedValueOnce(new Error('Session with given id not found'))
+  event('Target.attachedToTarget', { sessionId: 'ephemeral-child', targetInfo: { type: 'worker' } })
+  await new Promise((r) => setTimeout(r, 10))
+  expect(error).not.toHaveBeenCalled()
+
+  // Overlapping setIntercept toggles execute in order
+  const order: string[] = []
+  let releaseFirst!: () => void
+  send.mockImplementation(async (method: string) => {
+    order.push(method)
+    if (method === 'Fetch.enable') await new Promise<void>((r) => { releaseFirst = r })
+    return {}
+  })
+  const p1 = capture.setIntercept('request')
+  const p2 = capture.setIntercept('off')
+  await vi.waitFor(() => expect(order).toEqual(['Fetch.enable']))
+  releaseFirst()
+  await Promise.all([p1, p2])
+  expect(order).toEqual(['Fetch.enable', 'Fetch.disable'])
+})
