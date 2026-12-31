@@ -4,7 +4,7 @@ import { isInScope, normalizeScopePattern, urlMatchesScope } from '@shared/scope
 import { parseRawRequest, toFetch, toFfuf, toPythonRequests } from '@shared/http'
 import { applyRules, type Rule } from '@shared/rules'
 import { observe } from '@shared/observations'
-import { parseCurl, parseHar } from '@shared/importExport'
+import { buildHar, parseCurl, parseHar } from '@shared/importExport'
 import type { NetworkRequest, ScopeRule } from '@shared/types'
 import { sendRequest } from '../src/main/replay/httpClient'
 import { WirestoatDb } from '../src/main/db/database'
@@ -138,8 +138,51 @@ describe('Phase 1 — cURL import, HAR import, and multi-format code export', ()
     const res = parseHar(har, { sessionId: 's1', isInScope: (u) => u.includes('example.com'), newId: () => `id-${++seq}` })
     expect(res.requests).toHaveLength(1)
     expect(res.requests[0].inScope).toBe(true)
+    expect(res.requests[0].source).toBe('import')
     expect(res.requests[0].postData).toBe('{"item":1}')
     expect(res.bodies.get('id-1')?.body).toBe('{"id":1001}')
+
+    // M-14 cURL edge cases: single-quoted backslash-newline, --flag=val, attached flags, additive -b, empty -d "", -F/-w/--cert skipping, header ; and :
+    const edgeCurl = parseCurl(
+      `curl -F 'file=@a.png' --cert client.pem -w '%{http_code}' --header='X-One: 1' -H'X-Drop: old' -H 'X-Drop:' -H 'X-Empty;' -b 'a=1' -b 'b=2' -d '' https://api.test/submit`
+    )
+    expect(edgeCurl.url).toBe('https://api.test/submit')
+    expect(edgeCurl.method).toBe('POST')
+    expect(edgeCurl.headers).toContainEqual(['X-One', '1'])
+    expect(edgeCurl.headers).toContainEqual(['X-Empty', ''])
+    expect(edgeCurl.headers.some(([k]) => k === 'X-Drop')).toBe(false)
+    expect(edgeCurl.headers).toContainEqual(['Cookie', 'a=1; b=2'])
+
+    const quotedSlash = parseCurl(`curl -d 'line1\\\nline2' https://api.test/raw`)
+    expect(quotedSlash.body).toBe('line1\\\nline2')
+
+    // M-14 HAR edge cases: postData.params, wss://, invalid timestamps in buildHar
+    const har2 = parseHar(
+      {
+        log: {
+          entries: [
+            {
+              request: {
+                method: 'POST',
+                url: 'https://api.test/form',
+                headers: [],
+                postData: { params: [{ name: 'k', value: 'a b' }] }
+              },
+              response: { status: 200, headers: [], content: { text: 'ok' } }
+            },
+            {
+              request: { method: 'GET', url: 'wss://api.test/socket', headers: [] },
+              response: { status: 101, headers: [], content: {} }
+            }
+          ]
+        }
+      },
+      { sessionId: 's1', isInScope: () => true, newId: () => `id-${++seq}` }
+    )
+    expect(har2.requests).toHaveLength(2)
+    expect(har2.requests[0].postData).toBe('k=a%20b')
+    expect(har2.requests[1].resourceType).toBe('WebSocket')
+    expect(() => buildHar([{ ...har2.requests[0], timestamp: Number.NaN }], () => undefined)).not.toThrow()
   })
 
   it('exports Python requests, fetch, and ffuf respecting decoupled target', () => {
